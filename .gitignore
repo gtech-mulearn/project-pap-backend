@@ -1,0 +1,36 @@
+.venv/
+__pycache__/
+*.pyc
+db.sqlite3
+.env
+.env.*
+!.env.example
+
+# Local contribution notes
+/CONTRIBUTING.md
+
+# Python tool caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Django / Celery
+staticfiles/
+media/
+celerybeat-schedule*
+
+# Data: never commit raw source files, staging data or workbooks with real data
+raw/
+staging.sqlite
+*.sqlite
+*.sqlite3
+*.xlsx
+!tests/fixtures/**/*.xlsx
+
+# Editors / OS
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

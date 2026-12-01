@@ -1,0 +1,5 @@
+# LF everywhere: SQL checksums (database/tools/apply.py) and container scripts depend on it.
+* text=auto eol=lf
+*.xlsx binary
+*.pdf binary
+*.png binary

@@ -1,0 +1,54 @@
+# Install once: uv run pre-commit install
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: '^database/(dev|prod)\.sql$'
+      - id: end-of-file-fixer
+        exclude: '^database/(dev|prod)\.sql$'
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+      - id: mixed-line-ending
+        args: ["--fix=lf"]
+      - id: no-commit-to-branch
+        args: ["--branch", "dev-server", "--branch", "staging", "--branch", "production"]
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.24.2
+    hooks:
+      - id: gitleaks
+
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy
+        entry: uv run mypy .
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: no-env-files
+        name: never commit .env files (only .env.example)
+        entry: "Only .env.example may be committed"
+        language: fail
+        files: (^|/)\.env(\..+)?$
+        exclude: (^|/)\.env\.example$
+      - id: no-source-data
+        name: never commit raw data, workbooks or staging.sqlite
+        entry: "Source data and workbooks must not be committed"
+        language: fail
+        files: (^|/)(raw/|staging\.sqlite)|\.(xlsx|pdf)$
+        exclude: ^tests/fixtures/
