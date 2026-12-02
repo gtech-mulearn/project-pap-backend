@@ -1,5 +1,39 @@
 # Political Accountability Platform
 
-An open, neutral record of who represents every place in India, what they and their parties promised, what public money was spent, and what the official record says happened, with a source for every fact.
+PAP tracks India's elected representatives, their promises, and public spending. Each published fact cites a source. This repository runs the Django API and Celery workers for the project.
 
-This repository is the backend: the database, public API and data pipeline behind the platform.
+## Run locally
+
+Install Docker with Docker Compose v2.24 or newer. Run these commands from this repository.
+
+Copy `.env.example` to `.env` and set `POSTGRES_PASSWORD`. Generate a password for a new database volume. If you already have a volume, use the password configured for `POSTGRES_USER`.
+
+Start PostgreSQL.
+
+```sh
+docker compose up -d db
+```
+
+In your PostgreSQL GUI, connect to `127.0.0.1:5432` and open the `postgres` database. The default local username is `pap`. Use the password from `.env`. Create `pap` from `template0`, connect to it, and run `database/dev.sql` in the query editor.
+
+Start the API, Redis, and Celery.
+
+```sh
+docker compose up -d --build --wait
+docker compose ps
+```
+
+- [API liveness](http://localhost:8000/health/)
+- [PostgreSQL readiness](http://localhost:8000/health/ready/)
+
+Stop the local containers with `docker compose down`.
+
+## Run tests
+
+Create `pap_test` from `template0` and load `database/dev.sql` through the PostgreSQL GUI. Run the checks from the dev container.
+
+```sh
+docker compose exec -e DJANGO_SETTINGS_MODULE=config.settings.test web pytest
+docker compose exec web ruff check .
+docker compose exec web mypy .
+```
