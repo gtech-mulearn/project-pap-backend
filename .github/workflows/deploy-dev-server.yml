@@ -1,8 +1,14 @@
 name: Deploy dev-server
 
+# The VM keeps a clone of this repo (same pattern as mulearnbackend). After CI passes,
+# this job SSHes in, checks out the pushed commit and runs start.sh, which builds the
+# image on the VM and starts it. If the new commit fails its health checks, the VM goes
+# back to the last commit that started healthy.
+
 on:
   push:
     branches: [dev-server]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,119 +19,69 @@ jobs:
     with:
       skip-image-build: true
 
-  image:
-    name: Publish release image
+  deploy:
+    name: Build and start on the dev VM
     needs: verify
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      image-ref: ${{ steps.registry.outputs.image }}@${{ steps.build.outputs.digest }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - name: Determine image name
-        id: registry
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
-        id: build
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.registry.outputs.image }}:sha-${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  deploy:
-    name: Start the release on the dev VM
-    needs: image
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     environment: dev-server
     concurrency:
       group: deploy-dev-server
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Transfer and start the release
+      - name: Pull, build and start the release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DEV_SERVER_HOST: ${{ vars.DEV_SERVER_HOST }}
           DEV_SERVER_USER: ${{ vars.DEV_SERVER_USER }}
           DEV_SERVER_SSH_PORT: ${{ vars.DEV_SERVER_SSH_PORT || '22' }}
           DEV_SERVER_SSH_KEY: ${{ secrets.DEV_SERVER_SSH_KEY }}
           DEV_SERVER_KNOWN_HOSTS: ${{ secrets.DEV_SERVER_KNOWN_HOSTS }}
-          IMAGE_REF: ${{ needs.image.outputs.image-ref }}
         run: |
           set -euo pipefail
-
-          head_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/dev-server" --jq .object.sha)
-          if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
-            echo 'Skipping this release because dev-server has advanced.'
-            exit 0
-          fi
-
           : "${DEV_SERVER_HOST:?Set the dev-server host}"
           : "${DEV_SERVER_USER:?Set the dev-server SSH user}"
           : "${DEV_SERVER_SSH_KEY:?Set the dev-server SSH private key}"
           : "${DEV_SERVER_KNOWN_HOSTS:?Set the verified dev-server SSH host key}"
-          if [[ ! "$IMAGE_REF" =~ ^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+@sha256:[0-9a-f]{64}$ ]]; then
-            echo 'The publish job must supply a GHCR image digest.' >&2
-            exit 1
-          fi
 
           umask 077
           ssh_dir=$(mktemp -d)
-          trap 'rm -f -- "$ssh_dir/key" "$ssh_dir/known_hosts"; rmdir -- "$ssh_dir"' EXIT
+          trap 'rm -rf -- "$ssh_dir"' EXIT
           printf '%s\n' "$DEV_SERVER_SSH_KEY" > "$ssh_dir/key"
           printf '%s\n' "$DEV_SERVER_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
-          ssh_options=(-o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
-            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15
-            -o "UserKnownHostsFile=$ssh_dir/known_hosts" -i "$ssh_dir/key")
-          target="$DEV_SERVER_USER@$DEV_SERVER_HOST"
-          release="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          remote_dir=".local/share/pap/dev-server/releases/$release"
 
-          ssh "${ssh_options[@]}" -p "$DEV_SERVER_SSH_PORT" -- "$target" "mkdir -p -- '$remote_dir'"
-          scp "${ssh_options[@]}" -P "$DEV_SERVER_SSH_PORT" -- \
-            compose.dev-server.yaml start.sh "$target:$remote_dir/"
-
-          ssh "${ssh_options[@]}" -p "$DEV_SERVER_SSH_PORT" -- "$target" \
-            bash -s -- "$release" "$IMAGE_REF" <<'REMOTE'
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 \
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts" -i "$ssh_dir/key" \
+            -p "$DEV_SERVER_SSH_PORT" -- "$DEV_SERVER_USER@$DEV_SERVER_HOST" \
+            bash -s -- "$GITHUB_SHA" <<'REMOTE'
           set -euo pipefail
-          umask 077
-
-          state_dir="$HOME/.local/share/pap/dev-server"
+          target=$1
+          repo="$HOME/project-pap-backend"
           env_file="$HOME/.config/pap/dev-server.env"
-          release_dir="$state_dir/releases/$1"
+          state_dir="$HOME/.local/share/pap/dev-server"
+          mkdir -p "$state_dir"
           exec 9> "$state_dir/deploy.lock"
           flock 9
 
-          if bash "$release_dir/start.sh" "$env_file" "$2"; then
-            if [[ -f "$state_dir/current" ]]; then
-              cp -- "$state_dir/current" "$state_dir/previous"
-            fi
-            printf '%s\n%s\n' "$1" "$2" > "$state_dir/current.new"
-            mv -- "$state_dir/current.new" "$state_dir/current"
+          cd "$repo"
+          git fetch --prune origin
+          if [[ "$(git rev-parse origin/dev-server)" != "$target" ]]; then
+            echo 'Skipping this release because dev-server has advanced.'
+            exit 0
+          fi
+
+          git checkout --force --detach "$target"
+          if bash start.sh "$env_file"; then
+            printf '%s\n' "$target" > "$state_dir/current"
+            echo "Deployed $target"
             exit 0
           fi
 
           if [[ -f "$state_dir/current" ]]; then
-            mapfile -t current < "$state_dir/current"
-            echo 'The rollout failed. Restoring the last healthy release.' >&2
-            if ! bash "$state_dir/releases/${current[0]}/start.sh" "$env_file" "${current[1]}"; then
-              echo 'The previous release also failed its startup checks.' >&2
-            fi
+            previous=$(cat "$state_dir/current")
+            echo "The rollout failed. Restoring $previous." >&2
+            git checkout --force --detach "$previous"
+            bash start.sh "$env_file" || echo 'The previous release also failed its checks.' >&2
           fi
           exit 1
           REMOTE

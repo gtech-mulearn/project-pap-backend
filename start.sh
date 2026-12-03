@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
+# Build and start the dev-server stack from the commit checked out next to this script.
+# Usage: bash start.sh <env-file>
 set -euo pipefail
 
-if [[ $# != 2 ]]; then
-    printf 'Usage: bash %s <env-file> <image@sha256:digest>\n' "${0##*/}" >&2
+if [[ $# != 1 ]]; then
+    printf 'Usage: bash %s <env-file>\n' "${0##*/}" >&2
     exit 2
 fi
 
@@ -11,12 +13,6 @@ if [[ ! -f "$env_file" || ! -r "$env_file" ]]; then
     printf 'Cannot read the dev-server environment file.\n' >&2
     exit 2
 fi
-
-if [[ ! "$2" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]]; then
-    printf 'Supply an image pinned by its SHA-256 digest.\n' >&2
-    exit 2
-fi
-export PAP_IMAGE="$2"
 
 release_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 compose=(docker compose --project-name pap-dev-server --project-directory "$release_dir"
@@ -27,5 +23,5 @@ if ! "${compose[@]}" config --environment | grep -E '^POSTGRES_PASSWORD=.' >/dev
     printf 'Set POSTGRES_PASSWORD in the dev-server environment file.\n' >&2
     exit 2
 fi
-"${compose[@]}" pull
-"${compose[@]}" up --detach --wait --wait-timeout 180
+"${compose[@]}" build --pull
+"${compose[@]}" up --detach --remove-orphans --wait --wait-timeout 180

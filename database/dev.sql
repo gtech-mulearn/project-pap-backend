@@ -53,20 +53,2418 @@ CREATE EXTENSION IF NOT EXISTS unaccent WITH SCHEMA public;
 
 COMMENT ON EXTENSION unaccent IS 'text search dictionary that removes accents';
 
+--
+-- Name: pap_audit_update(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.pap_audit_update() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    NEW.id := OLD.id;
+    NEW.created_by := OLD.created_by;
+    NEW.created_at := OLD.created_at;
+    NEW.updated_at := now();
+    NEW.updated_by := pap_current_user_id();
+    RETURN NEW;
+END
+$$;
+
+--
+-- Name: FUNCTION pap_audit_update(); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.pap_audit_update() IS 'BEFORE UPDATE: keeps id and created_*, sets updated_at and updated_by.';
+
+--
+-- Name: pap_check_claim_chain(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.pap_check_claim_chain() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    entity_state text;
+    prev bytea;
+    sup record;
+BEGIN
+    SELECT state_code INTO entity_state FROM entity WHERE id = NEW.entity_id;
+    IF entity_state IS DISTINCT FROM NEW.state_code THEN
+        RAISE EXCEPTION 'claim.state_code % must equal the entity''s routing key %', NEW.state_code, entity_state
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF NEW.chain_seq > 1 THEN
+        SELECT hash INTO prev FROM claim
+         WHERE state_code = NEW.state_code AND entity_id = NEW.entity_id
+           AND field_key = NEW.field_key AND chain_seq = NEW.chain_seq - 1;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'claim chain gap: no chain_seq % for this entity and field', NEW.chain_seq - 1
+                USING ERRCODE = 'check_violation';
+        END IF;
+        IF prev IS DISTINCT FROM NEW.prev_hash THEN
+            RAISE EXCEPTION 'claim prev_hash does not match the hash of chain_seq %', NEW.chain_seq - 1
+                USING ERRCODE = 'check_violation';
+        END IF;
+    END IF;
+    IF NEW.supersedes_claim_id IS NOT NULL THEN
+        SELECT entity_id, field_key INTO sup FROM claim
+         WHERE id = NEW.supersedes_claim_id AND state_code = NEW.state_code;
+        IF sup.entity_id IS DISTINCT FROM NEW.entity_id OR sup.field_key IS DISTINCT FROM NEW.field_key THEN
+            RAISE EXCEPTION 'a claim can only supersede a claim on the same entity and field'
+                USING ERRCODE = 'check_violation';
+        END IF;
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+--
+-- Name: FUNCTION pap_check_claim_chain(); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.pap_check_claim_chain() IS 'BEFORE INSERT on claim: routing key, contiguous chain and predecessor hash, same-field supersession.';
+
+--
+-- Name: pap_check_entity_types(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.pap_check_entity_types() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    i integer := 0;
+    r jsonb := to_jsonb(NEW);
+    v uuid;
+    got text;
+BEGIN
+    WHILE i < TG_NARGS LOOP
+        v := (r ->> TG_ARGV[i])::uuid;
+        IF v IS NOT NULL THEN
+            SELECT entity_type_code INTO got FROM entity WHERE id = v;
+            IF got IS NULL OR NOT got = ANY (string_to_array(TG_ARGV[i + 1], ',')) THEN
+                RAISE EXCEPTION '%.% must reference an entity of type % (got %)',
+                    TG_TABLE_NAME, TG_ARGV[i], TG_ARGV[i + 1], coalesce(got, 'none')
+                    USING ERRCODE = 'foreign_key_violation';
+            END IF;
+        END IF;
+        i := i + 2;
+    END LOOP;
+    RETURN NEW;
+END
+$$;
+
+--
+-- Name: FUNCTION pap_check_entity_types(); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.pap_check_entity_types() IS 'Typed registry links: argument pairs (column, comma-separated entity types).';
+
+--
+-- Name: pap_check_own_entity(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.pap_check_own_entity() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    e record;
+BEGIN
+    SELECT entity_type_code, state_code INTO e FROM entity WHERE id = NEW.id;
+    IF NOT FOUND OR e.entity_type_code <> TG_ARGV[0] THEN
+        RAISE EXCEPTION '%.id must be an entity of type % (got %)', TG_TABLE_NAME, TG_ARGV[0],
+            coalesce(e.entity_type_code, 'no entity row')
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    IF TG_NARGS > 1 AND e.state_code IS DISTINCT FROM to_jsonb(NEW) ->> TG_ARGV[1] THEN
+        RAISE EXCEPTION '%.% must equal the registry state_code %', TG_TABLE_NAME, TG_ARGV[1], e.state_code
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+--
+-- Name: FUNCTION pap_check_own_entity(); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.pap_check_own_entity() IS 'Subtype tables: the row''s id is a registry entity of this type and routing key.';
+
+--
+-- Name: pap_check_user_role(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.pap_check_user_role() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    kind text;
+    r record;
+BEGIN
+    SELECT account_kind_code INTO kind FROM "user" WHERE id = NEW.user_id;
+    SELECT code, is_service_role INTO r FROM roles WHERE id = NEW.role_id;
+    IF (kind = 'service') IS DISTINCT FROM r.is_service_role THEN
+        RAISE EXCEPTION 'role % cannot be held by a % account', r.code, kind
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF NEW.state_code IS NULL AND NOT (r.is_service_role OR r.code = 'admin') THEN
+        RAISE EXCEPTION 'role % needs a state scope; only admin and service roles are national', r.code
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+--
+-- Name: FUNCTION pap_check_user_role(); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.pap_check_user_role() IS 'Service accounts hold service roles only; only admin and service roles may be national.';
+
+--
+-- Name: pap_create_state_partition(text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.pap_create_state_partition(p_state text) RETURNS integer
+    LANGUAGE plpgsql
+    AS $_$
+DECLARE
+    r record;
+    made integer := 0;
+BEGIN
+    IF p_state !~ '^[a-z]{2}$' THEN
+        RAISE EXCEPTION 'state code must be two lowercase letters, got %', p_state;
+    END IF;
+    FOR r IN
+        SELECT c.relname
+          FROM pg_partitioned_table pt
+          JOIN pg_class c ON c.oid = pt.partrelid
+          JOIN pg_namespace ns ON ns.oid = c.relnamespace
+         WHERE ns.nspname = 'public' AND NOT c.relispartition
+         ORDER BY c.relname
+    LOOP
+        IF to_regclass(format('public.%I', r.relname || '_' || p_state)) IS NULL THEN
+            EXECUTE format('CREATE TABLE public.%I PARTITION OF public.%I FOR VALUES IN (%L)',
+                           r.relname || '_' || p_state, r.relname, p_state);
+            made := made + 1;
+        END IF;
+    END LOOP;
+    RETURN made;
+END
+$_$;
+
+--
+-- Name: FUNCTION pap_create_state_partition(p_state text); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.pap_create_state_partition(p_state text) IS 'Creates <table>_<state> for every partitioned table that lacks it. Run once per new state; alters that add partitioned tables run it for existing states.';
+
+--
+-- Name: pap_current_user_id(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.pap_current_user_id() RETURNS uuid
+    LANGUAGE plpgsql STABLE
+    AS $$
+DECLARE
+    v text := current_setting('pap.user_id', true);
+BEGIN
+    IF v IS NULL OR v = '' THEN
+        RAISE EXCEPTION 'pap.user_id is not set: run SET LOCAL pap.user_id = ''<user id>'' before writing'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN v::uuid;
+END
+$$;
+
+--
+-- Name: FUNCTION pap_current_user_id(); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.pap_current_user_id() IS 'Acting user (person or service account) from the pap.user_id session setting.';
+
+--
+-- Name: pap_reject_change(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.pap_reject_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    RAISE EXCEPTION '% is append-only: % is not allowed', TG_TABLE_NAME, TG_OP
+        USING ERRCODE = 'insufficient_privilege';
+END
+$$;
+
+--
+-- Name: FUNCTION pap_reject_change(); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.pap_reject_change() IS 'BEFORE UPDATE OR DELETE on append-only tables.';
+
+--
+-- Name: pap_reject_column_change(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.pap_reject_column_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    i integer;
+    o jsonb := to_jsonb(OLD);
+    n jsonb := to_jsonb(NEW);
+BEGIN
+    FOR i IN 0 .. TG_NARGS - 1 LOOP
+        IF o -> TG_ARGV[i] IS DISTINCT FROM n -> TG_ARGV[i] THEN
+            RAISE EXCEPTION '%.% cannot change once written', TG_TABLE_NAME, TG_ARGV[i]
+                USING ERRCODE = 'insufficient_privilege';
+        END IF;
+    END LOOP;
+    RETURN NEW;
+END
+$$;
+
+--
+-- Name: FUNCTION pap_reject_column_change(); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.pap_reject_column_change() IS 'BEFORE UPDATE: refuses changes to the columns named in the trigger arguments.';
+
+--
+-- Name: pap_uuidv7(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.pap_uuidv7() RETURNS uuid
+    LANGUAGE sql PARALLEL SAFE
+    AS $$
+    -- 48-bit Unix time in ms, then the random bits of a v4 UUID with the version set to 7.
+    SELECT encode(
+        set_bit(
+            set_bit(
+                overlay(uuid_send(gen_random_uuid())
+                        PLACING substring(int8send(floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint) FROM 3)
+                        FROM 1 FOR 6),
+                52, 1),
+            53, 1),
+        'hex')::uuid
+$$;
+
+--
+-- Name: FUNCTION pap_uuidv7(); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.pap_uuidv7() IS 'Time-ordered UUIDv7 for every id column (PostgreSQL 16 has no uuidv7()).';
+
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
+
+--
+-- Name: adapter_run; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.adapter_run (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    adapter_key text NOT NULL,
+    run_key text NOT NULL,
+    scope_place_id uuid,
+    input_url text,
+    source_record_id uuid,
+    started_at timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    outcome_code text NOT NULL,
+    attempt_count integer DEFAULT 0 NOT NULL,
+    error_code text,
+    CONSTRAINT adapter_run_adapter_key_check CHECK ((adapter_key ~ '^[a-z][a-z0-9_.]*$'::text)),
+    CONSTRAINT adapter_run_attempt_count_check CHECK ((attempt_count >= 0)),
+    CONSTRAINT adapter_run_error_code_check CHECK ((error_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT adapter_run_outcome_code_check CHECK ((outcome_code = ANY (ARRAY['running'::text, 'succeeded'::text, 'unchanged'::text, 'failed'::text, 'quarantined'::text])))
+);
+
+--
+-- Name: TABLE adapter_run; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.adapter_run IS 'Private. One scheduled or manual adapter invocation.';
+
+--
+-- Name: affidavit; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.affidavit (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    candidacy_id uuid NOT NULL,
+    filing_key text NOT NULL
+);
+
+--
+-- Name: TABLE affidavit; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.affidavit IS 'One official declaration filing for a candidacy.';
+
+--
+-- Name: affidavit_asset; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.affidavit_asset (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    affidavit_id uuid NOT NULL,
+    line_key text NOT NULL
+);
+
+--
+-- Name: TABLE affidavit_asset; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.affidavit_asset IS 'One declared asset line in a filing.';
+
+--
+-- Name: affidavit_case; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.affidavit_case (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    affidavit_id uuid NOT NULL,
+    line_key text NOT NULL
+);
+
+--
+-- Name: TABLE affidavit_case; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.affidavit_case IS 'One case as declared in a filing.';
+
+--
+-- Name: affidavit_current; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.affidavit_current (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    entity_id uuid NOT NULL,
+    public_id text NOT NULL,
+    as_of_date date NOT NULL,
+    fact_refs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    candidacy_id uuid,
+    filed_on date,
+    source_record_id uuid,
+    age_at_filing smallint,
+    occupation jsonb,
+    name_in_affidavit text,
+    father_name jsonb,
+    mother_name jsonb,
+    declared_case_count integer,
+    declared_conviction_count integer,
+    CONSTRAINT affidavit_current_declared_case_count_check CHECK ((declared_case_count >= 0)),
+    CONSTRAINT affidavit_current_declared_conviction_count_check CHECK ((declared_conviction_count >= 0))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE affidavit_current; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.affidavit_current IS 'Published projection: affidavits. Detail lines join by affidavit ID.';
+
+--
+-- Name: affidavit_education; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.affidavit_education (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    affidavit_id uuid NOT NULL,
+    line_key text NOT NULL
+);
+
+--
+-- Name: TABLE affidavit_education; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.affidavit_education IS 'One education line in a filing.';
+
+--
+-- Name: affidavit_liability; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.affidavit_liability (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    affidavit_id uuid NOT NULL,
+    line_key text NOT NULL
+);
+
+--
+-- Name: TABLE affidavit_liability; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.affidavit_liability IS 'One declared liability line in a filing.';
+
+--
+-- Name: boundary; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.boundary (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    place_id uuid NOT NULL,
+    version_key text NOT NULL,
+    geometry public.geometry(MultiPolygon,4326) NOT NULL,
+    geometry_sha256 bytea NOT NULL,
+    CONSTRAINT boundary_geometry_check CHECK (public.st_isvalid(geometry)),
+    CONSTRAINT boundary_geometry_sha256_check CHECK ((octet_length(geometry_sha256) = 32))
+);
+
+--
+-- Name: TABLE boundary; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.boundary IS 'One immutable sourced geometry version of a place.';
+
+--
+-- Name: candidacy; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.candidacy (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    contest_id uuid NOT NULL,
+    person_id uuid NOT NULL
+);
+
+--
+-- Name: TABLE candidacy; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.candidacy IS 'One matched candidate entry in a contest.';
+
+--
+-- Name: check_entry; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.check_entry (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    review_task_id uuid NOT NULL,
+    source_record_id uuid NOT NULL,
+    source_locator jsonb NOT NULL,
+    entered_value jsonb NOT NULL
+);
+
+--
+-- Name: TABLE check_entry; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.check_entry IS 'Append-only. One independent blind-check answer. created_by is the checker.';
+
+--
+-- Name: claim; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.claim (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    entity_id uuid NOT NULL,
+    scope_place_id uuid,
+    field_key text NOT NULL,
+    value jsonb NOT NULL,
+    valid_from date NOT NULL,
+    valid_to date,
+    source_record_id uuid NOT NULL,
+    source_locator jsonb NOT NULL,
+    source_kind_code text NOT NULL,
+    extracted_by_user_id uuid,
+    draft_claim_id uuid,
+    supersedes_claim_id uuid,
+    supersession_reason jsonb,
+    schema_version text NOT NULL,
+    publishable boolean NOT NULL,
+    machine_translated boolean DEFAULT false NOT NULL,
+    append_key text NOT NULL,
+    chain_seq bigint NOT NULL,
+    prev_hash bytea,
+    hash bytea NOT NULL,
+    CONSTRAINT claim_chain_seq_check CHECK ((chain_seq > 0)),
+    CONSTRAINT claim_check1 CHECK (((valid_to IS NULL) OR (valid_to > valid_from))),
+    CONSTRAINT claim_check2 CHECK (((supersedes_claim_id IS NULL) OR (supersession_reason IS NOT NULL))),
+    CONSTRAINT claim_check3 CHECK (((chain_seq = 1) = (prev_hash IS NULL))),
+    CONSTRAINT claim_field_key_check CHECK ((field_key ~ '^[a-z][a-z0-9_]*(\.[a-z]{2,3}(-[A-Za-z0-9]+)*)?$'::text)),
+    CONSTRAINT claim_hash_check CHECK ((octet_length(hash) = 32)),
+    CONSTRAINT claim_prev_hash_check CHECK ((octet_length(prev_hash) = 32)),
+    CONSTRAINT claim_source_kind_code_check CHECK ((source_kind_code = ANY (ARRAY['official_api'::text, 'official_document'::text, 'community_data'::text, 'observation'::text, 'editorial'::text])))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE claim; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.claim IS 'Append-only ledger. One dated, sourced value for an entity''s field; the record of truth. created_at is published as recorded_at.';
+
+--
+-- Name: claim_event; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.claim_event (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    claim_id uuid NOT NULL,
+    event_type_code text NOT NULL,
+    check_entry_id uuid,
+    related_claim_id uuid,
+    report_id uuid,
+    reason jsonb,
+    event_key text NOT NULL,
+    CONSTRAINT claim_event_check1 CHECK (((event_type_code <> ALL (ARRAY['match'::text, 'mismatch'::text])) OR (check_entry_id IS NOT NULL))),
+    CONSTRAINT claim_event_event_type_code_check CHECK ((event_type_code ~ '^[a-z][a-z0-9_]*$'::text))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE claim_event; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.claim_event IS 'Append-only. Verification, publication and correction actions on a claim. created_by is the actor.';
+
+--
+-- Name: constituency; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.constituency (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    seat_type_code text NOT NULL,
+    eci_number integer NOT NULL,
+    delimitation_year smallint NOT NULL,
+    CONSTRAINT constituency_delimitation_year_check CHECK (((delimitation_year >= 1950) AND (delimitation_year <= 2100))),
+    CONSTRAINT constituency_eci_number_check CHECK ((eci_number > 0)),
+    CONSTRAINT constituency_seat_type_code_check CHECK ((seat_type_code = ANY (ARRAY['pc'::text, 'ac'::text])))
+);
+
+--
+-- Name: TABLE constituency; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.constituency IS 'One Lok Sabha (pc) or Assembly (ac) seat per delimitation version.';
+
+--
+-- Name: contest; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.contest (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    election_id uuid NOT NULL,
+    seat_id uuid NOT NULL
+);
+
+--
+-- Name: TABLE contest; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.contest IS 'One seat in one election.';
+
+--
+-- Name: contribution_event; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.contribution_event (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    event_key text NOT NULL,
+    action_code text NOT NULL,
+    contributor_user_id uuid,
+    claim_event_state_code text,
+    claim_event_id uuid,
+    report_id uuid,
+    import_batch_id uuid,
+    CONSTRAINT contribution_event_action_code_check CHECK ((action_code = ANY (ARRAY['collection'::text, 'extraction'::text, 'check'::text, 'editorial'::text, 'report'::text]))),
+    CONSTRAINT contribution_event_check1 CHECK (((claim_event_id IS NULL) = (claim_event_state_code IS NULL))),
+    CONSTRAINT contribution_event_check2 CHECK ((num_nonnulls(claim_event_id, report_id, import_batch_id) >= 1))
+);
+
+--
+-- Name: TABLE contribution_event; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.contribution_event IS 'Append-only audit event that can supply approved public credit.';
+
+--
+-- Name: correction_note; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.correction_note (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    entity_id uuid NOT NULL,
+    report_id uuid,
+    claim_event_state_code text,
+    claim_event_id uuid,
+    resolution_code text NOT NULL,
+    note_on date NOT NULL,
+    note_text jsonb NOT NULL,
+    note_key text NOT NULL,
+    CONSTRAINT correction_note_check1 CHECK (((claim_event_id IS NULL) = (claim_event_state_code IS NULL))),
+    CONSTRAINT correction_note_check2 CHECK (((resolution_code <> 'corrected'::text) OR (claim_event_id IS NOT NULL))),
+    CONSTRAINT correction_note_resolution_code_check CHECK ((resolution_code = ANY (ARRAY['corrected'::text, 'explained'::text])))
+);
+
+--
+-- Name: TABLE correction_note; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.correction_note IS 'Public, append-only dated note on a page saying what was corrected or why nothing changed.';
+
+--
+-- Name: council_decision; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.council_decision (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    meeting_id uuid NOT NULL,
+    decision_key text NOT NULL
+);
+
+--
+-- Name: TABLE council_decision; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.council_decision IS 'One item in a council meeting''s minutes (later feature).';
+
+--
+-- Name: council_meeting; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.council_meeting (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    local_body_id uuid NOT NULL,
+    meeting_key text NOT NULL
+);
+
+--
+-- Name: TABLE council_meeting; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.council_meeting IS 'One meeting of a local council (later feature).';
+
+--
+-- Name: coverage_entry; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.coverage_entry (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    place_id uuid NOT NULL,
+    dataset_code text NOT NULL,
+    coverage_key text NOT NULL,
+    coverage_state_code text NOT NULL,
+    adapter_key text,
+    source_record_id uuid,
+    import_batch_id uuid,
+    rti_request_id uuid,
+    last_checked_at timestamp with time zone NOT NULL,
+    CONSTRAINT coverage_entry_coverage_state_code_check CHECK ((coverage_state_code = ANY (ARRAY['missing'::text, 'requested'::text, 'partial'::text, 'available'::text, 'not_added_yet'::text, 'later_phase'::text]))),
+    CONSTRAINT coverage_entry_dataset_code_check CHECK ((dataset_code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE coverage_entry; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.coverage_entry IS 'Coverage register: one dataset, place and period. Drives the not-added-yet and Requested by RTI states.';
+
+--
+-- Name: data_release; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.data_release (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    version text NOT NULL,
+    schema_version text NOT NULL,
+    as_of_date date NOT NULL,
+    ledger_cutoff_at timestamp with time zone NOT NULL,
+    previous_release_id uuid,
+    chain_root_hash bytea,
+    workflow_state_code text NOT NULL,
+    published_at timestamp with time zone,
+    CONSTRAINT data_release_chain_root_hash_check CHECK ((octet_length(chain_root_hash) = 32))
+);
+
+--
+-- Name: TABLE data_release; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.data_release IS 'One versioned public data snapshot (monthly release).';
+
+--
+-- Name: data_release_file; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.data_release_file (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    release_id uuid NOT NULL,
+    file_path text NOT NULL,
+    dataset_code text NOT NULL,
+    format_code text NOT NULL,
+    public_object_key text NOT NULL,
+    sha256 bytea NOT NULL,
+    size_bytes bigint NOT NULL,
+    CONSTRAINT data_release_file_dataset_code_check CHECK ((dataset_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT data_release_file_format_code_check CHECK ((format_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT data_release_file_sha256_check CHECK ((octet_length(sha256) = 32)),
+    CONSTRAINT data_release_file_size_bytes_check CHECK ((size_bytes >= 0))
+);
+
+--
+-- Name: TABLE data_release_file; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.data_release_file IS 'One file in a data release.';
+
+--
+-- Name: dead_letter; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.dead_letter (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    adapter_run_id uuid NOT NULL,
+    input_key text NOT NULL,
+    source_record_id uuid,
+    staging_ref text,
+    error_code text NOT NULL,
+    error_details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    workflow_state_code text NOT NULL,
+    replay_count integer DEFAULT 0 NOT NULL,
+    replayed_by_run_id uuid,
+    CONSTRAINT dead_letter_error_code_check CHECK ((error_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT dead_letter_replay_count_check CHECK ((replay_count >= 0)),
+    CONSTRAINT dead_letter_workflow_state_code_check CHECK ((workflow_state_code = ANY (ARRAY['open'::text, 'scheduled'::text, 'resolved'::text, 'discarded'::text])))
+);
+
+--
+-- Name: TABLE dead_letter; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.dead_letter IS 'Private failure queue for input that needs investigation before replay.';
+
+--
+-- Name: district; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.district (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    lgd_code text NOT NULL,
+    CONSTRAINT district_lgd_code_check CHECK ((lgd_code ~ '^[0-9A-Za-z]+$'::text))
+);
+
+--
+-- Name: TABLE district; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.district IS 'District. Its OCD ID includes the LGD district code.';
+
+--
+-- Name: draft_claim; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.draft_claim (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    draft_key text NOT NULL,
+    entity_id uuid NOT NULL,
+    field_key text NOT NULL,
+    proposed_value jsonb NOT NULL,
+    valid_from date NOT NULL,
+    valid_to date,
+    source_record_id uuid NOT NULL,
+    source_locator jsonb NOT NULL,
+    source_kind_code text NOT NULL,
+    schema_version text NOT NULL,
+    import_row_id uuid,
+    origin_code text NOT NULL,
+    confirmed_by_user_id uuid,
+    workflow_state_code text NOT NULL,
+    confirmed_at timestamp with time zone,
+    CONSTRAINT draft_claim_check1 CHECK (((confirmed_at IS NULL) = (confirmed_by_user_id IS NULL))),
+    CONSTRAINT draft_claim_check2 CHECK (((valid_to IS NULL) OR (valid_to > valid_from))),
+    CONSTRAINT draft_claim_check3 CHECK (((origin_code <> ALL (ARRAY['ocr'::text, 'ai'::text, 'machine_translation'::text])) OR (workflow_state_code <> ALL (ARRAY['confirmed'::text, 'imported'::text])) OR (confirmed_by_user_id IS NOT NULL))),
+    CONSTRAINT draft_claim_origin_code_check CHECK ((origin_code = ANY (ARRAY['human'::text, 'adapter'::text, 'ocr'::text, 'ai'::text, 'machine_translation'::text]))),
+    CONSTRAINT draft_claim_source_kind_code_check CHECK ((source_kind_code = ANY (ARRAY['official_api'::text, 'official_document'::text, 'community_data'::text, 'observation'::text, 'editorial'::text]))),
+    CONSTRAINT draft_claim_workflow_state_code_check CHECK ((workflow_state_code = ANY (ARRAY['draft'::text, 'confirmed'::text, 'imported'::text, 'rejected'::text])))
+);
+
+--
+-- Name: TABLE draft_claim; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.draft_claim IS 'Private candidate value. OCR, AI and machine-translation output starts here and needs a person''s confirmation.';
+
+--
+-- Name: election; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.election (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    authority_code text NOT NULL,
+    election_type_code text NOT NULL,
+    CONSTRAINT election_authority_code_check CHECK ((authority_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT election_election_type_code_check CHECK ((election_type_code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE election; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.election IS 'One election programme. Contests can be in several places.';
+
+--
+-- Name: election_current; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.election_current (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    entity_id uuid NOT NULL,
+    public_id text NOT NULL,
+    as_of_date date NOT NULL,
+    fact_refs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    name jsonb,
+    authority_code text,
+    election_type_code text,
+    election_year smallint,
+    poll_from date,
+    poll_to date,
+    count_on date,
+    CONSTRAINT election_current_authority_code_check CHECK ((authority_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT election_current_election_type_code_check CHECK ((election_type_code ~ '^[a-z][a-z0-9_]*$'::text))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE election_current; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.election_current IS 'Published projection: elections.';
+
+--
+-- Name: entity; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.entity (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    public_id text NOT NULL,
+    entity_type_code text NOT NULL,
+    state_code text NOT NULL,
+    CONSTRAINT entity_entity_type_code_check CHECK ((entity_type_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT entity_public_id_check CHECK ((public_id <> ''::text)),
+    CONSTRAINT entity_state_code_check CHECK ((state_code ~ '^[a-z]{2}$'::text))
+);
+
+--
+-- Name: TABLE entity; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.entity IS 'Shared registry for civic identities and sources. public_id is the permanent national ID (OCD division, pap-person:, pap-src:sha256:, ...). Never deleted or reused.';
+
+--
+-- Name: entity_image; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.entity_image (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    subject_id uuid NOT NULL,
+    source_record_id uuid NOT NULL,
+    image_role_code text NOT NULL,
+    image_key text NOT NULL,
+    CONSTRAINT entity_image_image_role_code_check CHECK ((image_role_code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE entity_image; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.entity_image IS 'Image shown for a record. The file is a source_record; unpublished until its licence and credit are recorded.';
+
+--
+-- Name: evidence_link; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.evidence_link (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    promise_id uuid NOT NULL,
+    work_id uuid,
+    evidence_source_id uuid NOT NULL,
+    evidence_key text NOT NULL
+);
+
+--
+-- Name: TABLE evidence_link; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.evidence_link IS 'Dated, documented connection between a promise and a work or other record.';
+
+--
+-- Name: external_id; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.external_id (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    entity_id uuid NOT NULL,
+    system_code text NOT NULL,
+    scope_key text DEFAULT ''::text NOT NULL,
+    external_key text NOT NULL,
+    CONSTRAINT external_id_system_code_check CHECK ((system_code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE external_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.external_id IS 'Mapping of an external identifier (LGD, SEC, ECI, Sansad, Wikidata, K-SMART, OCD alias) to a PAP identity.';
+
+--
+-- Name: field_observation; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.field_observation (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    visit_kind_code text NOT NULL,
+    ward_id uuid,
+    work_id uuid,
+    observation_key text NOT NULL,
+    CONSTRAINT field_observation_check1 CHECK (((visit_kind_code <> 'ward_sabha_visit'::text) OR (ward_id IS NOT NULL))),
+    CONSTRAINT field_observation_check2 CHECK (((visit_kind_code <> 'work_site_check'::text) OR (work_id IS NOT NULL))),
+    CONSTRAINT field_observation_visit_kind_code_check CHECK ((visit_kind_code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE field_observation; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.field_observation IS 'Sourced field update: ward sabha visit, work site check or record check. Shown beside official facts, never in place of them.';
+
+--
+-- Name: field_observation_source; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.field_observation_source (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    observation_id uuid NOT NULL,
+    source_record_id uuid NOT NULL,
+    source_locators jsonb
+);
+
+--
+-- Name: TABLE field_observation_source; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.field_observation_source IS 'Photo or document behind one field observation.';
+
+--
+-- Name: front; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.front (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL
+);
+
+--
+-- Name: TABLE front; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.front IS 'Political alliance (front).';
+
+--
+-- Name: front_membership; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.front_membership (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    front_id uuid NOT NULL,
+    party_id uuid NOT NULL,
+    membership_key text NOT NULL
+);
+
+--
+-- Name: TABLE front_membership; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.front_membership IS 'Dated membership of a party in a front.';
+
+--
+-- Name: fund_position; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.fund_position (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    scheme_id uuid NOT NULL,
+    recipient_id uuid NOT NULL,
+    financial_year_start smallint NOT NULL,
+    statement_as_of date NOT NULL,
+    statement_key text NOT NULL,
+    CONSTRAINT fund_position_financial_year_start_check CHECK (((financial_year_start >= 1950) AND (financial_year_start <= 2100)))
+);
+
+--
+-- Name: TABLE fund_position; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.fund_position IS 'One as-of statement for a scheme, recipient and financial year.';
+
+--
+-- Name: fund_position_current; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.fund_position_current (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    entity_id uuid NOT NULL,
+    public_id text NOT NULL,
+    as_of_date date NOT NULL,
+    fact_refs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    scheme_id uuid,
+    recipient_id uuid,
+    financial_year_start smallint,
+    statement_as_of date,
+    statement_key text,
+    currency_code character(3),
+    allocated_paise bigint,
+    sanctioned_paise bigint,
+    released_paise bigint,
+    spent_paise bigint,
+    CONSTRAINT fund_position_current_allocated_paise_check CHECK ((allocated_paise >= 0)),
+    CONSTRAINT fund_position_current_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
+    CONSTRAINT fund_position_current_released_paise_check CHECK ((released_paise >= 0)),
+    CONSTRAINT fund_position_current_sanctioned_paise_check CHECK ((sanctioned_paise >= 0)),
+    CONSTRAINT fund_position_current_spent_paise_check CHECK ((spent_paise >= 0))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE fund_position_current; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.fund_position_current IS 'Published projection: fund statements.';
+
+--
+-- Name: fund_scheme; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.fund_scheme (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    scheme_code text NOT NULL,
+    CONSTRAINT fund_scheme_scheme_code_check CHECK ((scheme_code ~ '^[a-z0-9][a-z0-9_.-]*$'::text))
+);
+
+--
+-- Name: TABLE fund_scheme; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.fund_scheme IS 'One funding programme.';
+
+--
+-- Name: fund_scheme_current; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.fund_scheme_current (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    entity_id uuid NOT NULL,
+    public_id text NOT NULL,
+    as_of_date date NOT NULL,
+    fact_refs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    scheme_code text,
+    name jsonb,
+    short_name jsonb,
+    fund_group_code text,
+    administering_org_id uuid,
+    government_level_code text,
+    rules_source_id uuid,
+    CONSTRAINT fund_scheme_current_fund_group_code_check CHECK ((fund_group_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT fund_scheme_current_government_level_code_check CHECK ((government_level_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT fund_scheme_current_scheme_code_check CHECK ((scheme_code ~ '^[a-z][a-z0-9_]*$'::text))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE fund_scheme_current; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.fund_scheme_current IS 'Published projection: fund schemes (fund pages).';
+
+--
+-- Name: government_claim; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.government_claim (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    source_record_id uuid NOT NULL,
+    subject_id uuid NOT NULL,
+    statement_key text NOT NULL
+);
+
+--
+-- Name: TABLE government_claim; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.government_claim IS 'Attributed government statement about progress. Shown beside documented status, never merged.';
+
+--
+-- Name: import_batch; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.import_batch (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    batch_key text NOT NULL,
+    input_source_id uuid,
+    adapter_run_id uuid,
+    scope_place_id uuid,
+    schema_version text NOT NULL,
+    workflow_state_code text NOT NULL,
+    validation_report_key text,
+    validated_at timestamp with time zone,
+    open_data_consent_at timestamp with time zone,
+    CONSTRAINT import_batch_check1 CHECK (((adapter_run_id IS NOT NULL) OR (open_data_consent_at IS NOT NULL))),
+    CONSTRAINT import_batch_workflow_state_code_check CHECK ((workflow_state_code = ANY (ARRAY['received'::text, 'rejected'::text, 'accepted'::text, 'queued'::text])))
+);
+
+--
+-- Name: TABLE import_batch; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.import_batch IS 'One workbook upload or adapter input, accepted or rejected as a unit. created_by is the submitter.';
+
+--
+-- Name: import_batch_file; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.import_batch_file (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    batch_id uuid NOT NULL,
+    source_record_id uuid NOT NULL,
+    original_file_name text NOT NULL,
+    file_role_code text NOT NULL,
+    CONSTRAINT import_batch_file_file_role_code_check CHECK ((file_role_code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE import_batch_file; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.import_batch_file IS 'One file sent with a batch: the workbook, a document or a photo.';
+
+--
+-- Name: import_row; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.import_row (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    batch_id uuid NOT NULL,
+    sheet_id uuid,
+    row_key text NOT NULL,
+    input_locator jsonb NOT NULL,
+    source_record_id uuid,
+    source_file_name text,
+    source_locator jsonb,
+    matched_entity_id uuid,
+    mapped_values jsonb NOT NULL,
+    submitter_note text,
+    workflow_state_code text NOT NULL
+);
+
+--
+-- Name: TABLE import_row; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.import_row IS 'One validated input row or adapter record.';
+
+--
+-- Name: import_sheet; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.import_sheet (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    batch_id uuid NOT NULL,
+    sheet_name text NOT NULL,
+    sheet_kind_code text NOT NULL,
+    sheet_position smallint NOT NULL,
+    data_row_count integer NOT NULL,
+    skipped_row_count integer NOT NULL,
+    workflow_state_code text NOT NULL,
+    CONSTRAINT import_sheet_data_row_count_check CHECK ((data_row_count >= 0)),
+    CONSTRAINT import_sheet_sheet_kind_code_check CHECK ((sheet_kind_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT import_sheet_sheet_position_check CHECK ((sheet_position >= 0)),
+    CONSTRAINT import_sheet_skipped_row_count_check CHECK ((skipped_row_count >= 0)),
+    CONSTRAINT import_sheet_workflow_state_code_check CHECK ((workflow_state_code = ANY (ARRAY['received'::text, 'rejected'::text, 'accepted'::text])))
+);
+
+--
+-- Name: TABLE import_sheet; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.import_sheet IS 'One sheet of an uploaded workbook.';
+
+--
+-- Name: legislature_term; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.legislature_term (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    body_code text NOT NULL,
+    body_place_id uuid NOT NULL,
+    term_key text NOT NULL,
+    CONSTRAINT legislature_term_body_code_check CHECK ((body_code = ANY (ARRAY['lok_sabha'::text, 'state_assembly'::text, 'local_council'::text])))
+);
+
+--
+-- Name: TABLE legislature_term; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.legislature_term IS 'One term of an elected body: Lok Sabha, a state Assembly or a local council.';
+
+--
+-- Name: loan; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.loan (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    borrower_local_body_id uuid NOT NULL,
+    loan_key text NOT NULL
+);
+
+--
+-- Name: TABLE loan; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.loan IS 'One public borrowing agreement of a local body.';
+
+--
+-- Name: loan_current; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.loan_current (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    entity_id uuid NOT NULL,
+    public_id text NOT NULL,
+    as_of_date date NOT NULL,
+    fact_refs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    borrower_local_body_id uuid,
+    lender_name jsonb,
+    lender_org_id uuid,
+    agreement_reference text,
+    purpose jsonb,
+    currency_code character(3),
+    sanctioned_paise bigint,
+    outstanding_paise bigint,
+    balance_as_of date,
+    interest_rate_pct numeric,
+    start_on date,
+    end_on date,
+    borrowed_paise bigint,
+    last_repayment_year smallint,
+    CONSTRAINT loan_current_borrowed_paise_check CHECK ((borrowed_paise >= 0)),
+    CONSTRAINT loan_current_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
+    CONSTRAINT loan_current_interest_rate_pct_check CHECK ((interest_rate_pct >= (0)::numeric)),
+    CONSTRAINT loan_current_outstanding_paise_check CHECK ((outstanding_paise >= 0)),
+    CONSTRAINT loan_current_sanctioned_paise_check CHECK ((sanctioned_paise >= 0))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE loan_current; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.loan_current IS 'Published projection: loans.';
+
+--
+-- Name: local_body; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.local_body (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    type_code text NOT NULL,
+    lgd_code text NOT NULL,
+    CONSTRAINT local_body_lgd_code_check CHECK ((lgd_code ~ '^[0-9A-Za-z]+$'::text)),
+    CONSTRAINT local_body_type_code_check CHECK ((type_code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE local_body; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.local_body IS 'Local body. Hangs directly under the state; district membership is dated in local_body_district.';
+
+--
+-- Name: local_body_district; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.local_body_district (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    local_body_id uuid NOT NULL,
+    district_id uuid NOT NULL,
+    assignment_key text NOT NULL
+);
+
+--
+-- Name: TABLE local_body_district; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.local_body_district IS 'Dated assignment of a local body to a district.';
+
+--
+-- Name: local_body_type; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.local_body_type (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    code text NOT NULL,
+    label jsonb NOT NULL,
+    CONSTRAINT local_body_type_code_check CHECK ((code = ANY (ARRAY['gp'::text, 'bp'::text, 'dp'::text, 'mty'::text, 'mcorp'::text])))
+);
+
+--
+-- Name: TABLE local_body_type; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.local_body_type IS 'Local government tier codes. State-specific labels are vocabulary_term rows.';
+
+--
+-- Name: manifesto; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.manifesto (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    election_id uuid NOT NULL,
+    issuer_id uuid NOT NULL,
+    scope_place_id uuid,
+    manifesto_key text NOT NULL
+);
+
+--
+-- Name: TABLE manifesto; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.manifesto IS 'One manifesto across its language editions.';
+
+--
+-- Name: merge_log; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.merge_log (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    action_code text NOT NULL,
+    from_person_id uuid NOT NULL,
+    into_person_id uuid NOT NULL,
+    reverses_merge_id uuid,
+    merge_queue_item_id uuid,
+    source_record_id uuid,
+    reason jsonb NOT NULL,
+    CONSTRAINT merge_log_action_code_check CHECK ((action_code = ANY (ARRAY['merge'::text, 'reverse'::text]))),
+    CONSTRAINT merge_log_check1 CHECK (((action_code = 'reverse'::text) = (reverses_merge_id IS NOT NULL))),
+    CONSTRAINT merge_log_check2 CHECK ((from_person_id <> into_person_id))
+);
+
+--
+-- Name: TABLE merge_log; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.merge_log IS 'Append-only history of approved person merges and reversals. created_by is the editor.';
+
+--
+-- Name: merge_queue_item; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.merge_queue_item (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    import_row_id uuid NOT NULL,
+    candidate_person_ids uuid[] NOT NULL,
+    match_signal_codes text[] DEFAULT '{}'::text[] NOT NULL,
+    workflow_state_code text NOT NULL,
+    resolved_at timestamp with time zone,
+    resolved_by_user_id uuid,
+    resolution_code text,
+    resolved_person_id uuid,
+    CONSTRAINT merge_queue_item_check1 CHECK (((workflow_state_code = 'resolved'::text) = ((resolved_at IS NOT NULL) AND (resolved_by_user_id IS NOT NULL) AND (resolution_code IS NOT NULL)))),
+    CONSTRAINT merge_queue_item_resolution_code_check CHECK ((resolution_code = ANY (ARRAY['match_existing'::text, 'mint_new'::text, 'reject'::text]))),
+    CONSTRAINT merge_queue_item_workflow_state_code_check CHECK ((workflow_state_code = ANY (ARRAY['open'::text, 'resolved'::text])))
+);
+
+--
+-- Name: TABLE merge_queue_item; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.merge_queue_item IS 'Private queue for uncertain person matches.';
+
+--
+-- Name: money_event; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.money_event (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    work_id uuid NOT NULL,
+    event_key text NOT NULL
+);
+
+--
+-- Name: TABLE money_event; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.money_event IS 'One official order, transaction or certificate on a work''s timeline.';
+
+--
+-- Name: office_term; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.office_term (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    post_id uuid NOT NULL,
+    person_id uuid NOT NULL,
+    term_key text NOT NULL
+);
+
+--
+-- Name: TABLE office_term; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.office_term IS 'One documented tenure of a person in a post.';
+
+--
+-- Name: office_term_current; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.office_term_current (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    entity_id uuid NOT NULL,
+    public_id text NOT NULL,
+    as_of_date date NOT NULL,
+    fact_refs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    post_id uuid,
+    person_id uuid,
+    place_id uuid,
+    party_id uuid,
+    start_on date,
+    end_on date,
+    start_kind_code text,
+    end_kind_code text,
+    portfolio jsonb,
+    legislature_term_id uuid,
+    CONSTRAINT office_term_current_end_kind_code_check CHECK ((end_kind_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT office_term_current_start_kind_code_check CHECK ((start_kind_code ~ '^[a-z][a-z0-9_]*$'::text))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE office_term_current; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.office_term_current IS 'Published projection: office terms, including past terms.';
+
+--
+-- Name: organisation; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.organisation (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    org_kind_code text NOT NULL,
+    CONSTRAINT organisation_org_kind_code_check CHECK ((org_kind_code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE organisation; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.organisation IS 'Government department, agency, office, fund authority, lender or other body named in records.';
+
+--
+-- Name: organisation_current; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.organisation_current (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    entity_id uuid NOT NULL,
+    public_id text NOT NULL,
+    as_of_date date NOT NULL,
+    fact_refs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    org_kind_code text,
+    name jsonb,
+    short_name jsonb,
+    parent_org_id uuid,
+    government_level_code text,
+    slug text,
+    CONSTRAINT organisation_current_government_level_code_check CHECK ((government_level_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT organisation_current_org_kind_code_check CHECK ((org_kind_code ~ '^[a-z][a-z0-9_]*$'::text))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE organisation_current; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.organisation_current IS 'Published projection: organisations (department pages).';
+
+--
+-- Name: party; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.party (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL
+);
+
+--
+-- Name: TABLE party; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.party IS 'Political party. National parties use the in routing key.';
+
+--
+-- Name: party_current; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.party_current (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    entity_id uuid NOT NULL,
+    public_id text NOT NULL,
+    as_of_date date NOT NULL,
+    fact_refs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    name jsonb,
+    short_name jsonb,
+    colour_hex text,
+    recognition_code text,
+    symbol jsonb,
+    symbol_image_id uuid,
+    slug text,
+    CONSTRAINT party_current_colour_hex_check CHECK ((colour_hex ~ '^#[0-9A-Fa-f]{6}$'::text)),
+    CONSTRAINT party_current_recognition_code_check CHECK ((recognition_code ~ '^[a-z][a-z0-9_]*$'::text))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE party_current; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.party_current IS 'Published projection: latest public version of each party.';
+
+--
+-- Name: party_position; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.party_position (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    party_id uuid NOT NULL,
+    person_id uuid NOT NULL,
+    position_key text NOT NULL
+);
+
+--
+-- Name: TABLE party_position; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.party_position IS 'Documented role inside a party. Never a government office.';
+
+--
+-- Name: person; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.person (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL
+);
+
+--
+-- Name: TABLE person; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.person IS 'One identity per person across all offices and elections. Profile facts are claims.';
+
+--
+-- Name: person_current; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.person_current (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    entity_id uuid NOT NULL,
+    public_id text NOT NULL,
+    as_of_date date NOT NULL,
+    fact_refs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    name jsonb,
+    slug text,
+    gender_code text,
+    photo_source_id uuid,
+    biography jsonb,
+    birth_place jsonb,
+    native_place jsonb,
+    nationality_code text,
+    languages_known text[],
+    links jsonb,
+    CONSTRAINT person_current_gender_code_check CHECK ((gender_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT person_current_nationality_code_check CHECK ((nationality_code ~ '^[A-Z]{2}$'::text))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE person_current; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.person_current IS 'Published projection: latest public version of each person.';
+
+--
+-- Name: person_link; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.person_link (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    person_id uuid NOT NULL,
+    link_kind_code text NOT NULL,
+    link_key text NOT NULL,
+    CONSTRAINT person_link_link_kind_code_check CHECK ((link_kind_code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE person_link; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.person_link IS 'One public link for a person (official website or profile page, social media, Wikipedia).';
+
+--
+-- Name: person_match_input; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.person_match_input (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    person_id uuid,
+    import_row_id uuid,
+    affidavit_id uuid,
+    relation_kind_code text NOT NULL,
+    relative_name text NOT NULL,
+    relative_name_normalised text NOT NULL,
+    age_value smallint NOT NULL,
+    age_as_of date NOT NULL,
+    district_id uuid NOT NULL,
+    source_record_id uuid NOT NULL,
+    source_locator jsonb,
+    CONSTRAINT person_match_input_age_value_check CHECK (((age_value >= 0) AND (age_value <= 130))),
+    CONSTRAINT person_match_input_relation_kind_code_check CHECK ((relation_kind_code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE person_match_input; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.person_match_input IS 'Private. Matching input (relative''s name, age) read only by the importer. Never copied into the public record.';
+
+--
+-- Name: person_redirect; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.person_redirect (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    retired_person_id uuid NOT NULL,
+    target_person_id uuid NOT NULL,
+    merge_log_id uuid NOT NULL,
+    CONSTRAINT person_redirect_check1 CHECK ((retired_person_id <> target_person_id))
+);
+
+--
+-- Name: TABLE person_redirect; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.person_redirect IS 'Rebuildable lookup of current person redirects, derived from merge_log.';
+
+--
+-- Name: pin_code_ward; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.pin_code_ward (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    pin_code text NOT NULL,
+    ward_id uuid NOT NULL,
+    CONSTRAINT pin_code_ward_pin_code_check CHECK ((pin_code ~ '^[1-9][0-9]{5}$'::text))
+);
+
+--
+-- Name: TABLE pin_code_ward; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.pin_code_ward IS 'One PIN code to ward mapping. A PIN code can return several wards.';
+
+--
+-- Name: place_current; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.place_current (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    entity_id uuid NOT NULL,
+    public_id text NOT NULL,
+    as_of_date date NOT NULL,
+    fact_refs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    place_type_code text,
+    name jsonb,
+    slug text,
+    lgd_code text,
+    eci_number integer,
+    seat_type_code text,
+    local_body_type_code text,
+    ward_number integer,
+    delimitation_year smallint,
+    reservation_code text,
+    local_body_id uuid,
+    district_ids uuid[],
+    parent_pc_id uuid,
+    boundary_id uuid,
+    effective_from date,
+    effective_to date,
+    CONSTRAINT place_current_lgd_code_check CHECK ((lgd_code ~ '^[0-9A-Za-z]+$'::text)),
+    CONSTRAINT place_current_local_body_type_code_check CHECK ((local_body_type_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT place_current_place_type_code_check CHECK ((place_type_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT place_current_reservation_code_check CHECK ((reservation_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT place_current_seat_type_code_check CHECK ((seat_type_code ~ '^[a-z][a-z0-9_]*$'::text))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE place_current; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.place_current IS 'Published projection: latest public version of each place.';
+
+--
+-- Name: place_overlap; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.place_overlap (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    place_id uuid NOT NULL,
+    assembly_seat_id uuid NOT NULL,
+    mapping_key text NOT NULL,
+    place_boundary_id uuid,
+    seat_boundary_id uuid
+);
+
+--
+-- Name: TABLE place_overlap; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.place_overlap IS 'Dated mapping of a ward or local body to an Assembly segment. Shares are calculated in a view.';
+
+--
+-- Name: post; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.post (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    place_id uuid NOT NULL,
+    role_code text NOT NULL,
+    post_key text DEFAULT ''::text NOT NULL,
+    CONSTRAINT post_role_code_check CHECK ((role_code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE post; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.post IS 'An enduring role for a place, such as the MLA post of a seat or one ministry.';
+
+--
+-- Name: promise; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.promise (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    manifesto_id uuid NOT NULL,
+    sequence_no integer NOT NULL,
+    CONSTRAINT promise_sequence_no_check CHECK ((sequence_no > 0))
+);
+
+--
+-- Name: TABLE promise; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.promise IS 'One item extracted from a manifesto.';
+
+--
+-- Name: promise_current; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.promise_current (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    entity_id uuid NOT NULL,
+    public_id text NOT NULL,
+    as_of_date date NOT NULL,
+    fact_refs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    manifesto_id uuid,
+    promise_text jsonb,
+    topic_code text,
+    department_id uuid,
+    target_quantity numeric,
+    target_unit_code text,
+    due_on date,
+    CONSTRAINT promise_current_target_unit_code_check CHECK ((target_unit_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT promise_current_topic_code_check CHECK ((topic_code ~ '^[a-z][a-z0-9_]*$'::text))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE promise_current; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.promise_current IS 'Published projection: promises. Status comes from the promise_status view.';
+
+--
+-- Name: promise_place; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.promise_place (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    promise_id uuid NOT NULL,
+    place_id uuid NOT NULL
+);
+
+--
+-- Name: TABLE promise_place; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.promise_place IS 'Documented place a promise covers.';
+
+--
+-- Name: publish_outbox; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.publish_outbox (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    event_key text NOT NULL,
+    entity_id uuid NOT NULL,
+    action_code text NOT NULL,
+    claim_event_state_code text,
+    claim_event_id uuid,
+    available_at timestamp with time zone DEFAULT now() NOT NULL,
+    leased_until timestamp with time zone,
+    attempt_count integer DEFAULT 0 NOT NULL,
+    processed_at timestamp with time zone,
+    last_error_code text,
+    CONSTRAINT publish_outbox_action_code_check CHECK ((action_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT publish_outbox_attempt_count_check CHECK ((attempt_count >= 0)),
+    CONSTRAINT publish_outbox_check1 CHECK (((claim_event_id IS NULL) = (claim_event_state_code IS NULL))),
+    CONSTRAINT publish_outbox_last_error_code_check CHECK ((last_error_code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE publish_outbox; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.publish_outbox IS 'Durable queue of refreshes for a changed record and its dependent pages.';
+
+--
+-- Name: report; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.report (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    submission_key uuid NOT NULL,
+    public_reference text NOT NULL,
+    report_type_code text NOT NULL,
+    issue_kind_code text,
+    page_path text,
+    suggested_url text,
+    target_entity_id uuid,
+    target_claim_state_code text,
+    target_claim_id uuid,
+    scope_place_id uuid,
+    description jsonb NOT NULL,
+    workflow_state_code text NOT NULL,
+    resolution_code text,
+    closed_at timestamp with time zone,
+    CONSTRAINT report_check1 CHECK (((target_claim_id IS NULL) = (target_claim_state_code IS NULL))),
+    CONSTRAINT report_check2 CHECK (((workflow_state_code = 'closed'::text) = ((closed_at IS NOT NULL) AND (resolution_code IS NOT NULL)))),
+    CONSTRAINT report_issue_kind_code_check CHECK ((issue_kind_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT report_page_path_check CHECK ((page_path ~ '^/[^?#]*$'::text)),
+    CONSTRAINT report_public_reference_check CHECK ((public_reference ~ '^RPT-[0-9]{4}-[0-9]{4,}$'::text)),
+    CONSTRAINT report_report_type_code_check CHECK ((report_type_code = ANY (ARRAY['correction'::text, 'missing_source'::text, 'record_submission'::text, 'right_of_reply'::text]))),
+    CONSTRAINT report_resolution_code_check CHECK ((resolution_code = ANY (ARRAY['corrected'::text, 'explained'::text]))),
+    CONSTRAINT report_workflow_state_code_check CHECK ((workflow_state_code = ANY (ARRAY['received'::text, 'checked'::text, 'closed'::text])))
+);
+
+--
+-- Name: TABLE report; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.report IS 'Private intake for a correction, missing document, record submission or right of reply. No reporter contact details.';
+
+--
+-- Name: report_source; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.report_source (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    report_id uuid NOT NULL,
+    source_record_id uuid NOT NULL,
+    source_locators jsonb
+);
+
+--
+-- Name: TABLE report_source; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.report_source IS 'Document submitted with a report.';
+
+--
+-- Name: review_task; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.review_task (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    task_key text NOT NULL,
+    task_type_code text NOT NULL,
+    draft_claim_id uuid,
+    claim_state_code text,
+    claim_id uuid,
+    report_id uuid,
+    merge_queue_item_id uuid,
+    required_role_id uuid NOT NULL,
+    assigned_user_id uuid,
+    scope_place_id uuid NOT NULL,
+    workflow_state_code text NOT NULL,
+    resolved_at timestamp with time zone,
+    resolution_code text,
+    CONSTRAINT review_task_check1 CHECK ((num_nonnulls(draft_claim_id, claim_id, report_id, merge_queue_item_id) = 1)),
+    CONSTRAINT review_task_check2 CHECK (((claim_id IS NULL) = (claim_state_code IS NULL))),
+    CONSTRAINT review_task_resolution_code_check CHECK ((resolution_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT review_task_task_type_code_check CHECK ((task_type_code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE review_task; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.review_task IS 'One assignment: extraction, blind check, editor resolution, audit, report or duplicate match.';
+
+--
+-- Name: roles; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.roles (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    code text NOT NULL,
+    label jsonb NOT NULL,
+    description jsonb,
+    requires_mfa boolean DEFAULT false NOT NULL,
+    is_service_role boolean DEFAULT false NOT NULL,
+    CONSTRAINT roles_code_check CHECK ((code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE roles; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.roles IS 'Application roles. The permission matrix lives in the service code and its tests.';
+
+--
+-- Name: rti_reply; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.rti_reply (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    rti_request_id uuid NOT NULL,
+    source_record_id uuid NOT NULL,
+    received_on date NOT NULL
+);
+
+--
+-- Name: TABLE rti_reply; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.rti_reply IS 'Official reply to an RTI request.';
+
+--
+-- Name: rti_request; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.rti_request (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    target_entity_id uuid NOT NULL,
+    dataset_code text,
+    request_reference text,
+    request_text jsonb NOT NULL,
+    receiving_office_name jsonb NOT NULL,
+    filed_on date,
+    topic_code text NOT NULL,
+    due_on date,
+    appeal_filed_on date,
+    workflow_state_code text NOT NULL,
+    closed_at timestamp with time zone,
+    CONSTRAINT rti_request_dataset_code_check CHECK ((dataset_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT rti_request_topic_code_check CHECK ((topic_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT rti_request_workflow_state_code_check CHECK ((workflow_state_code = ANY (ARRAY['prepared'::text, 'filed'::text, 'replied'::text, 'closed'::text])))
+);
+
+--
+-- Name: TABLE rti_request; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.rti_request IS 'Private register of RTI requests for missing official records.';
 
 --
 -- Name: schema_history; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.schema_history (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
     version character(4) NOT NULL,
     name text NOT NULL,
     checksum character(64) NOT NULL,
-    applied_at timestamp with time zone DEFAULT now() NOT NULL,
-    applied_by text DEFAULT CURRENT_USER NOT NULL
+    created_by text DEFAULT CURRENT_USER NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by text,
+    updated_at timestamp with time zone
 );
 
 --
@@ -76,11 +2474,7015 @@ CREATE TABLE public.schema_history (
 COMMENT ON TABLE public.schema_history IS 'One row per applied database/alters file. Updated with the alter in the same transaction.';
 
 --
+-- Name: search_alias; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.search_alias (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    entity_id uuid NOT NULL,
+    language_tag text NOT NULL,
+    alias_kind_code text NOT NULL,
+    alias_text text NOT NULL,
+    normalized_text text NOT NULL,
+    claim_state_code text NOT NULL,
+    claim_id uuid NOT NULL,
+    CONSTRAINT search_alias_alias_kind_code_check CHECK ((alias_kind_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT search_alias_language_tag_check CHECK ((language_tag ~ '^[a-z]{2,3}(-[A-Za-z0-9]+)*$'::text))
+);
+
+--
+-- Name: TABLE search_alias; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.search_alias IS 'Rebuildable search input: one text variant in one language or script for a public record.';
+
+--
+-- Name: source_current; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.source_current (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    entity_id uuid NOT NULL,
+    public_id text NOT NULL,
+    as_of_date date NOT NULL,
+    fact_refs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    hash12 text,
+    record_type_code text,
+    title jsonb,
+    issuer_name jsonb,
+    official_reference text,
+    document_on date,
+    original_url text,
+    page_count integer,
+    language_tags text[],
+    licence_code text,
+    public_copy_key text,
+    sha256_hex text,
+    media_type text,
+    size_bytes bigint,
+    issuer_org_id uuid,
+    attribution jsonb,
+    collected_at timestamp with time zone,
+    last_unchanged_at timestamp with time zone,
+    has_searchable_text boolean,
+    CONSTRAINT source_current_hash12_check CHECK ((hash12 ~ '^[0-9a-f]{12}$'::text)),
+    CONSTRAINT source_current_licence_code_check CHECK ((licence_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT source_current_record_type_code_check CHECK ((record_type_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT source_current_sha256_hex_check CHECK ((sha256_hex ~ '^[0-9a-f]{64}$'::text))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE source_current; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.source_current IS 'Published projection: public source metadata for /source/{hash12} and citations. Never exposes the archive key.';
+
+--
+-- Name: source_page_text; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.source_page_text (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    source_record_id uuid NOT NULL,
+    page_number integer NOT NULL,
+    language_tag text NOT NULL,
+    text_method_code text NOT NULL,
+    page_text text NOT NULL,
+    search_vector tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, page_text)) STORED,
+    CONSTRAINT source_page_text_language_tag_check CHECK ((language_tag ~ '^[a-z]{2,3}(-[A-Za-z0-9]+)*$'::text)),
+    CONSTRAINT source_page_text_page_number_check CHECK ((page_number > 0)),
+    CONSTRAINT source_page_text_text_method_code_check CHECK ((text_method_code = ANY (ARRAY['text_layer'::text, 'ocr'::text, 'legacy_font_converted'::text])))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE source_page_text; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.source_page_text IS 'Searchable text of one page of a stored document. Rebuilt from the archive; never a fact.';
+
+--
+-- Name: source_record; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.source_record (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    sha256 bytea NOT NULL,
+    archive_key text NOT NULL,
+    media_type text NOT NULL,
+    size_bytes bigint NOT NULL,
+    record_type_code text NOT NULL,
+    title jsonb,
+    issuer_name jsonb,
+    official_reference text,
+    document_on date,
+    original_url text,
+    page_count integer,
+    language_tags text[] DEFAULT '{}'::text[] NOT NULL,
+    licence_code text NOT NULL,
+    licence_url text,
+    publishable boolean DEFAULT false NOT NULL,
+    collected_at timestamp with time zone NOT NULL,
+    description jsonb,
+    acquired_via_code text NOT NULL,
+    internal_note text,
+    issuer_org_id uuid,
+    attribution jsonb,
+    last_unchanged_at timestamp with time zone,
+    CONSTRAINT source_record_acquired_via_code_check CHECK ((acquired_via_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT source_record_licence_code_check CHECK ((licence_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT source_record_page_count_check CHECK ((page_count > 0)),
+    CONSTRAINT source_record_record_type_code_check CHECK ((record_type_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT source_record_sha256_check CHECK ((octet_length(sha256) = 32)),
+    CONSTRAINT source_record_size_bytes_check CHECK ((size_bytes >= 0))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE source_record; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.source_record IS 'Private. One record per exact stored bytes (SHA-256). The public reads source_current.';
+
+--
+-- Name: state; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.state (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    CONSTRAINT state_state_code_check CHECK ((state_code ~ '^[a-z]{2}$'::text))
+);
+
+--
+-- Name: TABLE state; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.state IS 'One row per state or union territory, plus state_code = ''in'' for national-scope records.';
+
+--
+-- Name: topic; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.topic (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    code text NOT NULL,
+    label jsonb NOT NULL,
+    manifesto_project_code text,
+    CONSTRAINT topic_code_check CHECK ((code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT topic_manifesto_project_code_check CHECK ((manifesto_project_code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE topic; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.topic IS 'Controlled promise and work topic.';
+
+--
+-- Name: topic_organisation; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.topic_organisation (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    topic_id uuid NOT NULL,
+    organisation_id uuid NOT NULL,
+    sort_order integer
+);
+
+--
+-- Name: TABLE topic_organisation; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.topic_organisation IS 'Editorial state-pack label for topic cards. Never a fact or an input to a status or total.';
+
+--
+-- Name: user; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public."user" (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    account_kind_code text NOT NULL,
+    service_key text,
+    auth_issuer text,
+    auth_subject text,
+    display_name text NOT NULL,
+    public_credit_name jsonb,
+    is_active boolean DEFAULT true NOT NULL,
+    last_sign_in_at timestamp with time zone,
+    deactivated_at timestamp with time zone,
+    CONSTRAINT user_account_kind_code_check CHECK ((account_kind_code = ANY (ARRAY['human'::text, 'service'::text]))),
+    CONSTRAINT user_check1 CHECK ((((account_kind_code = 'service'::text) AND (service_key IS NOT NULL) AND (auth_issuer IS NULL) AND (auth_subject IS NULL)) OR ((account_kind_code = 'human'::text) AND (service_key IS NULL) AND (auth_issuer IS NOT NULL) AND (auth_subject IS NOT NULL)))),
+    CONSTRAINT user_service_key_check CHECK ((service_key ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE "user"; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public."user" IS 'Private. One person or service account that signs in to the backend or writes rows. No email, phone or password.';
+
+--
+-- Name: user_link_role; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.user_link_role (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    user_id uuid NOT NULL,
+    role_id uuid NOT NULL,
+    state_code text,
+    district_id uuid,
+    starts_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    revoked_by uuid,
+    grant_reason jsonb,
+    CONSTRAINT user_link_role_check1 CHECK (((revoked_at IS NULL) = (revoked_by IS NULL))),
+    CONSTRAINT user_link_role_check2 CHECK (((expires_at IS NULL) OR (expires_at > starts_at))),
+    CONSTRAINT user_link_role_check3 CHECK (((district_id IS NULL) OR (state_code IS NOT NULL)))
+);
+
+--
+-- Name: TABLE user_link_role; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.user_link_role IS 'One date-bounded role for a user, nationally (admin and service roles only), in a state or in one district.';
+
+--
+-- Name: vocabulary_term; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.vocabulary_term (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    vocabulary_code text NOT NULL,
+    state_code text,
+    term_code text NOT NULL,
+    label jsonb NOT NULL,
+    parent_term_code text,
+    sort_order integer,
+    is_active boolean DEFAULT true NOT NULL,
+    CONSTRAINT vocabulary_term_parent_term_code_check CHECK ((parent_term_code ~ '^[a-z0-9][a-z0-9_]*$'::text)),
+    CONSTRAINT vocabulary_term_term_code_check CHECK ((term_code ~ '^[a-z0-9][a-z0-9_]*$'::text)),
+    CONSTRAINT vocabulary_term_vocabulary_code_check CHECK ((vocabulary_code ~ '^[a-z][a-z0-9_]*$'::text))
+);
+
+--
+-- Name: TABLE vocabulary_term; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.vocabulary_term IS 'Allowed value for a *_code column. National terms have no state_code; state-pack terms set it.';
+
+--
+-- Name: ward; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ward (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    local_body_id uuid NOT NULL,
+    delimitation_year smallint NOT NULL,
+    ward_number integer NOT NULL,
+    CONSTRAINT ward_delimitation_year_check CHECK (((delimitation_year >= 1950) AND (delimitation_year <= 2100))),
+    CONSTRAINT ward_ward_number_check CHECK ((ward_number > 0))
+);
+
+--
+-- Name: TABLE ward; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.ward IS 'Ward in one delimitation map. Join across terms on the ward ID, never the number.';
+
+--
+-- Name: work; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.work (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL
+);
+
+--
+-- Name: TABLE work; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.work IS 'One public project across source systems. Its national ID is the OC4IDS project ID.';
+
+--
+-- Name: work_current; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.work_current (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    entity_id uuid NOT NULL,
+    public_id text NOT NULL,
+    as_of_date date NOT NULL,
+    fact_refs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    title jsonb,
+    category_code text,
+    scheme_id uuid,
+    department_id uuid,
+    implementing_org_id uuid,
+    implementing_office_name jsonb,
+    proposed_by_person_id uuid,
+    planned_start_on date,
+    due_on date,
+    is_multi_seat boolean,
+    project_reference text,
+    location_description jsonb,
+    sanction_financial_year_start smallint,
+    CONSTRAINT work_current_category_code_check CHECK ((category_code ~ '^[a-z][a-z0-9_]*$'::text))
+)
+PARTITION BY LIST (state_code);
+
+--
+-- Name: TABLE work_current; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.work_current IS 'Published projection: works. Status and per-seat figures come from views.';
+
+--
+-- Name: work_place; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.work_place (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    work_id uuid NOT NULL,
+    place_id uuid NOT NULL
+);
+
+--
+-- Name: TABLE work_place; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.work_place IS 'Documented location link for a work.';
+
+--
+-- Name: adapter_run adapter_run_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.adapter_run
+    ADD CONSTRAINT adapter_run_key UNIQUE (adapter_key, run_key);
+
+--
+-- Name: adapter_run adapter_run_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.adapter_run
+    ADD CONSTRAINT adapter_run_pkey PRIMARY KEY (id);
+
+--
+-- Name: affidavit_asset affidavit_asset_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_asset
+    ADD CONSTRAINT affidavit_asset_key UNIQUE (state_code, affidavit_id, line_key);
+
+--
+-- Name: affidavit_asset affidavit_asset_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_asset
+    ADD CONSTRAINT affidavit_asset_pkey PRIMARY KEY (id);
+
+--
+-- Name: affidavit_case affidavit_case_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_case
+    ADD CONSTRAINT affidavit_case_key UNIQUE (state_code, affidavit_id, line_key);
+
+--
+-- Name: affidavit_case affidavit_case_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_case
+    ADD CONSTRAINT affidavit_case_pkey PRIMARY KEY (id);
+
+--
+-- Name: affidavit_current affidavit_current_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_current
+    ADD CONSTRAINT affidavit_current_key UNIQUE (entity_id, state_code);
+
+--
+-- Name: affidavit_current affidavit_current_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_current
+    ADD CONSTRAINT affidavit_current_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: affidavit_education affidavit_education_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_education
+    ADD CONSTRAINT affidavit_education_key UNIQUE (state_code, affidavit_id, line_key);
+
+--
+-- Name: affidavit_education affidavit_education_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_education
+    ADD CONSTRAINT affidavit_education_pkey PRIMARY KEY (id);
+
+--
+-- Name: affidavit affidavit_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit
+    ADD CONSTRAINT affidavit_key UNIQUE (state_code, candidacy_id, filing_key);
+
+--
+-- Name: affidavit_liability affidavit_liability_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_liability
+    ADD CONSTRAINT affidavit_liability_key UNIQUE (state_code, affidavit_id, line_key);
+
+--
+-- Name: affidavit_liability affidavit_liability_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_liability
+    ADD CONSTRAINT affidavit_liability_pkey PRIMARY KEY (id);
+
+--
+-- Name: affidavit affidavit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit
+    ADD CONSTRAINT affidavit_pkey PRIMARY KEY (id);
+
+--
+-- Name: boundary boundary_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.boundary
+    ADD CONSTRAINT boundary_key UNIQUE (state_code, place_id, version_key);
+
+--
+-- Name: boundary boundary_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.boundary
+    ADD CONSTRAINT boundary_pkey PRIMARY KEY (id);
+
+--
+-- Name: candidacy candidacy_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.candidacy
+    ADD CONSTRAINT candidacy_key UNIQUE (state_code, contest_id, person_id);
+
+--
+-- Name: candidacy candidacy_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.candidacy
+    ADD CONSTRAINT candidacy_pkey PRIMARY KEY (id);
+
+--
+-- Name: check_entry check_entry_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.check_entry
+    ADD CONSTRAINT check_entry_key UNIQUE (review_task_id, created_by);
+
+--
+-- Name: check_entry check_entry_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.check_entry
+    ADD CONSTRAINT check_entry_pkey PRIMARY KEY (id);
+
+--
+-- Name: claim_event claim_event_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.claim_event
+    ADD CONSTRAINT claim_event_key UNIQUE (state_code, event_key);
+
+--
+-- Name: claim_event claim_event_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.claim_event
+    ADD CONSTRAINT claim_event_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: claim claim_key1; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.claim
+    ADD CONSTRAINT claim_key1 UNIQUE (state_code, entity_id, field_key, chain_seq);
+
+--
+-- Name: claim claim_key2; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.claim
+    ADD CONSTRAINT claim_key2 UNIQUE (state_code, append_key);
+
+--
+-- Name: claim claim_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.claim
+    ADD CONSTRAINT claim_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: constituency constituency_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.constituency
+    ADD CONSTRAINT constituency_key UNIQUE (state_code, seat_type_code, delimitation_year, eci_number);
+
+--
+-- Name: constituency constituency_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.constituency
+    ADD CONSTRAINT constituency_pkey PRIMARY KEY (id);
+
+--
+-- Name: contest contest_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contest
+    ADD CONSTRAINT contest_key UNIQUE (state_code, election_id, seat_id);
+
+--
+-- Name: contest contest_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contest
+    ADD CONSTRAINT contest_pkey PRIMARY KEY (id);
+
+--
+-- Name: contribution_event contribution_event_event_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contribution_event
+    ADD CONSTRAINT contribution_event_event_key_key UNIQUE (event_key);
+
+--
+-- Name: contribution_event contribution_event_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contribution_event
+    ADD CONSTRAINT contribution_event_pkey PRIMARY KEY (id);
+
+--
+-- Name: correction_note correction_note_note_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.correction_note
+    ADD CONSTRAINT correction_note_note_key_key UNIQUE (note_key);
+
+--
+-- Name: correction_note correction_note_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.correction_note
+    ADD CONSTRAINT correction_note_pkey PRIMARY KEY (id);
+
+--
+-- Name: council_decision council_decision_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.council_decision
+    ADD CONSTRAINT council_decision_key UNIQUE (state_code, meeting_id, decision_key);
+
+--
+-- Name: council_decision council_decision_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.council_decision
+    ADD CONSTRAINT council_decision_pkey PRIMARY KEY (id);
+
+--
+-- Name: council_meeting council_meeting_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.council_meeting
+    ADD CONSTRAINT council_meeting_key UNIQUE (state_code, local_body_id, meeting_key);
+
+--
+-- Name: council_meeting council_meeting_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.council_meeting
+    ADD CONSTRAINT council_meeting_pkey PRIMARY KEY (id);
+
+--
+-- Name: coverage_entry coverage_entry_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.coverage_entry
+    ADD CONSTRAINT coverage_entry_key UNIQUE (place_id, dataset_code, coverage_key);
+
+--
+-- Name: coverage_entry coverage_entry_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.coverage_entry
+    ADD CONSTRAINT coverage_entry_pkey PRIMARY KEY (id);
+
+--
+-- Name: data_release_file data_release_file_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_release_file
+    ADD CONSTRAINT data_release_file_key UNIQUE (release_id, file_path);
+
+--
+-- Name: data_release_file data_release_file_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_release_file
+    ADD CONSTRAINT data_release_file_pkey PRIMARY KEY (id);
+
+--
+-- Name: data_release data_release_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_release
+    ADD CONSTRAINT data_release_pkey PRIMARY KEY (id);
+
+--
+-- Name: data_release data_release_version_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_release
+    ADD CONSTRAINT data_release_version_key UNIQUE (version);
+
+--
+-- Name: dead_letter dead_letter_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.dead_letter
+    ADD CONSTRAINT dead_letter_key UNIQUE (adapter_run_id, input_key);
+
+--
+-- Name: dead_letter dead_letter_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.dead_letter
+    ADD CONSTRAINT dead_letter_pkey PRIMARY KEY (id);
+
+--
+-- Name: district district_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.district
+    ADD CONSTRAINT district_key UNIQUE (state_code, lgd_code);
+
+--
+-- Name: district district_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.district
+    ADD CONSTRAINT district_pkey PRIMARY KEY (id);
+
+--
+-- Name: draft_claim draft_claim_draft_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.draft_claim
+    ADD CONSTRAINT draft_claim_draft_key_key UNIQUE (draft_key);
+
+--
+-- Name: draft_claim draft_claim_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.draft_claim
+    ADD CONSTRAINT draft_claim_pkey PRIMARY KEY (id);
+
+--
+-- Name: election_current election_current_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.election_current
+    ADD CONSTRAINT election_current_key UNIQUE (entity_id, state_code);
+
+--
+-- Name: election_current election_current_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.election_current
+    ADD CONSTRAINT election_current_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: election election_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.election
+    ADD CONSTRAINT election_pkey PRIMARY KEY (id);
+
+--
+-- Name: entity_image entity_image_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entity_image
+    ADD CONSTRAINT entity_image_key UNIQUE (state_code, subject_id, image_role_code, image_key);
+
+--
+-- Name: entity_image entity_image_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entity_image
+    ADD CONSTRAINT entity_image_pkey PRIMARY KEY (id);
+
+--
+-- Name: entity entity_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entity
+    ADD CONSTRAINT entity_pkey PRIMARY KEY (id);
+
+--
+-- Name: entity entity_public_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entity
+    ADD CONSTRAINT entity_public_id_key UNIQUE (public_id);
+
+--
+-- Name: evidence_link evidence_link_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.evidence_link
+    ADD CONSTRAINT evidence_link_key UNIQUE (state_code, promise_id, evidence_key);
+
+--
+-- Name: evidence_link evidence_link_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.evidence_link
+    ADD CONSTRAINT evidence_link_pkey PRIMARY KEY (id);
+
+--
+-- Name: external_id external_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_id
+    ADD CONSTRAINT external_id_key UNIQUE (state_code, system_code, scope_key, external_key, entity_id);
+
+--
+-- Name: external_id external_id_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_id
+    ADD CONSTRAINT external_id_pkey PRIMARY KEY (id);
+
+--
+-- Name: field_observation field_observation_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.field_observation
+    ADD CONSTRAINT field_observation_key UNIQUE (state_code, observation_key);
+
+--
+-- Name: field_observation field_observation_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.field_observation
+    ADD CONSTRAINT field_observation_pkey PRIMARY KEY (id);
+
+--
+-- Name: field_observation_source field_observation_source_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.field_observation_source
+    ADD CONSTRAINT field_observation_source_key UNIQUE (observation_id, source_record_id);
+
+--
+-- Name: field_observation_source field_observation_source_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.field_observation_source
+    ADD CONSTRAINT field_observation_source_pkey PRIMARY KEY (id);
+
+--
+-- Name: front_membership front_membership_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.front_membership
+    ADD CONSTRAINT front_membership_key UNIQUE (state_code, front_id, party_id, membership_key);
+
+--
+-- Name: front_membership front_membership_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.front_membership
+    ADD CONSTRAINT front_membership_pkey PRIMARY KEY (id);
+
+--
+-- Name: front front_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.front
+    ADD CONSTRAINT front_pkey PRIMARY KEY (id);
+
+--
+-- Name: fund_position_current fund_position_current_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_position_current
+    ADD CONSTRAINT fund_position_current_key UNIQUE (entity_id, state_code);
+
+--
+-- Name: fund_position_current fund_position_current_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_position_current
+    ADD CONSTRAINT fund_position_current_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: fund_position fund_position_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_position
+    ADD CONSTRAINT fund_position_key UNIQUE (state_code, scheme_id, recipient_id, financial_year_start, statement_as_of, statement_key);
+
+--
+-- Name: fund_position fund_position_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_position
+    ADD CONSTRAINT fund_position_pkey PRIMARY KEY (id);
+
+--
+-- Name: fund_scheme_current fund_scheme_current_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_scheme_current
+    ADD CONSTRAINT fund_scheme_current_key UNIQUE (entity_id, state_code);
+
+--
+-- Name: fund_scheme_current fund_scheme_current_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_scheme_current
+    ADD CONSTRAINT fund_scheme_current_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: fund_scheme fund_scheme_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_scheme
+    ADD CONSTRAINT fund_scheme_key UNIQUE (state_code, scheme_code);
+
+--
+-- Name: fund_scheme fund_scheme_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_scheme
+    ADD CONSTRAINT fund_scheme_pkey PRIMARY KEY (id);
+
+--
+-- Name: government_claim government_claim_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.government_claim
+    ADD CONSTRAINT government_claim_key UNIQUE (state_code, source_record_id, subject_id, statement_key);
+
+--
+-- Name: government_claim government_claim_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.government_claim
+    ADD CONSTRAINT government_claim_pkey PRIMARY KEY (id);
+
+--
+-- Name: import_batch import_batch_batch_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_batch
+    ADD CONSTRAINT import_batch_batch_key_key UNIQUE (batch_key);
+
+--
+-- Name: import_batch_file import_batch_file_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_batch_file
+    ADD CONSTRAINT import_batch_file_key UNIQUE (batch_id, original_file_name);
+
+--
+-- Name: import_batch_file import_batch_file_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_batch_file
+    ADD CONSTRAINT import_batch_file_pkey PRIMARY KEY (id);
+
+--
+-- Name: import_batch import_batch_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_batch
+    ADD CONSTRAINT import_batch_pkey PRIMARY KEY (id);
+
+--
+-- Name: import_row import_row_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_row
+    ADD CONSTRAINT import_row_key UNIQUE (batch_id, row_key);
+
+--
+-- Name: import_row import_row_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_row
+    ADD CONSTRAINT import_row_pkey PRIMARY KEY (id);
+
+--
+-- Name: import_sheet import_sheet_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_sheet
+    ADD CONSTRAINT import_sheet_key UNIQUE (batch_id, sheet_name);
+
+--
+-- Name: import_sheet import_sheet_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_sheet
+    ADD CONSTRAINT import_sheet_pkey PRIMARY KEY (id);
+
+--
+-- Name: legislature_term legislature_term_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.legislature_term
+    ADD CONSTRAINT legislature_term_key UNIQUE (state_code, body_code, body_place_id, term_key);
+
+--
+-- Name: legislature_term legislature_term_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.legislature_term
+    ADD CONSTRAINT legislature_term_pkey PRIMARY KEY (id);
+
+--
+-- Name: loan_current loan_current_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.loan_current
+    ADD CONSTRAINT loan_current_key UNIQUE (entity_id, state_code);
+
+--
+-- Name: loan_current loan_current_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.loan_current
+    ADD CONSTRAINT loan_current_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: loan loan_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.loan
+    ADD CONSTRAINT loan_key UNIQUE (state_code, borrower_local_body_id, loan_key);
+
+--
+-- Name: loan loan_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.loan
+    ADD CONSTRAINT loan_pkey PRIMARY KEY (id);
+
+--
+-- Name: local_body_district local_body_district_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body_district
+    ADD CONSTRAINT local_body_district_key UNIQUE (state_code, local_body_id, district_id, assignment_key);
+
+--
+-- Name: local_body_district local_body_district_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body_district
+    ADD CONSTRAINT local_body_district_pkey PRIMARY KEY (id);
+
+--
+-- Name: local_body local_body_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body
+    ADD CONSTRAINT local_body_key UNIQUE (state_code, type_code, lgd_code);
+
+--
+-- Name: local_body local_body_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body
+    ADD CONSTRAINT local_body_pkey PRIMARY KEY (id);
+
+--
+-- Name: local_body_type local_body_type_code_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body_type
+    ADD CONSTRAINT local_body_type_code_key UNIQUE (code);
+
+--
+-- Name: local_body_type local_body_type_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body_type
+    ADD CONSTRAINT local_body_type_pkey PRIMARY KEY (id);
+
+--
+-- Name: manifesto manifesto_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manifesto
+    ADD CONSTRAINT manifesto_key UNIQUE NULLS NOT DISTINCT (state_code, issuer_id, election_id, scope_place_id, manifesto_key);
+
+--
+-- Name: manifesto manifesto_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manifesto
+    ADD CONSTRAINT manifesto_pkey PRIMARY KEY (id);
+
+--
+-- Name: merge_log merge_log_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merge_log
+    ADD CONSTRAINT merge_log_pkey PRIMARY KEY (id);
+
+--
+-- Name: merge_queue_item merge_queue_item_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merge_queue_item
+    ADD CONSTRAINT merge_queue_item_pkey PRIMARY KEY (id);
+
+--
+-- Name: money_event money_event_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.money_event
+    ADD CONSTRAINT money_event_key UNIQUE (state_code, work_id, event_key);
+
+--
+-- Name: money_event money_event_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.money_event
+    ADD CONSTRAINT money_event_pkey PRIMARY KEY (id);
+
+--
+-- Name: office_term_current office_term_current_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.office_term_current
+    ADD CONSTRAINT office_term_current_key UNIQUE (entity_id, state_code);
+
+--
+-- Name: office_term_current office_term_current_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.office_term_current
+    ADD CONSTRAINT office_term_current_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: office_term office_term_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.office_term
+    ADD CONSTRAINT office_term_key UNIQUE (state_code, post_id, term_key);
+
+--
+-- Name: office_term office_term_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.office_term
+    ADD CONSTRAINT office_term_pkey PRIMARY KEY (id);
+
+--
+-- Name: organisation_current organisation_current_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organisation_current
+    ADD CONSTRAINT organisation_current_key UNIQUE (entity_id, state_code);
+
+--
+-- Name: organisation_current organisation_current_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organisation_current
+    ADD CONSTRAINT organisation_current_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: organisation organisation_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organisation
+    ADD CONSTRAINT organisation_pkey PRIMARY KEY (id);
+
+--
+-- Name: party_current party_current_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_current
+    ADD CONSTRAINT party_current_key UNIQUE (entity_id, state_code);
+
+--
+-- Name: party_current party_current_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_current
+    ADD CONSTRAINT party_current_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: party party_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party
+    ADD CONSTRAINT party_pkey PRIMARY KEY (id);
+
+--
+-- Name: party_position party_position_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_position
+    ADD CONSTRAINT party_position_key UNIQUE (state_code, party_id, person_id, position_key);
+
+--
+-- Name: party_position party_position_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_position
+    ADD CONSTRAINT party_position_pkey PRIMARY KEY (id);
+
+--
+-- Name: person_current person_current_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_current
+    ADD CONSTRAINT person_current_key UNIQUE (entity_id, state_code);
+
+--
+-- Name: person_current person_current_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_current
+    ADD CONSTRAINT person_current_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: person_link person_link_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_link
+    ADD CONSTRAINT person_link_key UNIQUE (state_code, person_id, link_kind_code, link_key);
+
+--
+-- Name: person_link person_link_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_link
+    ADD CONSTRAINT person_link_pkey PRIMARY KEY (id);
+
+--
+-- Name: person_match_input person_match_input_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_match_input
+    ADD CONSTRAINT person_match_input_key UNIQUE (import_row_id, relation_kind_code);
+
+--
+-- Name: person_match_input person_match_input_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_match_input
+    ADD CONSTRAINT person_match_input_pkey PRIMARY KEY (id);
+
+--
+-- Name: person person_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person
+    ADD CONSTRAINT person_pkey PRIMARY KEY (id);
+
+--
+-- Name: person_redirect person_redirect_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_redirect
+    ADD CONSTRAINT person_redirect_pkey PRIMARY KEY (id);
+
+--
+-- Name: person_redirect person_redirect_retired_person_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_redirect
+    ADD CONSTRAINT person_redirect_retired_person_id_key UNIQUE (retired_person_id);
+
+--
+-- Name: pin_code_ward pin_code_ward_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pin_code_ward
+    ADD CONSTRAINT pin_code_ward_key UNIQUE (state_code, pin_code, ward_id);
+
+--
+-- Name: pin_code_ward pin_code_ward_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pin_code_ward
+    ADD CONSTRAINT pin_code_ward_pkey PRIMARY KEY (id);
+
+--
+-- Name: place_current place_current_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.place_current
+    ADD CONSTRAINT place_current_key UNIQUE (entity_id, state_code);
+
+--
+-- Name: place_current place_current_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.place_current
+    ADD CONSTRAINT place_current_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: place_overlap place_overlap_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.place_overlap
+    ADD CONSTRAINT place_overlap_key UNIQUE (state_code, place_id, assembly_seat_id, mapping_key);
+
+--
+-- Name: place_overlap place_overlap_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.place_overlap
+    ADD CONSTRAINT place_overlap_pkey PRIMARY KEY (id);
+
+--
+-- Name: post post_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.post
+    ADD CONSTRAINT post_key UNIQUE (state_code, place_id, role_code, post_key);
+
+--
+-- Name: post post_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.post
+    ADD CONSTRAINT post_pkey PRIMARY KEY (id);
+
+--
+-- Name: promise_current promise_current_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise_current
+    ADD CONSTRAINT promise_current_key UNIQUE (entity_id, state_code);
+
+--
+-- Name: promise_current promise_current_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise_current
+    ADD CONSTRAINT promise_current_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: promise promise_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise
+    ADD CONSTRAINT promise_key UNIQUE (state_code, manifesto_id, sequence_no);
+
+--
+-- Name: promise promise_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise
+    ADD CONSTRAINT promise_pkey PRIMARY KEY (id);
+
+--
+-- Name: promise_place promise_place_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise_place
+    ADD CONSTRAINT promise_place_key UNIQUE (state_code, promise_id, place_id);
+
+--
+-- Name: promise_place promise_place_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise_place
+    ADD CONSTRAINT promise_place_pkey PRIMARY KEY (id);
+
+--
+-- Name: publish_outbox publish_outbox_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.publish_outbox
+    ADD CONSTRAINT publish_outbox_key UNIQUE (event_key, entity_id, action_code);
+
+--
+-- Name: publish_outbox publish_outbox_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.publish_outbox
+    ADD CONSTRAINT publish_outbox_pkey PRIMARY KEY (id);
+
+--
+-- Name: report report_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report
+    ADD CONSTRAINT report_pkey PRIMARY KEY (id);
+
+--
+-- Name: report report_public_reference_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report
+    ADD CONSTRAINT report_public_reference_key UNIQUE (public_reference);
+
+--
+-- Name: report_source report_source_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report_source
+    ADD CONSTRAINT report_source_key UNIQUE (report_id, source_record_id);
+
+--
+-- Name: report_source report_source_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report_source
+    ADD CONSTRAINT report_source_pkey PRIMARY KEY (id);
+
+--
+-- Name: report report_submission_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report
+    ADD CONSTRAINT report_submission_key_key UNIQUE (submission_key);
+
+--
+-- Name: review_task review_task_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_task
+    ADD CONSTRAINT review_task_pkey PRIMARY KEY (id);
+
+--
+-- Name: review_task review_task_task_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_task
+    ADD CONSTRAINT review_task_task_key_key UNIQUE (task_key);
+
+--
+-- Name: roles roles_code_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.roles
+    ADD CONSTRAINT roles_code_key UNIQUE (code);
+
+--
+-- Name: roles roles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.roles
+    ADD CONSTRAINT roles_pkey PRIMARY KEY (id);
+
+--
+-- Name: rti_reply rti_reply_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rti_reply
+    ADD CONSTRAINT rti_reply_key UNIQUE (rti_request_id, source_record_id);
+
+--
+-- Name: rti_reply rti_reply_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rti_reply
+    ADD CONSTRAINT rti_reply_pkey PRIMARY KEY (id);
+
+--
+-- Name: rti_request rti_request_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rti_request
+    ADD CONSTRAINT rti_request_pkey PRIMARY KEY (id);
+
+--
 -- Name: schema_history schema_history_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.schema_history
-    ADD CONSTRAINT schema_history_pkey PRIMARY KEY (version);
+    ADD CONSTRAINT schema_history_pkey PRIMARY KEY (id);
+
+--
+-- Name: schema_history schema_history_version_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.schema_history
+    ADD CONSTRAINT schema_history_version_key UNIQUE (version);
+
+--
+-- Name: search_alias search_alias_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.search_alias
+    ADD CONSTRAINT search_alias_key UNIQUE (entity_id, language_tag, alias_kind_code, normalized_text);
+
+--
+-- Name: search_alias search_alias_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.search_alias
+    ADD CONSTRAINT search_alias_pkey PRIMARY KEY (id);
+
+--
+-- Name: source_current source_current_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.source_current
+    ADD CONSTRAINT source_current_key UNIQUE (entity_id, state_code);
+
+--
+-- Name: source_current source_current_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.source_current
+    ADD CONSTRAINT source_current_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: source_page_text source_page_text_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.source_page_text
+    ADD CONSTRAINT source_page_text_key UNIQUE (state_code, source_record_id, page_number, language_tag);
+
+--
+-- Name: source_page_text source_page_text_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.source_page_text
+    ADD CONSTRAINT source_page_text_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: source_record source_record_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.source_record
+    ADD CONSTRAINT source_record_key UNIQUE (state_code, sha256);
+
+--
+-- Name: source_record source_record_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.source_record
+    ADD CONSTRAINT source_record_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: state state_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.state
+    ADD CONSTRAINT state_pkey PRIMARY KEY (id);
+
+--
+-- Name: state state_state_code_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.state
+    ADD CONSTRAINT state_state_code_key UNIQUE (state_code);
+
+--
+-- Name: topic topic_code_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.topic
+    ADD CONSTRAINT topic_code_key UNIQUE (code);
+
+--
+-- Name: topic_organisation topic_organisation_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.topic_organisation
+    ADD CONSTRAINT topic_organisation_key UNIQUE (state_code, topic_id, organisation_id);
+
+--
+-- Name: topic_organisation topic_organisation_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.topic_organisation
+    ADD CONSTRAINT topic_organisation_pkey PRIMARY KEY (id);
+
+--
+-- Name: topic topic_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.topic
+    ADD CONSTRAINT topic_pkey PRIMARY KEY (id);
+
+--
+-- Name: user user_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public."user"
+    ADD CONSTRAINT user_key UNIQUE (auth_issuer, auth_subject);
+
+--
+-- Name: user_link_role user_link_role_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_link_role
+    ADD CONSTRAINT user_link_role_pkey PRIMARY KEY (id);
+
+--
+-- Name: user user_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public."user"
+    ADD CONSTRAINT user_pkey PRIMARY KEY (id);
+
+--
+-- Name: user user_service_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public."user"
+    ADD CONSTRAINT user_service_key_key UNIQUE (service_key);
+
+--
+-- Name: vocabulary_term vocabulary_term_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vocabulary_term
+    ADD CONSTRAINT vocabulary_term_key UNIQUE NULLS NOT DISTINCT (vocabulary_code, state_code, term_code);
+
+--
+-- Name: vocabulary_term vocabulary_term_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vocabulary_term
+    ADD CONSTRAINT vocabulary_term_pkey PRIMARY KEY (id);
+
+--
+-- Name: ward ward_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ward
+    ADD CONSTRAINT ward_key UNIQUE (state_code, local_body_id, delimitation_year, ward_number);
+
+--
+-- Name: ward ward_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ward
+    ADD CONSTRAINT ward_pkey PRIMARY KEY (id);
+
+--
+-- Name: work_current work_current_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work_current
+    ADD CONSTRAINT work_current_key UNIQUE (entity_id, state_code);
+
+--
+-- Name: work_current work_current_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work_current
+    ADD CONSTRAINT work_current_pkey PRIMARY KEY (id, state_code);
+
+--
+-- Name: work work_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work
+    ADD CONSTRAINT work_pkey PRIMARY KEY (id);
+
+--
+-- Name: work_place work_place_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work_place
+    ADD CONSTRAINT work_place_key UNIQUE (state_code, work_id, place_id);
+
+--
+-- Name: work_place work_place_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work_place
+    ADD CONSTRAINT work_place_pkey PRIMARY KEY (id);
+
+--
+-- Name: adapter_run_health_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX adapter_run_health_idx ON public.adapter_run USING btree (adapter_key, started_at DESC);
+
+--
+-- Name: adapter_run_scope_place_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX adapter_run_scope_place_id_idx ON public.adapter_run USING btree (scope_place_id);
+
+--
+-- Name: adapter_run_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX adapter_run_source_record_id_idx ON public.adapter_run USING btree (source_record_id);
+
+--
+-- Name: affidavit_current_candidacy_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX affidavit_current_candidacy_id_idx ON ONLY public.affidavit_current USING btree (candidacy_id);
+
+--
+-- Name: affidavit_current_public_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX affidavit_current_public_id_idx ON ONLY public.affidavit_current USING btree (public_id);
+
+--
+-- Name: affidavit_current_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX affidavit_current_source_record_id_idx ON ONLY public.affidavit_current USING btree (source_record_id);
+
+--
+-- Name: boundary_geometry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX boundary_geometry_idx ON public.boundary USING gist (geometry);
+
+--
+-- Name: candidacy_person_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX candidacy_person_id_idx ON public.candidacy USING btree (person_id);
+
+--
+-- Name: check_entry_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX check_entry_source_record_id_idx ON public.check_entry USING btree (source_record_id);
+
+--
+-- Name: claim_draft_claim_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX claim_draft_claim_id_idx ON ONLY public.claim USING btree (draft_claim_id);
+
+--
+-- Name: claim_entity_field_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX claim_entity_field_idx ON ONLY public.claim USING btree (entity_id, field_key, valid_from);
+
+--
+-- Name: claim_event_claim_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX claim_event_claim_id_idx ON ONLY public.claim_event USING btree (claim_id);
+
+--
+-- Name: claim_event_report_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX claim_event_report_id_idx ON ONLY public.claim_event USING btree (report_id);
+
+--
+-- Name: claim_extracted_by_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX claim_extracted_by_user_id_idx ON ONLY public.claim USING btree (extracted_by_user_id);
+
+--
+-- Name: claim_scope_place_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX claim_scope_place_id_idx ON ONLY public.claim USING btree (scope_place_id);
+
+--
+-- Name: claim_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX claim_source_record_id_idx ON ONLY public.claim USING btree (source_record_id);
+
+--
+-- Name: contest_seat_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX contest_seat_id_idx ON public.contest USING btree (seat_id);
+
+--
+-- Name: contribution_event_claim_event_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX contribution_event_claim_event_id_idx ON public.contribution_event USING btree (claim_event_id);
+
+--
+-- Name: contribution_event_contributor_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX contribution_event_contributor_user_id_idx ON public.contribution_event USING btree (contributor_user_id);
+
+--
+-- Name: contribution_event_import_batch_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX contribution_event_import_batch_id_idx ON public.contribution_event USING btree (import_batch_id);
+
+--
+-- Name: contribution_event_report_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX contribution_event_report_id_idx ON public.contribution_event USING btree (report_id);
+
+--
+-- Name: correction_note_claim_event_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX correction_note_claim_event_id_idx ON public.correction_note USING btree (claim_event_id);
+
+--
+-- Name: correction_note_entity_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX correction_note_entity_id_idx ON public.correction_note USING btree (entity_id);
+
+--
+-- Name: correction_note_report_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX correction_note_report_id_idx ON public.correction_note USING btree (report_id);
+
+--
+-- Name: coverage_entry_import_batch_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX coverage_entry_import_batch_id_idx ON public.coverage_entry USING btree (import_batch_id);
+
+--
+-- Name: coverage_entry_rti_request_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX coverage_entry_rti_request_id_idx ON public.coverage_entry USING btree (rti_request_id);
+
+--
+-- Name: coverage_entry_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX coverage_entry_source_record_id_idx ON public.coverage_entry USING btree (source_record_id);
+
+--
+-- Name: data_release_previous_release_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX data_release_previous_release_id_idx ON public.data_release USING btree (previous_release_id);
+
+--
+-- Name: dead_letter_replayed_by_run_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX dead_letter_replayed_by_run_id_idx ON public.dead_letter USING btree (replayed_by_run_id);
+
+--
+-- Name: dead_letter_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX dead_letter_source_record_id_idx ON public.dead_letter USING btree (source_record_id);
+
+--
+-- Name: draft_claim_confirmed_by_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX draft_claim_confirmed_by_user_id_idx ON public.draft_claim USING btree (confirmed_by_user_id);
+
+--
+-- Name: draft_claim_entity_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX draft_claim_entity_id_idx ON public.draft_claim USING btree (entity_id);
+
+--
+-- Name: draft_claim_import_row_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX draft_claim_import_row_id_idx ON public.draft_claim USING btree (import_row_id);
+
+--
+-- Name: draft_claim_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX draft_claim_source_record_id_idx ON public.draft_claim USING btree (source_record_id);
+
+--
+-- Name: election_current_public_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX election_current_public_id_idx ON ONLY public.election_current USING btree (public_id);
+
+--
+-- Name: entity_entity_type_code_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX entity_entity_type_code_idx ON public.entity USING btree (entity_type_code);
+
+--
+-- Name: entity_image_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX entity_image_source_record_id_idx ON public.entity_image USING btree (source_record_id);
+
+--
+-- Name: entity_state_code_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX entity_state_code_idx ON public.entity USING btree (state_code);
+
+--
+-- Name: evidence_link_evidence_source_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX evidence_link_evidence_source_id_idx ON public.evidence_link USING btree (evidence_source_id);
+
+--
+-- Name: evidence_link_work_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX evidence_link_work_id_idx ON public.evidence_link USING btree (work_id);
+
+--
+-- Name: external_id_entity_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_id_entity_id_idx ON public.external_id USING btree (entity_id);
+
+--
+-- Name: external_id_lookup_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_id_lookup_idx ON public.external_id USING btree (system_code, external_key);
+
+--
+-- Name: field_observation_source_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX field_observation_source_source_record_id_idx ON public.field_observation_source USING btree (source_record_id);
+
+--
+-- Name: field_observation_ward_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX field_observation_ward_id_idx ON public.field_observation USING btree (ward_id);
+
+--
+-- Name: field_observation_work_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX field_observation_work_id_idx ON public.field_observation USING btree (work_id);
+
+--
+-- Name: front_membership_party_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX front_membership_party_id_idx ON public.front_membership USING btree (party_id);
+
+--
+-- Name: fund_position_current_public_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX fund_position_current_public_id_idx ON ONLY public.fund_position_current USING btree (public_id);
+
+--
+-- Name: fund_position_current_recipient_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX fund_position_current_recipient_id_idx ON ONLY public.fund_position_current USING btree (recipient_id);
+
+--
+-- Name: fund_position_current_scheme_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX fund_position_current_scheme_id_idx ON ONLY public.fund_position_current USING btree (scheme_id);
+
+--
+-- Name: fund_position_recipient_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX fund_position_recipient_id_idx ON public.fund_position USING btree (recipient_id);
+
+--
+-- Name: fund_scheme_current_administering_org_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX fund_scheme_current_administering_org_id_idx ON ONLY public.fund_scheme_current USING btree (administering_org_id);
+
+--
+-- Name: fund_scheme_current_public_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX fund_scheme_current_public_id_idx ON ONLY public.fund_scheme_current USING btree (public_id);
+
+--
+-- Name: fund_scheme_current_rules_source_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX fund_scheme_current_rules_source_id_idx ON ONLY public.fund_scheme_current USING btree (rules_source_id);
+
+--
+-- Name: government_claim_subject_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX government_claim_subject_id_idx ON public.government_claim USING btree (subject_id);
+
+--
+-- Name: import_batch_adapter_run_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX import_batch_adapter_run_id_idx ON public.import_batch USING btree (adapter_run_id);
+
+--
+-- Name: import_batch_file_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX import_batch_file_source_record_id_idx ON public.import_batch_file USING btree (source_record_id);
+
+--
+-- Name: import_batch_input_source_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX import_batch_input_source_id_idx ON public.import_batch USING btree (input_source_id);
+
+--
+-- Name: import_batch_scope_place_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX import_batch_scope_place_id_idx ON public.import_batch USING btree (scope_place_id);
+
+--
+-- Name: import_row_matched_entity_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX import_row_matched_entity_id_idx ON public.import_row USING btree (matched_entity_id);
+
+--
+-- Name: import_row_sheet_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX import_row_sheet_id_idx ON public.import_row USING btree (sheet_id);
+
+--
+-- Name: import_row_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX import_row_source_record_id_idx ON public.import_row USING btree (source_record_id);
+
+--
+-- Name: legislature_term_body_place_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX legislature_term_body_place_id_idx ON public.legislature_term USING btree (body_place_id);
+
+--
+-- Name: loan_current_borrower_local_body_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX loan_current_borrower_local_body_id_idx ON ONLY public.loan_current USING btree (borrower_local_body_id);
+
+--
+-- Name: loan_current_lender_org_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX loan_current_lender_org_id_idx ON ONLY public.loan_current USING btree (lender_org_id);
+
+--
+-- Name: loan_current_public_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX loan_current_public_id_idx ON ONLY public.loan_current USING btree (public_id);
+
+--
+-- Name: local_body_district_district_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX local_body_district_district_id_idx ON public.local_body_district USING btree (district_id);
+
+--
+-- Name: manifesto_election_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX manifesto_election_id_idx ON public.manifesto USING btree (election_id);
+
+--
+-- Name: manifesto_scope_place_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX manifesto_scope_place_id_idx ON public.manifesto USING btree (scope_place_id);
+
+--
+-- Name: merge_log_from_person_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX merge_log_from_person_id_idx ON public.merge_log USING btree (from_person_id);
+
+--
+-- Name: merge_log_into_person_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX merge_log_into_person_id_idx ON public.merge_log USING btree (into_person_id);
+
+--
+-- Name: merge_log_merge_queue_item_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX merge_log_merge_queue_item_id_idx ON public.merge_log USING btree (merge_queue_item_id);
+
+--
+-- Name: merge_log_reverses_merge_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX merge_log_reverses_merge_id_idx ON public.merge_log USING btree (reverses_merge_id);
+
+--
+-- Name: merge_log_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX merge_log_source_record_id_idx ON public.merge_log USING btree (source_record_id);
+
+--
+-- Name: merge_queue_item_import_row_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX merge_queue_item_import_row_id_idx ON public.merge_queue_item USING btree (import_row_id);
+
+--
+-- Name: merge_queue_item_resolved_by_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX merge_queue_item_resolved_by_user_id_idx ON public.merge_queue_item USING btree (resolved_by_user_id);
+
+--
+-- Name: merge_queue_item_resolved_person_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX merge_queue_item_resolved_person_id_idx ON public.merge_queue_item USING btree (resolved_person_id);
+
+--
+-- Name: office_term_current_legislature_term_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX office_term_current_legislature_term_id_idx ON ONLY public.office_term_current USING btree (legislature_term_id);
+
+--
+-- Name: office_term_current_party_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX office_term_current_party_id_idx ON ONLY public.office_term_current USING btree (party_id);
+
+--
+-- Name: office_term_current_person_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX office_term_current_person_id_idx ON ONLY public.office_term_current USING btree (person_id);
+
+--
+-- Name: office_term_current_place_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX office_term_current_place_id_idx ON ONLY public.office_term_current USING btree (place_id);
+
+--
+-- Name: office_term_current_post_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX office_term_current_post_id_idx ON ONLY public.office_term_current USING btree (post_id);
+
+--
+-- Name: office_term_current_public_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX office_term_current_public_id_idx ON ONLY public.office_term_current USING btree (public_id);
+
+--
+-- Name: office_term_person_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX office_term_person_id_idx ON public.office_term USING btree (person_id);
+
+--
+-- Name: organisation_current_parent_org_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX organisation_current_parent_org_id_idx ON ONLY public.organisation_current USING btree (parent_org_id);
+
+--
+-- Name: organisation_current_public_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX organisation_current_public_id_idx ON ONLY public.organisation_current USING btree (public_id);
+
+--
+-- Name: party_current_public_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX party_current_public_id_idx ON ONLY public.party_current USING btree (public_id);
+
+--
+-- Name: party_current_symbol_image_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX party_current_symbol_image_id_idx ON ONLY public.party_current USING btree (symbol_image_id);
+
+--
+-- Name: party_position_person_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX party_position_person_id_idx ON public.party_position USING btree (person_id);
+
+--
+-- Name: person_current_photo_source_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX person_current_photo_source_id_idx ON ONLY public.person_current USING btree (photo_source_id);
+
+--
+-- Name: person_current_public_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX person_current_public_id_idx ON ONLY public.person_current USING btree (public_id);
+
+--
+-- Name: person_match_input_affidavit_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX person_match_input_affidavit_id_idx ON public.person_match_input USING btree (affidavit_id);
+
+--
+-- Name: person_match_input_district_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX person_match_input_district_id_idx ON public.person_match_input USING btree (district_id);
+
+--
+-- Name: person_match_input_name_trgm_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX person_match_input_name_trgm_idx ON public.person_match_input USING gin (relative_name_normalised public.gin_trgm_ops);
+
+--
+-- Name: person_match_input_person_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX person_match_input_person_id_idx ON public.person_match_input USING btree (person_id);
+
+--
+-- Name: person_match_input_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX person_match_input_source_record_id_idx ON public.person_match_input USING btree (source_record_id);
+
+--
+-- Name: person_redirect_merge_log_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX person_redirect_merge_log_id_idx ON public.person_redirect USING btree (merge_log_id);
+
+--
+-- Name: person_redirect_target_person_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX person_redirect_target_person_id_idx ON public.person_redirect USING btree (target_person_id);
+
+--
+-- Name: pin_code_ward_ward_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX pin_code_ward_ward_id_idx ON public.pin_code_ward USING btree (ward_id);
+
+--
+-- Name: place_current_boundary_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX place_current_boundary_id_idx ON ONLY public.place_current USING btree (boundary_id);
+
+--
+-- Name: place_current_local_body_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX place_current_local_body_id_idx ON ONLY public.place_current USING btree (local_body_id);
+
+--
+-- Name: place_current_parent_pc_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX place_current_parent_pc_id_idx ON ONLY public.place_current USING btree (parent_pc_id);
+
+--
+-- Name: place_current_public_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX place_current_public_id_idx ON ONLY public.place_current USING btree (public_id);
+
+--
+-- Name: place_overlap_assembly_seat_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX place_overlap_assembly_seat_id_idx ON public.place_overlap USING btree (assembly_seat_id);
+
+--
+-- Name: place_overlap_place_boundary_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX place_overlap_place_boundary_id_idx ON public.place_overlap USING btree (place_boundary_id);
+
+--
+-- Name: place_overlap_seat_boundary_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX place_overlap_seat_boundary_id_idx ON public.place_overlap USING btree (seat_boundary_id);
+
+--
+-- Name: promise_current_department_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX promise_current_department_id_idx ON ONLY public.promise_current USING btree (department_id);
+
+--
+-- Name: promise_current_manifesto_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX promise_current_manifesto_id_idx ON ONLY public.promise_current USING btree (manifesto_id);
+
+--
+-- Name: promise_current_public_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX promise_current_public_id_idx ON ONLY public.promise_current USING btree (public_id);
+
+--
+-- Name: promise_place_place_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX promise_place_place_id_idx ON public.promise_place USING btree (place_id);
+
+--
+-- Name: publish_outbox_claim_event_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX publish_outbox_claim_event_id_idx ON public.publish_outbox USING btree (claim_event_id);
+
+--
+-- Name: publish_outbox_entity_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX publish_outbox_entity_id_idx ON public.publish_outbox USING btree (entity_id);
+
+--
+-- Name: publish_outbox_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX publish_outbox_pending_idx ON public.publish_outbox USING btree (available_at) WHERE (processed_at IS NULL);
+
+--
+-- Name: report_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX report_open_idx ON public.report USING btree (workflow_state_code, created_at);
+
+--
+-- Name: report_scope_place_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX report_scope_place_id_idx ON public.report USING btree (scope_place_id);
+
+--
+-- Name: report_source_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX report_source_source_record_id_idx ON public.report_source USING btree (source_record_id);
+
+--
+-- Name: report_target_claim_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX report_target_claim_id_idx ON public.report USING btree (target_claim_id);
+
+--
+-- Name: report_target_entity_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX report_target_entity_id_idx ON public.report USING btree (target_entity_id);
+
+--
+-- Name: review_task_assigned_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX review_task_assigned_user_id_idx ON public.review_task USING btree (assigned_user_id);
+
+--
+-- Name: review_task_claim_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX review_task_claim_id_idx ON public.review_task USING btree (claim_id);
+
+--
+-- Name: review_task_draft_claim_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX review_task_draft_claim_id_idx ON public.review_task USING btree (draft_claim_id);
+
+--
+-- Name: review_task_merge_queue_item_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX review_task_merge_queue_item_id_idx ON public.review_task USING btree (merge_queue_item_id);
+
+--
+-- Name: review_task_queue_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX review_task_queue_idx ON public.review_task USING btree (workflow_state_code, required_role_id, scope_place_id);
+
+--
+-- Name: review_task_report_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX review_task_report_id_idx ON public.review_task USING btree (report_id);
+
+--
+-- Name: review_task_required_role_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX review_task_required_role_id_idx ON public.review_task USING btree (required_role_id);
+
+--
+-- Name: review_task_scope_place_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX review_task_scope_place_id_idx ON public.review_task USING btree (scope_place_id);
+
+--
+-- Name: rti_reply_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX rti_reply_source_record_id_idx ON public.rti_reply USING btree (source_record_id);
+
+--
+-- Name: rti_request_target_entity_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX rti_request_target_entity_id_idx ON public.rti_request USING btree (target_entity_id);
+
+--
+-- Name: search_alias_claim_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX search_alias_claim_id_idx ON public.search_alias USING btree (claim_id);
+
+--
+-- Name: search_alias_trgm_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX search_alias_trgm_idx ON public.search_alias USING gin (normalized_text public.gin_trgm_ops);
+
+--
+-- Name: source_current_hash12_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX source_current_hash12_idx ON ONLY public.source_current USING btree (hash12);
+
+--
+-- Name: source_current_issuer_org_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX source_current_issuer_org_id_idx ON ONLY public.source_current USING btree (issuer_org_id);
+
+--
+-- Name: source_current_public_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX source_current_public_id_idx ON ONLY public.source_current USING btree (public_id);
+
+--
+-- Name: source_page_text_search_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX source_page_text_search_idx ON ONLY public.source_page_text USING gin (search_vector);
+
+--
+-- Name: source_record_issuer_org_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX source_record_issuer_org_id_idx ON ONLY public.source_record USING btree (issuer_org_id);
+
+--
+-- Name: topic_organisation_organisation_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX topic_organisation_organisation_id_idx ON public.topic_organisation USING btree (organisation_id);
+
+--
+-- Name: user_link_role_active_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX user_link_role_active_key ON public.user_link_role USING btree (user_id, role_id, state_code, district_id) NULLS NOT DISTINCT WHERE (revoked_at IS NULL);
+
+--
+-- Name: user_link_role_district_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX user_link_role_district_id_idx ON public.user_link_role USING btree (district_id);
+
+--
+-- Name: user_link_role_revoked_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX user_link_role_revoked_by_idx ON public.user_link_role USING btree (revoked_by);
+
+--
+-- Name: user_link_role_role_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX user_link_role_role_id_idx ON public.user_link_role USING btree (role_id);
+
+--
+-- Name: user_link_role_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX user_link_role_user_id_idx ON public.user_link_role USING btree (user_id);
+
+--
+-- Name: work_current_department_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX work_current_department_id_idx ON ONLY public.work_current USING btree (department_id);
+
+--
+-- Name: work_current_implementing_org_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX work_current_implementing_org_id_idx ON ONLY public.work_current USING btree (implementing_org_id);
+
+--
+-- Name: work_current_proposed_by_person_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX work_current_proposed_by_person_id_idx ON ONLY public.work_current USING btree (proposed_by_person_id);
+
+--
+-- Name: work_current_public_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX work_current_public_id_idx ON ONLY public.work_current USING btree (public_id);
+
+--
+-- Name: work_current_scheme_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX work_current_scheme_id_idx ON ONLY public.work_current USING btree (scheme_id);
+
+--
+-- Name: work_place_place_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX work_place_place_id_idx ON public.work_place USING btree (place_id);
+
+--
+-- Name: adapter_run adapter_run_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER adapter_run_audit BEFORE UPDATE ON public.adapter_run FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: adapter_run adapter_run_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER adapter_run_entity_types BEFORE INSERT OR UPDATE ON public.adapter_run FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
+
+--
+-- Name: affidavit_asset affidavit_asset_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_asset_audit BEFORE UPDATE ON public.affidavit_asset FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: affidavit_asset affidavit_asset_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_asset_entity_types BEFORE INSERT OR UPDATE ON public.affidavit_asset FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('affidavit_id', 'affidavit');
+
+--
+-- Name: affidavit_asset affidavit_asset_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_asset_own_entity BEFORE INSERT OR UPDATE ON public.affidavit_asset FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('affidavit_asset', 'state_code');
+
+--
+-- Name: affidavit affidavit_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_audit BEFORE UPDATE ON public.affidavit FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: affidavit_case affidavit_case_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_case_audit BEFORE UPDATE ON public.affidavit_case FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: affidavit_case affidavit_case_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_case_entity_types BEFORE INSERT OR UPDATE ON public.affidavit_case FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('affidavit_id', 'affidavit');
+
+--
+-- Name: affidavit_case affidavit_case_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_case_own_entity BEFORE INSERT OR UPDATE ON public.affidavit_case FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('affidavit_case', 'state_code');
+
+--
+-- Name: affidavit_current affidavit_current_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_current_audit BEFORE UPDATE ON public.affidavit_current FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: affidavit_education affidavit_education_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_education_audit BEFORE UPDATE ON public.affidavit_education FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: affidavit_education affidavit_education_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_education_entity_types BEFORE INSERT OR UPDATE ON public.affidavit_education FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('affidavit_id', 'affidavit');
+
+--
+-- Name: affidavit_education affidavit_education_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_education_own_entity BEFORE INSERT OR UPDATE ON public.affidavit_education FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('affidavit_education', 'state_code');
+
+--
+-- Name: affidavit affidavit_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_entity_types BEFORE INSERT OR UPDATE ON public.affidavit FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('candidacy_id', 'candidacy');
+
+--
+-- Name: affidavit_liability affidavit_liability_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_liability_audit BEFORE UPDATE ON public.affidavit_liability FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: affidavit_liability affidavit_liability_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_liability_entity_types BEFORE INSERT OR UPDATE ON public.affidavit_liability FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('affidavit_id', 'affidavit');
+
+--
+-- Name: affidavit_liability affidavit_liability_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_liability_own_entity BEFORE INSERT OR UPDATE ON public.affidavit_liability FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('affidavit_liability', 'state_code');
+
+--
+-- Name: affidavit affidavit_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER affidavit_own_entity BEFORE INSERT OR UPDATE ON public.affidavit FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('affidavit', 'state_code');
+
+--
+-- Name: boundary boundary_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER boundary_audit BEFORE UPDATE ON public.boundary FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: boundary boundary_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER boundary_entity_types BEFORE INSERT OR UPDATE ON public.boundary FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('place_id', 'state,district,constituency,local_body,ward');
+
+--
+-- Name: boundary boundary_frozen; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER boundary_frozen BEFORE UPDATE ON public.boundary FOR EACH ROW EXECUTE FUNCTION public.pap_reject_column_change('place_id', 'geometry', 'geometry_sha256');
+
+--
+-- Name: boundary boundary_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER boundary_own_entity BEFORE INSERT OR UPDATE ON public.boundary FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('boundary', 'state_code');
+
+--
+-- Name: candidacy candidacy_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER candidacy_audit BEFORE UPDATE ON public.candidacy FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: candidacy candidacy_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER candidacy_entity_types BEFORE INSERT OR UPDATE ON public.candidacy FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('contest_id', 'contest', 'person_id', 'person');
+
+--
+-- Name: candidacy candidacy_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER candidacy_own_entity BEFORE INSERT OR UPDATE ON public.candidacy FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('candidacy', 'state_code');
+
+--
+-- Name: check_entry check_entry_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER check_entry_append_only BEFORE DELETE OR UPDATE ON public.check_entry FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
+
+--
+-- Name: check_entry check_entry_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER check_entry_entity_types BEFORE INSERT OR UPDATE ON public.check_entry FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
+
+--
+-- Name: claim claim_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER claim_append_only BEFORE DELETE OR UPDATE ON public.claim FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
+
+--
+-- Name: claim claim_chain; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER claim_chain BEFORE INSERT ON public.claim FOR EACH ROW EXECUTE FUNCTION public.pap_check_claim_chain();
+
+--
+-- Name: claim_event claim_event_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER claim_event_append_only BEFORE DELETE OR UPDATE ON public.claim_event FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
+
+--
+-- Name: constituency constituency_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER constituency_audit BEFORE UPDATE ON public.constituency FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: constituency constituency_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER constituency_own_entity BEFORE INSERT OR UPDATE ON public.constituency FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('constituency', 'state_code');
+
+--
+-- Name: contest contest_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER contest_audit BEFORE UPDATE ON public.contest FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: contest contest_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER contest_entity_types BEFORE INSERT OR UPDATE ON public.contest FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('election_id', 'election', 'seat_id', 'constituency,ward');
+
+--
+-- Name: contest contest_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER contest_own_entity BEFORE INSERT OR UPDATE ON public.contest FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('contest', 'state_code');
+
+--
+-- Name: contribution_event contribution_event_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER contribution_event_append_only BEFORE DELETE OR UPDATE ON public.contribution_event FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
+
+--
+-- Name: correction_note correction_note_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER correction_note_append_only BEFORE DELETE OR UPDATE ON public.correction_note FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
+
+--
+-- Name: council_decision council_decision_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER council_decision_audit BEFORE UPDATE ON public.council_decision FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: council_decision council_decision_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER council_decision_entity_types BEFORE INSERT OR UPDATE ON public.council_decision FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('meeting_id', 'council_meeting');
+
+--
+-- Name: council_decision council_decision_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER council_decision_own_entity BEFORE INSERT OR UPDATE ON public.council_decision FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('council_decision', 'state_code');
+
+--
+-- Name: council_meeting council_meeting_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER council_meeting_audit BEFORE UPDATE ON public.council_meeting FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: council_meeting council_meeting_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER council_meeting_entity_types BEFORE INSERT OR UPDATE ON public.council_meeting FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('local_body_id', 'local_body');
+
+--
+-- Name: council_meeting council_meeting_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER council_meeting_own_entity BEFORE INSERT OR UPDATE ON public.council_meeting FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('council_meeting', 'state_code');
+
+--
+-- Name: coverage_entry coverage_entry_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER coverage_entry_audit BEFORE UPDATE ON public.coverage_entry FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: coverage_entry coverage_entry_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER coverage_entry_entity_types BEFORE INSERT OR UPDATE ON public.coverage_entry FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
+
+--
+-- Name: data_release data_release_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER data_release_audit BEFORE UPDATE ON public.data_release FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: data_release_file data_release_file_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER data_release_file_audit BEFORE UPDATE ON public.data_release_file FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: dead_letter dead_letter_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER dead_letter_audit BEFORE UPDATE ON public.dead_letter FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: dead_letter dead_letter_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER dead_letter_entity_types BEFORE INSERT OR UPDATE ON public.dead_letter FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
+
+--
+-- Name: district district_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER district_audit BEFORE UPDATE ON public.district FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: district district_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER district_own_entity BEFORE INSERT OR UPDATE ON public.district FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('district', 'state_code');
+
+--
+-- Name: draft_claim draft_claim_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER draft_claim_audit BEFORE UPDATE ON public.draft_claim FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: draft_claim draft_claim_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER draft_claim_entity_types BEFORE INSERT OR UPDATE ON public.draft_claim FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
+
+--
+-- Name: election election_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER election_audit BEFORE UPDATE ON public.election FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: election_current election_current_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER election_current_audit BEFORE UPDATE ON public.election_current FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: election election_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER election_own_entity BEFORE INSERT OR UPDATE ON public.election FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('election', 'state_code');
+
+--
+-- Name: entity entity_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER entity_audit BEFORE UPDATE ON public.entity FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: entity entity_frozen; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER entity_frozen BEFORE UPDATE ON public.entity FOR EACH ROW EXECUTE FUNCTION public.pap_reject_column_change('public_id', 'entity_type_code', 'state_code');
+
+--
+-- Name: entity_image entity_image_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER entity_image_audit BEFORE UPDATE ON public.entity_image FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: entity_image entity_image_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER entity_image_entity_types BEFORE INSERT OR UPDATE ON public.entity_image FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('subject_id', 'state,district,constituency,local_body,ward,work,person,party', 'source_record_id', 'source_record');
+
+--
+-- Name: entity_image entity_image_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER entity_image_own_entity BEFORE INSERT OR UPDATE ON public.entity_image FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('entity_image', 'state_code');
+
+--
+-- Name: entity entity_no_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER entity_no_delete BEFORE DELETE ON public.entity FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
+
+--
+-- Name: evidence_link evidence_link_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER evidence_link_audit BEFORE UPDATE ON public.evidence_link FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: evidence_link evidence_link_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER evidence_link_entity_types BEFORE INSERT OR UPDATE ON public.evidence_link FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('promise_id', 'promise', 'work_id', 'work', 'evidence_source_id', 'source_record');
+
+--
+-- Name: evidence_link evidence_link_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER evidence_link_own_entity BEFORE INSERT OR UPDATE ON public.evidence_link FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('evidence_link', 'state_code');
+
+--
+-- Name: external_id external_id_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER external_id_audit BEFORE UPDATE ON public.external_id FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: field_observation field_observation_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER field_observation_audit BEFORE UPDATE ON public.field_observation FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: field_observation field_observation_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER field_observation_entity_types BEFORE INSERT OR UPDATE ON public.field_observation FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('ward_id', 'ward', 'work_id', 'work');
+
+--
+-- Name: field_observation field_observation_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER field_observation_own_entity BEFORE INSERT OR UPDATE ON public.field_observation FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('field_observation', 'state_code');
+
+--
+-- Name: field_observation_source field_observation_source_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER field_observation_source_audit BEFORE UPDATE ON public.field_observation_source FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: field_observation_source field_observation_source_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER field_observation_source_entity_types BEFORE INSERT OR UPDATE ON public.field_observation_source FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
+
+--
+-- Name: front front_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER front_audit BEFORE UPDATE ON public.front FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: front_membership front_membership_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER front_membership_audit BEFORE UPDATE ON public.front_membership FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: front_membership front_membership_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER front_membership_entity_types BEFORE INSERT OR UPDATE ON public.front_membership FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('front_id', 'front', 'party_id', 'party');
+
+--
+-- Name: front_membership front_membership_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER front_membership_own_entity BEFORE INSERT OR UPDATE ON public.front_membership FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('front_membership', 'state_code');
+
+--
+-- Name: front front_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER front_own_entity BEFORE INSERT OR UPDATE ON public.front FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('front', 'state_code');
+
+--
+-- Name: fund_position fund_position_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER fund_position_audit BEFORE UPDATE ON public.fund_position FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: fund_position_current fund_position_current_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER fund_position_current_audit BEFORE UPDATE ON public.fund_position_current FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: fund_position fund_position_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER fund_position_entity_types BEFORE INSERT OR UPDATE ON public.fund_position FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('scheme_id', 'fund_scheme', 'recipient_id', 'state,district,constituency,local_body,ward,person');
+
+--
+-- Name: fund_position fund_position_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER fund_position_own_entity BEFORE INSERT OR UPDATE ON public.fund_position FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('fund_position', 'state_code');
+
+--
+-- Name: fund_scheme fund_scheme_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER fund_scheme_audit BEFORE UPDATE ON public.fund_scheme FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: fund_scheme_current fund_scheme_current_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER fund_scheme_current_audit BEFORE UPDATE ON public.fund_scheme_current FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: fund_scheme fund_scheme_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER fund_scheme_own_entity BEFORE INSERT OR UPDATE ON public.fund_scheme FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('fund_scheme', 'state_code');
+
+--
+-- Name: government_claim government_claim_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER government_claim_audit BEFORE UPDATE ON public.government_claim FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: government_claim government_claim_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER government_claim_entity_types BEFORE INSERT OR UPDATE ON public.government_claim FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record', 'subject_id', 'promise,work,state,district,constituency,local_body,ward');
+
+--
+-- Name: government_claim government_claim_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER government_claim_own_entity BEFORE INSERT OR UPDATE ON public.government_claim FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('government_claim', 'state_code');
+
+--
+-- Name: import_batch import_batch_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER import_batch_audit BEFORE UPDATE ON public.import_batch FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: import_batch import_batch_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER import_batch_entity_types BEFORE INSERT OR UPDATE ON public.import_batch FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('input_source_id', 'source_record', 'scope_place_id', 'state,district');
+
+--
+-- Name: import_batch_file import_batch_file_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER import_batch_file_audit BEFORE UPDATE ON public.import_batch_file FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: import_batch_file import_batch_file_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER import_batch_file_entity_types BEFORE INSERT OR UPDATE ON public.import_batch_file FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
+
+--
+-- Name: import_row import_row_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER import_row_audit BEFORE UPDATE ON public.import_row FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: import_row import_row_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER import_row_entity_types BEFORE INSERT OR UPDATE ON public.import_row FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
+
+--
+-- Name: import_sheet import_sheet_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER import_sheet_audit BEFORE UPDATE ON public.import_sheet FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: legislature_term legislature_term_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER legislature_term_audit BEFORE UPDATE ON public.legislature_term FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: legislature_term legislature_term_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER legislature_term_entity_types BEFORE INSERT OR UPDATE ON public.legislature_term FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('body_place_id', 'state,local_body');
+
+--
+-- Name: legislature_term legislature_term_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER legislature_term_own_entity BEFORE INSERT OR UPDATE ON public.legislature_term FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('legislature_term', 'state_code');
+
+--
+-- Name: loan loan_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER loan_audit BEFORE UPDATE ON public.loan FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: loan_current loan_current_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER loan_current_audit BEFORE UPDATE ON public.loan_current FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: loan loan_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER loan_entity_types BEFORE INSERT OR UPDATE ON public.loan FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('borrower_local_body_id', 'local_body');
+
+--
+-- Name: loan loan_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER loan_own_entity BEFORE INSERT OR UPDATE ON public.loan FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('loan', 'state_code');
+
+--
+-- Name: local_body local_body_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER local_body_audit BEFORE UPDATE ON public.local_body FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: local_body_district local_body_district_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER local_body_district_audit BEFORE UPDATE ON public.local_body_district FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: local_body_district local_body_district_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER local_body_district_entity_types BEFORE INSERT OR UPDATE ON public.local_body_district FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('local_body_id', 'local_body', 'district_id', 'district');
+
+--
+-- Name: local_body_district local_body_district_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER local_body_district_own_entity BEFORE INSERT OR UPDATE ON public.local_body_district FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('local_body_district', 'state_code');
+
+--
+-- Name: local_body local_body_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER local_body_own_entity BEFORE INSERT OR UPDATE ON public.local_body FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('local_body', 'state_code');
+
+--
+-- Name: local_body_type local_body_type_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER local_body_type_audit BEFORE UPDATE ON public.local_body_type FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: manifesto manifesto_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER manifesto_audit BEFORE UPDATE ON public.manifesto FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: manifesto manifesto_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER manifesto_entity_types BEFORE INSERT OR UPDATE ON public.manifesto FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('election_id', 'election', 'issuer_id', 'party,front,person', 'scope_place_id', 'local_body,ward');
+
+--
+-- Name: manifesto manifesto_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER manifesto_own_entity BEFORE INSERT OR UPDATE ON public.manifesto FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('manifesto', 'state_code');
+
+--
+-- Name: merge_log merge_log_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER merge_log_append_only BEFORE DELETE OR UPDATE ON public.merge_log FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
+
+--
+-- Name: merge_log merge_log_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER merge_log_entity_types BEFORE INSERT OR UPDATE ON public.merge_log FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('from_person_id', 'person', 'into_person_id', 'person', 'source_record_id', 'source_record');
+
+--
+-- Name: merge_queue_item merge_queue_item_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER merge_queue_item_audit BEFORE UPDATE ON public.merge_queue_item FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: merge_queue_item merge_queue_item_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER merge_queue_item_entity_types BEFORE INSERT OR UPDATE ON public.merge_queue_item FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('resolved_person_id', 'person');
+
+--
+-- Name: money_event money_event_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER money_event_audit BEFORE UPDATE ON public.money_event FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: money_event money_event_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER money_event_entity_types BEFORE INSERT OR UPDATE ON public.money_event FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('work_id', 'work');
+
+--
+-- Name: money_event money_event_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER money_event_own_entity BEFORE INSERT OR UPDATE ON public.money_event FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('money_event', 'state_code');
+
+--
+-- Name: office_term office_term_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER office_term_audit BEFORE UPDATE ON public.office_term FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: office_term_current office_term_current_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER office_term_current_audit BEFORE UPDATE ON public.office_term_current FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: office_term office_term_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER office_term_entity_types BEFORE INSERT OR UPDATE ON public.office_term FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('post_id', 'post', 'person_id', 'person');
+
+--
+-- Name: office_term office_term_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER office_term_own_entity BEFORE INSERT OR UPDATE ON public.office_term FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('office_term', 'state_code');
+
+--
+-- Name: organisation organisation_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER organisation_audit BEFORE UPDATE ON public.organisation FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: organisation_current organisation_current_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER organisation_current_audit BEFORE UPDATE ON public.organisation_current FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: organisation organisation_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER organisation_own_entity BEFORE INSERT OR UPDATE ON public.organisation FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('organisation', 'state_code');
+
+--
+-- Name: party party_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER party_audit BEFORE UPDATE ON public.party FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: party_current party_current_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER party_current_audit BEFORE UPDATE ON public.party_current FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: party party_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER party_own_entity BEFORE INSERT OR UPDATE ON public.party FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('party', 'state_code');
+
+--
+-- Name: party_position party_position_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER party_position_audit BEFORE UPDATE ON public.party_position FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: party_position party_position_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER party_position_entity_types BEFORE INSERT OR UPDATE ON public.party_position FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('party_id', 'party', 'person_id', 'person');
+
+--
+-- Name: party_position party_position_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER party_position_own_entity BEFORE INSERT OR UPDATE ON public.party_position FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('party_position', 'state_code');
+
+--
+-- Name: person person_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER person_audit BEFORE UPDATE ON public.person FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: person_current person_current_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER person_current_audit BEFORE UPDATE ON public.person_current FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: person_link person_link_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER person_link_audit BEFORE UPDATE ON public.person_link FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: person_link person_link_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER person_link_entity_types BEFORE INSERT OR UPDATE ON public.person_link FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('person_id', 'person');
+
+--
+-- Name: person_link person_link_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER person_link_own_entity BEFORE INSERT OR UPDATE ON public.person_link FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('person_link', 'state_code');
+
+--
+-- Name: person_match_input person_match_input_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER person_match_input_audit BEFORE UPDATE ON public.person_match_input FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: person_match_input person_match_input_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER person_match_input_entity_types BEFORE INSERT OR UPDATE ON public.person_match_input FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('person_id', 'person', 'affidavit_id', 'affidavit', 'district_id', 'district', 'source_record_id', 'source_record');
+
+--
+-- Name: person person_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER person_own_entity BEFORE INSERT OR UPDATE ON public.person FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('person', 'state_code');
+
+--
+-- Name: person_redirect person_redirect_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER person_redirect_audit BEFORE UPDATE ON public.person_redirect FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: person_redirect person_redirect_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER person_redirect_entity_types BEFORE INSERT OR UPDATE ON public.person_redirect FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('retired_person_id', 'person', 'target_person_id', 'person');
+
+--
+-- Name: pin_code_ward pin_code_ward_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER pin_code_ward_audit BEFORE UPDATE ON public.pin_code_ward FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: pin_code_ward pin_code_ward_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER pin_code_ward_entity_types BEFORE INSERT OR UPDATE ON public.pin_code_ward FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('ward_id', 'ward');
+
+--
+-- Name: pin_code_ward pin_code_ward_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER pin_code_ward_own_entity BEFORE INSERT OR UPDATE ON public.pin_code_ward FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('pin_code_ward', 'state_code');
+
+--
+-- Name: place_current place_current_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER place_current_audit BEFORE UPDATE ON public.place_current FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: place_overlap place_overlap_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER place_overlap_audit BEFORE UPDATE ON public.place_overlap FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: place_overlap place_overlap_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER place_overlap_entity_types BEFORE INSERT OR UPDATE ON public.place_overlap FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('place_id', 'ward,local_body', 'assembly_seat_id', 'constituency', 'place_boundary_id', 'boundary', 'seat_boundary_id', 'boundary');
+
+--
+-- Name: place_overlap place_overlap_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER place_overlap_own_entity BEFORE INSERT OR UPDATE ON public.place_overlap FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('place_overlap', 'state_code');
+
+--
+-- Name: post post_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER post_audit BEFORE UPDATE ON public.post FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: post post_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER post_entity_types BEFORE INSERT OR UPDATE ON public.post FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('place_id', 'state,district,constituency,local_body,ward');
+
+--
+-- Name: post post_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER post_own_entity BEFORE INSERT OR UPDATE ON public.post FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('post', 'state_code');
+
+--
+-- Name: promise promise_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER promise_audit BEFORE UPDATE ON public.promise FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: promise_current promise_current_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER promise_current_audit BEFORE UPDATE ON public.promise_current FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: promise promise_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER promise_entity_types BEFORE INSERT OR UPDATE ON public.promise FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('manifesto_id', 'manifesto');
+
+--
+-- Name: promise promise_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER promise_own_entity BEFORE INSERT OR UPDATE ON public.promise FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('promise', 'state_code');
+
+--
+-- Name: promise_place promise_place_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER promise_place_audit BEFORE UPDATE ON public.promise_place FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: promise_place promise_place_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER promise_place_entity_types BEFORE INSERT OR UPDATE ON public.promise_place FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('promise_id', 'promise', 'place_id', 'state,district,constituency,local_body,ward');
+
+--
+-- Name: promise_place promise_place_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER promise_place_own_entity BEFORE INSERT OR UPDATE ON public.promise_place FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('promise_place', 'state_code');
+
+--
+-- Name: publish_outbox publish_outbox_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER publish_outbox_audit BEFORE UPDATE ON public.publish_outbox FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: report report_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER report_audit BEFORE UPDATE ON public.report FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: report_source report_source_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER report_source_audit BEFORE UPDATE ON public.report_source FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: report_source report_source_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER report_source_entity_types BEFORE INSERT OR UPDATE ON public.report_source FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
+
+--
+-- Name: review_task review_task_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER review_task_audit BEFORE UPDATE ON public.review_task FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: review_task review_task_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER review_task_entity_types BEFORE INSERT OR UPDATE ON public.review_task FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('scope_place_id', 'state,district');
+
+--
+-- Name: roles roles_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER roles_audit BEFORE UPDATE ON public.roles FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: rti_reply rti_reply_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER rti_reply_audit BEFORE UPDATE ON public.rti_reply FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: rti_reply rti_reply_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER rti_reply_entity_types BEFORE INSERT OR UPDATE ON public.rti_reply FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
+
+--
+-- Name: rti_request rti_request_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER rti_request_audit BEFORE UPDATE ON public.rti_request FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: search_alias search_alias_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER search_alias_audit BEFORE UPDATE ON public.search_alias FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: source_current source_current_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER source_current_audit BEFORE UPDATE ON public.source_current FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: source_page_text source_page_text_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER source_page_text_audit BEFORE UPDATE ON public.source_page_text FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: source_record source_record_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER source_record_audit BEFORE UPDATE ON public.source_record FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: source_record source_record_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER source_record_entity_types BEFORE INSERT OR UPDATE ON public.source_record FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('issuer_org_id', 'organisation');
+
+--
+-- Name: source_record source_record_frozen; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER source_record_frozen BEFORE UPDATE ON public.source_record FOR EACH ROW EXECUTE FUNCTION public.pap_reject_column_change('state_code', 'sha256', 'archive_key', 'size_bytes', 'media_type');
+
+--
+-- Name: source_record source_record_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER source_record_own_entity BEFORE INSERT OR UPDATE ON public.source_record FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('source_record', 'state_code');
+
+--
+-- Name: state state_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER state_audit BEFORE UPDATE ON public.state FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: state state_frozen; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER state_frozen BEFORE UPDATE ON public.state FOR EACH ROW EXECUTE FUNCTION public.pap_reject_column_change('state_code');
+
+--
+-- Name: state state_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER state_own_entity BEFORE INSERT OR UPDATE ON public.state FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('state', 'state_code');
+
+--
+-- Name: topic topic_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER topic_audit BEFORE UPDATE ON public.topic FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: topic_organisation topic_organisation_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER topic_organisation_audit BEFORE UPDATE ON public.topic_organisation FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: topic_organisation topic_organisation_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER topic_organisation_entity_types BEFORE INSERT OR UPDATE ON public.topic_organisation FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('organisation_id', 'organisation');
+
+--
+-- Name: user user_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER user_audit BEFORE UPDATE ON public."user" FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: user_link_role user_link_role_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER user_link_role_audit BEFORE UPDATE ON public.user_link_role FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: user_link_role user_link_role_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER user_link_role_entity_types BEFORE INSERT OR UPDATE ON public.user_link_role FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('district_id', 'district');
+
+--
+-- Name: user_link_role user_link_role_kind; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER user_link_role_kind BEFORE INSERT OR UPDATE ON public.user_link_role FOR EACH ROW EXECUTE FUNCTION public.pap_check_user_role();
+
+--
+-- Name: vocabulary_term vocabulary_term_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER vocabulary_term_audit BEFORE UPDATE ON public.vocabulary_term FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: ward ward_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER ward_audit BEFORE UPDATE ON public.ward FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: ward ward_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER ward_entity_types BEFORE INSERT OR UPDATE ON public.ward FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('local_body_id', 'local_body');
+
+--
+-- Name: ward ward_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER ward_own_entity BEFORE INSERT OR UPDATE ON public.ward FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('ward', 'state_code');
+
+--
+-- Name: work work_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER work_audit BEFORE UPDATE ON public.work FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: work_current work_current_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER work_current_audit BEFORE UPDATE ON public.work_current FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: work work_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER work_own_entity BEFORE INSERT OR UPDATE ON public.work FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('work', 'state_code');
+
+--
+-- Name: work_place work_place_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER work_place_audit BEFORE UPDATE ON public.work_place FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: work_place work_place_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER work_place_entity_types BEFORE INSERT OR UPDATE ON public.work_place FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('work_id', 'work', 'place_id', 'state,district,constituency,local_body,ward');
+
+--
+-- Name: work_place work_place_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER work_place_own_entity BEFORE INSERT OR UPDATE ON public.work_place FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('work_place', 'state_code');
+
+--
+-- Name: adapter_run adapter_run_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.adapter_run
+    ADD CONSTRAINT adapter_run_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: adapter_run adapter_run_scope_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.adapter_run
+    ADD CONSTRAINT adapter_run_scope_place_id_fkey FOREIGN KEY (scope_place_id) REFERENCES public.entity(id);
+
+--
+-- Name: adapter_run adapter_run_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.adapter_run
+    ADD CONSTRAINT adapter_run_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: adapter_run adapter_run_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.adapter_run
+    ADD CONSTRAINT adapter_run_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: affidavit_asset affidavit_asset_affidavit_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_asset
+    ADD CONSTRAINT affidavit_asset_affidavit_id_fkey FOREIGN KEY (affidavit_id) REFERENCES public.entity(id);
+
+--
+-- Name: affidavit_asset affidavit_asset_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_asset
+    ADD CONSTRAINT affidavit_asset_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: affidavit_asset affidavit_asset_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_asset
+    ADD CONSTRAINT affidavit_asset_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: affidavit_asset affidavit_asset_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_asset
+    ADD CONSTRAINT affidavit_asset_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: affidavit_asset affidavit_asset_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_asset
+    ADD CONSTRAINT affidavit_asset_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: affidavit affidavit_candidacy_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit
+    ADD CONSTRAINT affidavit_candidacy_id_fkey FOREIGN KEY (candidacy_id) REFERENCES public.entity(id);
+
+--
+-- Name: affidavit_case affidavit_case_affidavit_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_case
+    ADD CONSTRAINT affidavit_case_affidavit_id_fkey FOREIGN KEY (affidavit_id) REFERENCES public.entity(id);
+
+--
+-- Name: affidavit_case affidavit_case_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_case
+    ADD CONSTRAINT affidavit_case_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: affidavit_case affidavit_case_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_case
+    ADD CONSTRAINT affidavit_case_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: affidavit_case affidavit_case_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_case
+    ADD CONSTRAINT affidavit_case_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: affidavit_case affidavit_case_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_case
+    ADD CONSTRAINT affidavit_case_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: affidavit affidavit_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit
+    ADD CONSTRAINT affidavit_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: affidavit_current affidavit_current_candidacy_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.affidavit_current
+    ADD CONSTRAINT affidavit_current_candidacy_id_fkey FOREIGN KEY (candidacy_id) REFERENCES public.entity(id);
+
+--
+-- Name: affidavit_current affidavit_current_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.affidavit_current
+    ADD CONSTRAINT affidavit_current_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: affidavit_current affidavit_current_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.affidavit_current
+    ADD CONSTRAINT affidavit_current_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: affidavit_current affidavit_current_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.affidavit_current
+    ADD CONSTRAINT affidavit_current_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: affidavit_current affidavit_current_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.affidavit_current
+    ADD CONSTRAINT affidavit_current_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: affidavit_current affidavit_current_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.affidavit_current
+    ADD CONSTRAINT affidavit_current_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: affidavit_education affidavit_education_affidavit_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_education
+    ADD CONSTRAINT affidavit_education_affidavit_id_fkey FOREIGN KEY (affidavit_id) REFERENCES public.entity(id);
+
+--
+-- Name: affidavit_education affidavit_education_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_education
+    ADD CONSTRAINT affidavit_education_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: affidavit_education affidavit_education_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_education
+    ADD CONSTRAINT affidavit_education_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: affidavit_education affidavit_education_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_education
+    ADD CONSTRAINT affidavit_education_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: affidavit_education affidavit_education_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_education
+    ADD CONSTRAINT affidavit_education_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: affidavit affidavit_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit
+    ADD CONSTRAINT affidavit_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: affidavit_liability affidavit_liability_affidavit_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_liability
+    ADD CONSTRAINT affidavit_liability_affidavit_id_fkey FOREIGN KEY (affidavit_id) REFERENCES public.entity(id);
+
+--
+-- Name: affidavit_liability affidavit_liability_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_liability
+    ADD CONSTRAINT affidavit_liability_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: affidavit_liability affidavit_liability_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_liability
+    ADD CONSTRAINT affidavit_liability_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: affidavit_liability affidavit_liability_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_liability
+    ADD CONSTRAINT affidavit_liability_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: affidavit_liability affidavit_liability_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit_liability
+    ADD CONSTRAINT affidavit_liability_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: affidavit affidavit_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit
+    ADD CONSTRAINT affidavit_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: affidavit affidavit_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.affidavit
+    ADD CONSTRAINT affidavit_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: boundary boundary_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.boundary
+    ADD CONSTRAINT boundary_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: boundary boundary_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.boundary
+    ADD CONSTRAINT boundary_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: boundary boundary_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.boundary
+    ADD CONSTRAINT boundary_place_id_fkey FOREIGN KEY (place_id) REFERENCES public.entity(id);
+
+--
+-- Name: boundary boundary_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.boundary
+    ADD CONSTRAINT boundary_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: boundary boundary_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.boundary
+    ADD CONSTRAINT boundary_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: candidacy candidacy_contest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.candidacy
+    ADD CONSTRAINT candidacy_contest_id_fkey FOREIGN KEY (contest_id) REFERENCES public.entity(id);
+
+--
+-- Name: candidacy candidacy_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.candidacy
+    ADD CONSTRAINT candidacy_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: candidacy candidacy_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.candidacy
+    ADD CONSTRAINT candidacy_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: candidacy candidacy_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.candidacy
+    ADD CONSTRAINT candidacy_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.entity(id);
+
+--
+-- Name: candidacy candidacy_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.candidacy
+    ADD CONSTRAINT candidacy_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: candidacy candidacy_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.candidacy
+    ADD CONSTRAINT candidacy_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: check_entry check_entry_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.check_entry
+    ADD CONSTRAINT check_entry_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: check_entry check_entry_review_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.check_entry
+    ADD CONSTRAINT check_entry_review_task_id_fkey FOREIGN KEY (review_task_id) REFERENCES public.review_task(id);
+
+--
+-- Name: check_entry check_entry_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.check_entry
+    ADD CONSTRAINT check_entry_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: check_entry check_entry_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.check_entry
+    ADD CONSTRAINT check_entry_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: claim claim_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim
+    ADD CONSTRAINT claim_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: claim claim_draft_claim_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim
+    ADD CONSTRAINT claim_draft_claim_id_fkey FOREIGN KEY (draft_claim_id) REFERENCES public.draft_claim(id);
+
+--
+-- Name: claim claim_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim
+    ADD CONSTRAINT claim_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: claim_event claim_event_check_entry_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim_event
+    ADD CONSTRAINT claim_event_check_entry_id_fkey FOREIGN KEY (check_entry_id) REFERENCES public.check_entry(id);
+
+--
+-- Name: claim_event claim_event_claim_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim_event
+    ADD CONSTRAINT claim_event_claim_fkey FOREIGN KEY (claim_id, state_code) REFERENCES public.claim(id, state_code);
+
+--
+-- Name: claim_event claim_event_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim_event
+    ADD CONSTRAINT claim_event_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: claim_event claim_event_related_claim_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim_event
+    ADD CONSTRAINT claim_event_related_claim_fkey FOREIGN KEY (related_claim_id, state_code) REFERENCES public.claim(id, state_code);
+
+--
+-- Name: claim_event claim_event_report_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim_event
+    ADD CONSTRAINT claim_event_report_id_fkey FOREIGN KEY (report_id) REFERENCES public.report(id);
+
+--
+-- Name: claim_event claim_event_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim_event
+    ADD CONSTRAINT claim_event_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: claim_event claim_event_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim_event
+    ADD CONSTRAINT claim_event_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: claim claim_extracted_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim
+    ADD CONSTRAINT claim_extracted_by_user_id_fkey FOREIGN KEY (extracted_by_user_id) REFERENCES public."user"(id);
+
+--
+-- Name: claim claim_scope_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim
+    ADD CONSTRAINT claim_scope_place_id_fkey FOREIGN KEY (scope_place_id) REFERENCES public.entity(id);
+
+--
+-- Name: claim claim_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim
+    ADD CONSTRAINT claim_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: claim claim_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim
+    ADD CONSTRAINT claim_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: claim claim_supersedes_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim
+    ADD CONSTRAINT claim_supersedes_fkey FOREIGN KEY (supersedes_claim_id, state_code) REFERENCES public.claim(id, state_code);
+
+--
+-- Name: claim claim_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.claim
+    ADD CONSTRAINT claim_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: constituency constituency_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.constituency
+    ADD CONSTRAINT constituency_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: constituency constituency_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.constituency
+    ADD CONSTRAINT constituency_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: constituency constituency_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.constituency
+    ADD CONSTRAINT constituency_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: constituency constituency_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.constituency
+    ADD CONSTRAINT constituency_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: contest contest_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contest
+    ADD CONSTRAINT contest_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: contest contest_election_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contest
+    ADD CONSTRAINT contest_election_id_fkey FOREIGN KEY (election_id) REFERENCES public.entity(id);
+
+--
+-- Name: contest contest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contest
+    ADD CONSTRAINT contest_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: contest contest_seat_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contest
+    ADD CONSTRAINT contest_seat_id_fkey FOREIGN KEY (seat_id) REFERENCES public.entity(id);
+
+--
+-- Name: contest contest_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contest
+    ADD CONSTRAINT contest_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: contest contest_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contest
+    ADD CONSTRAINT contest_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: contribution_event contribution_event_claim_event_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contribution_event
+    ADD CONSTRAINT contribution_event_claim_event_fkey FOREIGN KEY (claim_event_id, claim_event_state_code) REFERENCES public.claim_event(id, state_code);
+
+--
+-- Name: contribution_event contribution_event_contributor_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contribution_event
+    ADD CONSTRAINT contribution_event_contributor_user_id_fkey FOREIGN KEY (contributor_user_id) REFERENCES public."user"(id);
+
+--
+-- Name: contribution_event contribution_event_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contribution_event
+    ADD CONSTRAINT contribution_event_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: contribution_event contribution_event_import_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contribution_event
+    ADD CONSTRAINT contribution_event_import_batch_id_fkey FOREIGN KEY (import_batch_id) REFERENCES public.import_batch(id);
+
+--
+-- Name: contribution_event contribution_event_report_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contribution_event
+    ADD CONSTRAINT contribution_event_report_id_fkey FOREIGN KEY (report_id) REFERENCES public.report(id);
+
+--
+-- Name: contribution_event contribution_event_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contribution_event
+    ADD CONSTRAINT contribution_event_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: correction_note correction_note_claim_event_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.correction_note
+    ADD CONSTRAINT correction_note_claim_event_fkey FOREIGN KEY (claim_event_id, claim_event_state_code) REFERENCES public.claim_event(id, state_code);
+
+--
+-- Name: correction_note correction_note_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.correction_note
+    ADD CONSTRAINT correction_note_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: correction_note correction_note_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.correction_note
+    ADD CONSTRAINT correction_note_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: correction_note correction_note_report_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.correction_note
+    ADD CONSTRAINT correction_note_report_id_fkey FOREIGN KEY (report_id) REFERENCES public.report(id);
+
+--
+-- Name: correction_note correction_note_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.correction_note
+    ADD CONSTRAINT correction_note_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: council_decision council_decision_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.council_decision
+    ADD CONSTRAINT council_decision_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: council_decision council_decision_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.council_decision
+    ADD CONSTRAINT council_decision_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: council_decision council_decision_meeting_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.council_decision
+    ADD CONSTRAINT council_decision_meeting_id_fkey FOREIGN KEY (meeting_id) REFERENCES public.entity(id);
+
+--
+-- Name: council_decision council_decision_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.council_decision
+    ADD CONSTRAINT council_decision_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: council_decision council_decision_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.council_decision
+    ADD CONSTRAINT council_decision_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: council_meeting council_meeting_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.council_meeting
+    ADD CONSTRAINT council_meeting_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: council_meeting council_meeting_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.council_meeting
+    ADD CONSTRAINT council_meeting_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: council_meeting council_meeting_local_body_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.council_meeting
+    ADD CONSTRAINT council_meeting_local_body_id_fkey FOREIGN KEY (local_body_id) REFERENCES public.entity(id);
+
+--
+-- Name: council_meeting council_meeting_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.council_meeting
+    ADD CONSTRAINT council_meeting_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: council_meeting council_meeting_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.council_meeting
+    ADD CONSTRAINT council_meeting_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: coverage_entry coverage_entry_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.coverage_entry
+    ADD CONSTRAINT coverage_entry_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: coverage_entry coverage_entry_import_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.coverage_entry
+    ADD CONSTRAINT coverage_entry_import_batch_id_fkey FOREIGN KEY (import_batch_id) REFERENCES public.import_batch(id);
+
+--
+-- Name: coverage_entry coverage_entry_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.coverage_entry
+    ADD CONSTRAINT coverage_entry_place_id_fkey FOREIGN KEY (place_id) REFERENCES public.entity(id);
+
+--
+-- Name: coverage_entry coverage_entry_rti_request_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.coverage_entry
+    ADD CONSTRAINT coverage_entry_rti_request_id_fkey FOREIGN KEY (rti_request_id) REFERENCES public.rti_request(id);
+
+--
+-- Name: coverage_entry coverage_entry_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.coverage_entry
+    ADD CONSTRAINT coverage_entry_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: coverage_entry coverage_entry_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.coverage_entry
+    ADD CONSTRAINT coverage_entry_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: data_release data_release_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_release
+    ADD CONSTRAINT data_release_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: data_release_file data_release_file_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_release_file
+    ADD CONSTRAINT data_release_file_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: data_release_file data_release_file_release_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_release_file
+    ADD CONSTRAINT data_release_file_release_id_fkey FOREIGN KEY (release_id) REFERENCES public.data_release(id);
+
+--
+-- Name: data_release_file data_release_file_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_release_file
+    ADD CONSTRAINT data_release_file_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: data_release data_release_previous_release_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_release
+    ADD CONSTRAINT data_release_previous_release_id_fkey FOREIGN KEY (previous_release_id) REFERENCES public.data_release(id);
+
+--
+-- Name: data_release data_release_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_release
+    ADD CONSTRAINT data_release_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: dead_letter dead_letter_adapter_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.dead_letter
+    ADD CONSTRAINT dead_letter_adapter_run_id_fkey FOREIGN KEY (adapter_run_id) REFERENCES public.adapter_run(id);
+
+--
+-- Name: dead_letter dead_letter_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.dead_letter
+    ADD CONSTRAINT dead_letter_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: dead_letter dead_letter_replayed_by_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.dead_letter
+    ADD CONSTRAINT dead_letter_replayed_by_run_id_fkey FOREIGN KEY (replayed_by_run_id) REFERENCES public.adapter_run(id);
+
+--
+-- Name: dead_letter dead_letter_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.dead_letter
+    ADD CONSTRAINT dead_letter_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: dead_letter dead_letter_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.dead_letter
+    ADD CONSTRAINT dead_letter_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: district district_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.district
+    ADD CONSTRAINT district_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: district district_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.district
+    ADD CONSTRAINT district_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: district district_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.district
+    ADD CONSTRAINT district_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: district district_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.district
+    ADD CONSTRAINT district_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: draft_claim draft_claim_confirmed_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.draft_claim
+    ADD CONSTRAINT draft_claim_confirmed_by_user_id_fkey FOREIGN KEY (confirmed_by_user_id) REFERENCES public."user"(id);
+
+--
+-- Name: draft_claim draft_claim_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.draft_claim
+    ADD CONSTRAINT draft_claim_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: draft_claim draft_claim_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.draft_claim
+    ADD CONSTRAINT draft_claim_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: draft_claim draft_claim_import_row_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.draft_claim
+    ADD CONSTRAINT draft_claim_import_row_id_fkey FOREIGN KEY (import_row_id) REFERENCES public.import_row(id);
+
+--
+-- Name: draft_claim draft_claim_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.draft_claim
+    ADD CONSTRAINT draft_claim_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: draft_claim draft_claim_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.draft_claim
+    ADD CONSTRAINT draft_claim_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: election election_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.election
+    ADD CONSTRAINT election_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: election_current election_current_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.election_current
+    ADD CONSTRAINT election_current_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: election_current election_current_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.election_current
+    ADD CONSTRAINT election_current_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: election_current election_current_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.election_current
+    ADD CONSTRAINT election_current_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: election_current election_current_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.election_current
+    ADD CONSTRAINT election_current_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: election election_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.election
+    ADD CONSTRAINT election_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: election election_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.election
+    ADD CONSTRAINT election_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: election election_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.election
+    ADD CONSTRAINT election_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: entity entity_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entity
+    ADD CONSTRAINT entity_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: entity_image entity_image_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entity_image
+    ADD CONSTRAINT entity_image_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: entity_image entity_image_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entity_image
+    ADD CONSTRAINT entity_image_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: entity_image entity_image_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entity_image
+    ADD CONSTRAINT entity_image_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: entity_image entity_image_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entity_image
+    ADD CONSTRAINT entity_image_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: entity_image entity_image_subject_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entity_image
+    ADD CONSTRAINT entity_image_subject_id_fkey FOREIGN KEY (subject_id) REFERENCES public.entity(id);
+
+--
+-- Name: entity_image entity_image_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entity_image
+    ADD CONSTRAINT entity_image_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: entity entity_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entity
+    ADD CONSTRAINT entity_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code) DEFERRABLE INITIALLY DEFERRED;
+
+--
+-- Name: entity entity_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.entity
+    ADD CONSTRAINT entity_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: evidence_link evidence_link_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.evidence_link
+    ADD CONSTRAINT evidence_link_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: evidence_link evidence_link_evidence_source_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.evidence_link
+    ADD CONSTRAINT evidence_link_evidence_source_id_fkey FOREIGN KEY (evidence_source_id) REFERENCES public.entity(id);
+
+--
+-- Name: evidence_link evidence_link_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.evidence_link
+    ADD CONSTRAINT evidence_link_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: evidence_link evidence_link_promise_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.evidence_link
+    ADD CONSTRAINT evidence_link_promise_id_fkey FOREIGN KEY (promise_id) REFERENCES public.entity(id);
+
+--
+-- Name: evidence_link evidence_link_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.evidence_link
+    ADD CONSTRAINT evidence_link_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: evidence_link evidence_link_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.evidence_link
+    ADD CONSTRAINT evidence_link_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: evidence_link evidence_link_work_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.evidence_link
+    ADD CONSTRAINT evidence_link_work_id_fkey FOREIGN KEY (work_id) REFERENCES public.entity(id);
+
+--
+-- Name: external_id external_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_id
+    ADD CONSTRAINT external_id_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: external_id external_id_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_id
+    ADD CONSTRAINT external_id_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: external_id external_id_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_id
+    ADD CONSTRAINT external_id_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: external_id external_id_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_id
+    ADD CONSTRAINT external_id_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: field_observation field_observation_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.field_observation
+    ADD CONSTRAINT field_observation_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: field_observation field_observation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.field_observation
+    ADD CONSTRAINT field_observation_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: field_observation_source field_observation_source_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.field_observation_source
+    ADD CONSTRAINT field_observation_source_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: field_observation_source field_observation_source_observation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.field_observation_source
+    ADD CONSTRAINT field_observation_source_observation_id_fkey FOREIGN KEY (observation_id) REFERENCES public.field_observation(id);
+
+--
+-- Name: field_observation_source field_observation_source_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.field_observation_source
+    ADD CONSTRAINT field_observation_source_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: field_observation_source field_observation_source_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.field_observation_source
+    ADD CONSTRAINT field_observation_source_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: field_observation field_observation_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.field_observation
+    ADD CONSTRAINT field_observation_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: field_observation field_observation_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.field_observation
+    ADD CONSTRAINT field_observation_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: field_observation field_observation_ward_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.field_observation
+    ADD CONSTRAINT field_observation_ward_id_fkey FOREIGN KEY (ward_id) REFERENCES public.entity(id);
+
+--
+-- Name: field_observation field_observation_work_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.field_observation
+    ADD CONSTRAINT field_observation_work_id_fkey FOREIGN KEY (work_id) REFERENCES public.entity(id);
+
+--
+-- Name: front front_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.front
+    ADD CONSTRAINT front_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: front front_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.front
+    ADD CONSTRAINT front_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: front_membership front_membership_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.front_membership
+    ADD CONSTRAINT front_membership_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: front_membership front_membership_front_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.front_membership
+    ADD CONSTRAINT front_membership_front_id_fkey FOREIGN KEY (front_id) REFERENCES public.entity(id);
+
+--
+-- Name: front_membership front_membership_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.front_membership
+    ADD CONSTRAINT front_membership_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: front_membership front_membership_party_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.front_membership
+    ADD CONSTRAINT front_membership_party_id_fkey FOREIGN KEY (party_id) REFERENCES public.entity(id);
+
+--
+-- Name: front_membership front_membership_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.front_membership
+    ADD CONSTRAINT front_membership_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: front_membership front_membership_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.front_membership
+    ADD CONSTRAINT front_membership_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: front front_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.front
+    ADD CONSTRAINT front_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: front front_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.front
+    ADD CONSTRAINT front_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: fund_position fund_position_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_position
+    ADD CONSTRAINT fund_position_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: fund_position_current fund_position_current_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fund_position_current
+    ADD CONSTRAINT fund_position_current_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: fund_position_current fund_position_current_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fund_position_current
+    ADD CONSTRAINT fund_position_current_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: fund_position_current fund_position_current_recipient_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fund_position_current
+    ADD CONSTRAINT fund_position_current_recipient_id_fkey FOREIGN KEY (recipient_id) REFERENCES public.entity(id);
+
+--
+-- Name: fund_position_current fund_position_current_scheme_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fund_position_current
+    ADD CONSTRAINT fund_position_current_scheme_id_fkey FOREIGN KEY (scheme_id) REFERENCES public.entity(id);
+
+--
+-- Name: fund_position_current fund_position_current_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fund_position_current
+    ADD CONSTRAINT fund_position_current_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: fund_position_current fund_position_current_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fund_position_current
+    ADD CONSTRAINT fund_position_current_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: fund_position fund_position_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_position
+    ADD CONSTRAINT fund_position_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: fund_position fund_position_recipient_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_position
+    ADD CONSTRAINT fund_position_recipient_id_fkey FOREIGN KEY (recipient_id) REFERENCES public.entity(id);
+
+--
+-- Name: fund_position fund_position_scheme_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_position
+    ADD CONSTRAINT fund_position_scheme_id_fkey FOREIGN KEY (scheme_id) REFERENCES public.entity(id);
+
+--
+-- Name: fund_position fund_position_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_position
+    ADD CONSTRAINT fund_position_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: fund_position fund_position_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_position
+    ADD CONSTRAINT fund_position_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: fund_scheme fund_scheme_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_scheme
+    ADD CONSTRAINT fund_scheme_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: fund_scheme_current fund_scheme_current_administering_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fund_scheme_current
+    ADD CONSTRAINT fund_scheme_current_administering_org_id_fkey FOREIGN KEY (administering_org_id) REFERENCES public.entity(id);
+
+--
+-- Name: fund_scheme_current fund_scheme_current_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fund_scheme_current
+    ADD CONSTRAINT fund_scheme_current_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: fund_scheme_current fund_scheme_current_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fund_scheme_current
+    ADD CONSTRAINT fund_scheme_current_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: fund_scheme_current fund_scheme_current_rules_source_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fund_scheme_current
+    ADD CONSTRAINT fund_scheme_current_rules_source_id_fkey FOREIGN KEY (rules_source_id) REFERENCES public.entity(id);
+
+--
+-- Name: fund_scheme_current fund_scheme_current_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fund_scheme_current
+    ADD CONSTRAINT fund_scheme_current_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: fund_scheme_current fund_scheme_current_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fund_scheme_current
+    ADD CONSTRAINT fund_scheme_current_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: fund_scheme fund_scheme_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_scheme
+    ADD CONSTRAINT fund_scheme_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: fund_scheme fund_scheme_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_scheme
+    ADD CONSTRAINT fund_scheme_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: fund_scheme fund_scheme_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fund_scheme
+    ADD CONSTRAINT fund_scheme_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: government_claim government_claim_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.government_claim
+    ADD CONSTRAINT government_claim_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: government_claim government_claim_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.government_claim
+    ADD CONSTRAINT government_claim_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: government_claim government_claim_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.government_claim
+    ADD CONSTRAINT government_claim_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: government_claim government_claim_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.government_claim
+    ADD CONSTRAINT government_claim_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: government_claim government_claim_subject_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.government_claim
+    ADD CONSTRAINT government_claim_subject_id_fkey FOREIGN KEY (subject_id) REFERENCES public.entity(id);
+
+--
+-- Name: government_claim government_claim_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.government_claim
+    ADD CONSTRAINT government_claim_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: import_batch import_batch_adapter_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_batch
+    ADD CONSTRAINT import_batch_adapter_run_id_fkey FOREIGN KEY (adapter_run_id) REFERENCES public.adapter_run(id);
+
+--
+-- Name: import_batch import_batch_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_batch
+    ADD CONSTRAINT import_batch_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: import_batch_file import_batch_file_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_batch_file
+    ADD CONSTRAINT import_batch_file_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.import_batch(id);
+
+--
+-- Name: import_batch_file import_batch_file_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_batch_file
+    ADD CONSTRAINT import_batch_file_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: import_batch_file import_batch_file_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_batch_file
+    ADD CONSTRAINT import_batch_file_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: import_batch_file import_batch_file_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_batch_file
+    ADD CONSTRAINT import_batch_file_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: import_batch import_batch_input_source_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_batch
+    ADD CONSTRAINT import_batch_input_source_id_fkey FOREIGN KEY (input_source_id) REFERENCES public.entity(id);
+
+--
+-- Name: import_batch import_batch_scope_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_batch
+    ADD CONSTRAINT import_batch_scope_place_id_fkey FOREIGN KEY (scope_place_id) REFERENCES public.entity(id);
+
+--
+-- Name: import_batch import_batch_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_batch
+    ADD CONSTRAINT import_batch_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: import_row import_row_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_row
+    ADD CONSTRAINT import_row_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.import_batch(id);
+
+--
+-- Name: import_row import_row_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_row
+    ADD CONSTRAINT import_row_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: import_row import_row_matched_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_row
+    ADD CONSTRAINT import_row_matched_entity_id_fkey FOREIGN KEY (matched_entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: import_row import_row_sheet_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_row
+    ADD CONSTRAINT import_row_sheet_id_fkey FOREIGN KEY (sheet_id) REFERENCES public.import_sheet(id);
+
+--
+-- Name: import_row import_row_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_row
+    ADD CONSTRAINT import_row_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: import_row import_row_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_row
+    ADD CONSTRAINT import_row_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: import_sheet import_sheet_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_sheet
+    ADD CONSTRAINT import_sheet_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.import_batch(id);
+
+--
+-- Name: import_sheet import_sheet_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_sheet
+    ADD CONSTRAINT import_sheet_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: import_sheet import_sheet_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_sheet
+    ADD CONSTRAINT import_sheet_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: legislature_term legislature_term_body_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.legislature_term
+    ADD CONSTRAINT legislature_term_body_place_id_fkey FOREIGN KEY (body_place_id) REFERENCES public.entity(id);
+
+--
+-- Name: legislature_term legislature_term_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.legislature_term
+    ADD CONSTRAINT legislature_term_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: legislature_term legislature_term_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.legislature_term
+    ADD CONSTRAINT legislature_term_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: legislature_term legislature_term_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.legislature_term
+    ADD CONSTRAINT legislature_term_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: legislature_term legislature_term_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.legislature_term
+    ADD CONSTRAINT legislature_term_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: loan loan_borrower_local_body_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.loan
+    ADD CONSTRAINT loan_borrower_local_body_id_fkey FOREIGN KEY (borrower_local_body_id) REFERENCES public.entity(id);
+
+--
+-- Name: loan loan_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.loan
+    ADD CONSTRAINT loan_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: loan_current loan_current_borrower_local_body_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.loan_current
+    ADD CONSTRAINT loan_current_borrower_local_body_id_fkey FOREIGN KEY (borrower_local_body_id) REFERENCES public.entity(id);
+
+--
+-- Name: loan_current loan_current_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.loan_current
+    ADD CONSTRAINT loan_current_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: loan_current loan_current_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.loan_current
+    ADD CONSTRAINT loan_current_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: loan_current loan_current_lender_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.loan_current
+    ADD CONSTRAINT loan_current_lender_org_id_fkey FOREIGN KEY (lender_org_id) REFERENCES public.entity(id);
+
+--
+-- Name: loan_current loan_current_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.loan_current
+    ADD CONSTRAINT loan_current_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: loan_current loan_current_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.loan_current
+    ADD CONSTRAINT loan_current_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: loan loan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.loan
+    ADD CONSTRAINT loan_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: loan loan_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.loan
+    ADD CONSTRAINT loan_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: loan loan_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.loan
+    ADD CONSTRAINT loan_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: local_body local_body_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body
+    ADD CONSTRAINT local_body_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: local_body_district local_body_district_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body_district
+    ADD CONSTRAINT local_body_district_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: local_body_district local_body_district_district_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body_district
+    ADD CONSTRAINT local_body_district_district_id_fkey FOREIGN KEY (district_id) REFERENCES public.entity(id);
+
+--
+-- Name: local_body_district local_body_district_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body_district
+    ADD CONSTRAINT local_body_district_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: local_body_district local_body_district_local_body_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body_district
+    ADD CONSTRAINT local_body_district_local_body_id_fkey FOREIGN KEY (local_body_id) REFERENCES public.entity(id);
+
+--
+-- Name: local_body_district local_body_district_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body_district
+    ADD CONSTRAINT local_body_district_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: local_body_district local_body_district_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body_district
+    ADD CONSTRAINT local_body_district_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: local_body local_body_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body
+    ADD CONSTRAINT local_body_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: local_body local_body_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body
+    ADD CONSTRAINT local_body_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: local_body local_body_type_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body
+    ADD CONSTRAINT local_body_type_code_fkey FOREIGN KEY (type_code) REFERENCES public.local_body_type(code);
+
+--
+-- Name: local_body_type local_body_type_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body_type
+    ADD CONSTRAINT local_body_type_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: local_body_type local_body_type_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body_type
+    ADD CONSTRAINT local_body_type_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: local_body local_body_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.local_body
+    ADD CONSTRAINT local_body_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: manifesto manifesto_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manifesto
+    ADD CONSTRAINT manifesto_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: manifesto manifesto_election_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manifesto
+    ADD CONSTRAINT manifesto_election_id_fkey FOREIGN KEY (election_id) REFERENCES public.entity(id);
+
+--
+-- Name: manifesto manifesto_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manifesto
+    ADD CONSTRAINT manifesto_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: manifesto manifesto_issuer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manifesto
+    ADD CONSTRAINT manifesto_issuer_id_fkey FOREIGN KEY (issuer_id) REFERENCES public.entity(id);
+
+--
+-- Name: manifesto manifesto_scope_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manifesto
+    ADD CONSTRAINT manifesto_scope_place_id_fkey FOREIGN KEY (scope_place_id) REFERENCES public.entity(id);
+
+--
+-- Name: manifesto manifesto_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manifesto
+    ADD CONSTRAINT manifesto_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: manifesto manifesto_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manifesto
+    ADD CONSTRAINT manifesto_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: merge_log merge_log_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merge_log
+    ADD CONSTRAINT merge_log_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: merge_log merge_log_from_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merge_log
+    ADD CONSTRAINT merge_log_from_person_id_fkey FOREIGN KEY (from_person_id) REFERENCES public.entity(id);
+
+--
+-- Name: merge_log merge_log_into_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merge_log
+    ADD CONSTRAINT merge_log_into_person_id_fkey FOREIGN KEY (into_person_id) REFERENCES public.entity(id);
+
+--
+-- Name: merge_log merge_log_merge_queue_item_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merge_log
+    ADD CONSTRAINT merge_log_merge_queue_item_id_fkey FOREIGN KEY (merge_queue_item_id) REFERENCES public.merge_queue_item(id);
+
+--
+-- Name: merge_log merge_log_reverses_merge_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merge_log
+    ADD CONSTRAINT merge_log_reverses_merge_id_fkey FOREIGN KEY (reverses_merge_id) REFERENCES public.merge_log(id);
+
+--
+-- Name: merge_log merge_log_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merge_log
+    ADD CONSTRAINT merge_log_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: merge_log merge_log_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merge_log
+    ADD CONSTRAINT merge_log_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: merge_queue_item merge_queue_item_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merge_queue_item
+    ADD CONSTRAINT merge_queue_item_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: merge_queue_item merge_queue_item_import_row_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merge_queue_item
+    ADD CONSTRAINT merge_queue_item_import_row_id_fkey FOREIGN KEY (import_row_id) REFERENCES public.import_row(id);
+
+--
+-- Name: merge_queue_item merge_queue_item_resolved_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merge_queue_item
+    ADD CONSTRAINT merge_queue_item_resolved_by_user_id_fkey FOREIGN KEY (resolved_by_user_id) REFERENCES public."user"(id);
+
+--
+-- Name: merge_queue_item merge_queue_item_resolved_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merge_queue_item
+    ADD CONSTRAINT merge_queue_item_resolved_person_id_fkey FOREIGN KEY (resolved_person_id) REFERENCES public.entity(id);
+
+--
+-- Name: merge_queue_item merge_queue_item_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merge_queue_item
+    ADD CONSTRAINT merge_queue_item_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: money_event money_event_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.money_event
+    ADD CONSTRAINT money_event_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: money_event money_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.money_event
+    ADD CONSTRAINT money_event_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: money_event money_event_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.money_event
+    ADD CONSTRAINT money_event_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: money_event money_event_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.money_event
+    ADD CONSTRAINT money_event_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: money_event money_event_work_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.money_event
+    ADD CONSTRAINT money_event_work_id_fkey FOREIGN KEY (work_id) REFERENCES public.entity(id);
+
+--
+-- Name: office_term office_term_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.office_term
+    ADD CONSTRAINT office_term_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: office_term_current office_term_current_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.office_term_current
+    ADD CONSTRAINT office_term_current_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: office_term_current office_term_current_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.office_term_current
+    ADD CONSTRAINT office_term_current_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: office_term_current office_term_current_legislature_term_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.office_term_current
+    ADD CONSTRAINT office_term_current_legislature_term_id_fkey FOREIGN KEY (legislature_term_id) REFERENCES public.entity(id);
+
+--
+-- Name: office_term_current office_term_current_party_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.office_term_current
+    ADD CONSTRAINT office_term_current_party_id_fkey FOREIGN KEY (party_id) REFERENCES public.entity(id);
+
+--
+-- Name: office_term_current office_term_current_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.office_term_current
+    ADD CONSTRAINT office_term_current_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.entity(id);
+
+--
+-- Name: office_term_current office_term_current_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.office_term_current
+    ADD CONSTRAINT office_term_current_place_id_fkey FOREIGN KEY (place_id) REFERENCES public.entity(id);
+
+--
+-- Name: office_term_current office_term_current_post_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.office_term_current
+    ADD CONSTRAINT office_term_current_post_id_fkey FOREIGN KEY (post_id) REFERENCES public.entity(id);
+
+--
+-- Name: office_term_current office_term_current_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.office_term_current
+    ADD CONSTRAINT office_term_current_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: office_term_current office_term_current_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.office_term_current
+    ADD CONSTRAINT office_term_current_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: office_term office_term_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.office_term
+    ADD CONSTRAINT office_term_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: office_term office_term_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.office_term
+    ADD CONSTRAINT office_term_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.entity(id);
+
+--
+-- Name: office_term office_term_post_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.office_term
+    ADD CONSTRAINT office_term_post_id_fkey FOREIGN KEY (post_id) REFERENCES public.entity(id);
+
+--
+-- Name: office_term office_term_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.office_term
+    ADD CONSTRAINT office_term_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: office_term office_term_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.office_term
+    ADD CONSTRAINT office_term_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: organisation organisation_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organisation
+    ADD CONSTRAINT organisation_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: organisation_current organisation_current_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.organisation_current
+    ADD CONSTRAINT organisation_current_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: organisation_current organisation_current_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.organisation_current
+    ADD CONSTRAINT organisation_current_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: organisation_current organisation_current_parent_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.organisation_current
+    ADD CONSTRAINT organisation_current_parent_org_id_fkey FOREIGN KEY (parent_org_id) REFERENCES public.entity(id);
+
+--
+-- Name: organisation_current organisation_current_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.organisation_current
+    ADD CONSTRAINT organisation_current_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: organisation_current organisation_current_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.organisation_current
+    ADD CONSTRAINT organisation_current_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: organisation organisation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organisation
+    ADD CONSTRAINT organisation_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: organisation organisation_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organisation
+    ADD CONSTRAINT organisation_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: organisation organisation_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organisation
+    ADD CONSTRAINT organisation_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: party party_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party
+    ADD CONSTRAINT party_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: party_current party_current_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.party_current
+    ADD CONSTRAINT party_current_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: party_current party_current_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.party_current
+    ADD CONSTRAINT party_current_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: party_current party_current_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.party_current
+    ADD CONSTRAINT party_current_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: party_current party_current_symbol_image_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.party_current
+    ADD CONSTRAINT party_current_symbol_image_id_fkey FOREIGN KEY (symbol_image_id) REFERENCES public.entity(id);
+
+--
+-- Name: party_current party_current_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.party_current
+    ADD CONSTRAINT party_current_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: party party_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party
+    ADD CONSTRAINT party_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: party_position party_position_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_position
+    ADD CONSTRAINT party_position_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: party_position party_position_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_position
+    ADD CONSTRAINT party_position_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: party_position party_position_party_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_position
+    ADD CONSTRAINT party_position_party_id_fkey FOREIGN KEY (party_id) REFERENCES public.entity(id);
+
+--
+-- Name: party_position party_position_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_position
+    ADD CONSTRAINT party_position_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.entity(id);
+
+--
+-- Name: party_position party_position_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_position
+    ADD CONSTRAINT party_position_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: party_position party_position_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_position
+    ADD CONSTRAINT party_position_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: party party_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party
+    ADD CONSTRAINT party_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: party party_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party
+    ADD CONSTRAINT party_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: person person_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person
+    ADD CONSTRAINT person_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: person_current person_current_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.person_current
+    ADD CONSTRAINT person_current_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: person_current person_current_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.person_current
+    ADD CONSTRAINT person_current_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: person_current person_current_photo_source_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.person_current
+    ADD CONSTRAINT person_current_photo_source_id_fkey FOREIGN KEY (photo_source_id) REFERENCES public.entity(id);
+
+--
+-- Name: person_current person_current_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.person_current
+    ADD CONSTRAINT person_current_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: person_current person_current_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.person_current
+    ADD CONSTRAINT person_current_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: person person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person
+    ADD CONSTRAINT person_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: person_link person_link_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_link
+    ADD CONSTRAINT person_link_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: person_link person_link_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_link
+    ADD CONSTRAINT person_link_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: person_link person_link_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_link
+    ADD CONSTRAINT person_link_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.entity(id);
+
+--
+-- Name: person_link person_link_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_link
+    ADD CONSTRAINT person_link_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: person_link person_link_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_link
+    ADD CONSTRAINT person_link_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: person_match_input person_match_input_affidavit_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_match_input
+    ADD CONSTRAINT person_match_input_affidavit_id_fkey FOREIGN KEY (affidavit_id) REFERENCES public.entity(id);
+
+--
+-- Name: person_match_input person_match_input_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_match_input
+    ADD CONSTRAINT person_match_input_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: person_match_input person_match_input_district_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_match_input
+    ADD CONSTRAINT person_match_input_district_id_fkey FOREIGN KEY (district_id) REFERENCES public.entity(id);
+
+--
+-- Name: person_match_input person_match_input_import_row_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_match_input
+    ADD CONSTRAINT person_match_input_import_row_id_fkey FOREIGN KEY (import_row_id) REFERENCES public.import_row(id);
+
+--
+-- Name: person_match_input person_match_input_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_match_input
+    ADD CONSTRAINT person_match_input_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.entity(id);
+
+--
+-- Name: person_match_input person_match_input_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_match_input
+    ADD CONSTRAINT person_match_input_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: person_match_input person_match_input_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_match_input
+    ADD CONSTRAINT person_match_input_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: person_redirect person_redirect_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_redirect
+    ADD CONSTRAINT person_redirect_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: person_redirect person_redirect_merge_log_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_redirect
+    ADD CONSTRAINT person_redirect_merge_log_id_fkey FOREIGN KEY (merge_log_id) REFERENCES public.merge_log(id);
+
+--
+-- Name: person_redirect person_redirect_retired_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_redirect
+    ADD CONSTRAINT person_redirect_retired_person_id_fkey FOREIGN KEY (retired_person_id) REFERENCES public.entity(id);
+
+--
+-- Name: person_redirect person_redirect_target_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_redirect
+    ADD CONSTRAINT person_redirect_target_person_id_fkey FOREIGN KEY (target_person_id) REFERENCES public.entity(id);
+
+--
+-- Name: person_redirect person_redirect_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person_redirect
+    ADD CONSTRAINT person_redirect_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: person person_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person
+    ADD CONSTRAINT person_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: person person_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person
+    ADD CONSTRAINT person_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: pin_code_ward pin_code_ward_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pin_code_ward
+    ADD CONSTRAINT pin_code_ward_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: pin_code_ward pin_code_ward_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pin_code_ward
+    ADD CONSTRAINT pin_code_ward_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: pin_code_ward pin_code_ward_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pin_code_ward
+    ADD CONSTRAINT pin_code_ward_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: pin_code_ward pin_code_ward_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pin_code_ward
+    ADD CONSTRAINT pin_code_ward_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: pin_code_ward pin_code_ward_ward_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pin_code_ward
+    ADD CONSTRAINT pin_code_ward_ward_id_fkey FOREIGN KEY (ward_id) REFERENCES public.entity(id);
+
+--
+-- Name: place_current place_current_boundary_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.place_current
+    ADD CONSTRAINT place_current_boundary_id_fkey FOREIGN KEY (boundary_id) REFERENCES public.entity(id);
+
+--
+-- Name: place_current place_current_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.place_current
+    ADD CONSTRAINT place_current_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: place_current place_current_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.place_current
+    ADD CONSTRAINT place_current_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: place_current place_current_local_body_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.place_current
+    ADD CONSTRAINT place_current_local_body_id_fkey FOREIGN KEY (local_body_id) REFERENCES public.entity(id);
+
+--
+-- Name: place_current place_current_parent_pc_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.place_current
+    ADD CONSTRAINT place_current_parent_pc_id_fkey FOREIGN KEY (parent_pc_id) REFERENCES public.entity(id);
+
+--
+-- Name: place_current place_current_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.place_current
+    ADD CONSTRAINT place_current_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: place_current place_current_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.place_current
+    ADD CONSTRAINT place_current_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: place_overlap place_overlap_assembly_seat_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.place_overlap
+    ADD CONSTRAINT place_overlap_assembly_seat_id_fkey FOREIGN KEY (assembly_seat_id) REFERENCES public.entity(id);
+
+--
+-- Name: place_overlap place_overlap_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.place_overlap
+    ADD CONSTRAINT place_overlap_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: place_overlap place_overlap_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.place_overlap
+    ADD CONSTRAINT place_overlap_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: place_overlap place_overlap_place_boundary_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.place_overlap
+    ADD CONSTRAINT place_overlap_place_boundary_id_fkey FOREIGN KEY (place_boundary_id) REFERENCES public.entity(id);
+
+--
+-- Name: place_overlap place_overlap_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.place_overlap
+    ADD CONSTRAINT place_overlap_place_id_fkey FOREIGN KEY (place_id) REFERENCES public.entity(id);
+
+--
+-- Name: place_overlap place_overlap_seat_boundary_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.place_overlap
+    ADD CONSTRAINT place_overlap_seat_boundary_id_fkey FOREIGN KEY (seat_boundary_id) REFERENCES public.entity(id);
+
+--
+-- Name: place_overlap place_overlap_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.place_overlap
+    ADD CONSTRAINT place_overlap_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: place_overlap place_overlap_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.place_overlap
+    ADD CONSTRAINT place_overlap_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: post post_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.post
+    ADD CONSTRAINT post_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: post post_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.post
+    ADD CONSTRAINT post_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: post post_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.post
+    ADD CONSTRAINT post_place_id_fkey FOREIGN KEY (place_id) REFERENCES public.entity(id);
+
+--
+-- Name: post post_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.post
+    ADD CONSTRAINT post_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: post post_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.post
+    ADD CONSTRAINT post_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: promise promise_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise
+    ADD CONSTRAINT promise_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: promise_current promise_current_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.promise_current
+    ADD CONSTRAINT promise_current_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: promise_current promise_current_department_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.promise_current
+    ADD CONSTRAINT promise_current_department_id_fkey FOREIGN KEY (department_id) REFERENCES public.entity(id);
+
+--
+-- Name: promise_current promise_current_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.promise_current
+    ADD CONSTRAINT promise_current_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: promise_current promise_current_manifesto_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.promise_current
+    ADD CONSTRAINT promise_current_manifesto_id_fkey FOREIGN KEY (manifesto_id) REFERENCES public.entity(id);
+
+--
+-- Name: promise_current promise_current_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.promise_current
+    ADD CONSTRAINT promise_current_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: promise_current promise_current_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.promise_current
+    ADD CONSTRAINT promise_current_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: promise promise_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise
+    ADD CONSTRAINT promise_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: promise promise_manifesto_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise
+    ADD CONSTRAINT promise_manifesto_id_fkey FOREIGN KEY (manifesto_id) REFERENCES public.entity(id);
+
+--
+-- Name: promise_place promise_place_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise_place
+    ADD CONSTRAINT promise_place_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: promise_place promise_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise_place
+    ADD CONSTRAINT promise_place_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: promise_place promise_place_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise_place
+    ADD CONSTRAINT promise_place_place_id_fkey FOREIGN KEY (place_id) REFERENCES public.entity(id);
+
+--
+-- Name: promise_place promise_place_promise_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise_place
+    ADD CONSTRAINT promise_place_promise_id_fkey FOREIGN KEY (promise_id) REFERENCES public.entity(id);
+
+--
+-- Name: promise_place promise_place_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise_place
+    ADD CONSTRAINT promise_place_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: promise_place promise_place_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise_place
+    ADD CONSTRAINT promise_place_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: promise promise_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise
+    ADD CONSTRAINT promise_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: promise promise_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.promise
+    ADD CONSTRAINT promise_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: publish_outbox publish_outbox_claim_event_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.publish_outbox
+    ADD CONSTRAINT publish_outbox_claim_event_fkey FOREIGN KEY (claim_event_id, claim_event_state_code) REFERENCES public.claim_event(id, state_code);
+
+--
+-- Name: publish_outbox publish_outbox_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.publish_outbox
+    ADD CONSTRAINT publish_outbox_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: publish_outbox publish_outbox_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.publish_outbox
+    ADD CONSTRAINT publish_outbox_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: publish_outbox publish_outbox_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.publish_outbox
+    ADD CONSTRAINT publish_outbox_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: report report_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report
+    ADD CONSTRAINT report_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: report report_scope_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report
+    ADD CONSTRAINT report_scope_place_id_fkey FOREIGN KEY (scope_place_id) REFERENCES public.entity(id);
+
+--
+-- Name: report_source report_source_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report_source
+    ADD CONSTRAINT report_source_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: report_source report_source_report_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report_source
+    ADD CONSTRAINT report_source_report_id_fkey FOREIGN KEY (report_id) REFERENCES public.report(id);
+
+--
+-- Name: report_source report_source_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report_source
+    ADD CONSTRAINT report_source_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: report_source report_source_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report_source
+    ADD CONSTRAINT report_source_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: report report_target_claim_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report
+    ADD CONSTRAINT report_target_claim_fkey FOREIGN KEY (target_claim_id, target_claim_state_code) REFERENCES public.claim(id, state_code);
+
+--
+-- Name: report report_target_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report
+    ADD CONSTRAINT report_target_entity_id_fkey FOREIGN KEY (target_entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: report report_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report
+    ADD CONSTRAINT report_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: review_task review_task_assigned_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_task
+    ADD CONSTRAINT review_task_assigned_user_id_fkey FOREIGN KEY (assigned_user_id) REFERENCES public."user"(id);
+
+--
+-- Name: review_task review_task_claim_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_task
+    ADD CONSTRAINT review_task_claim_fkey FOREIGN KEY (claim_id, claim_state_code) REFERENCES public.claim(id, state_code);
+
+--
+-- Name: review_task review_task_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_task
+    ADD CONSTRAINT review_task_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: review_task review_task_draft_claim_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_task
+    ADD CONSTRAINT review_task_draft_claim_id_fkey FOREIGN KEY (draft_claim_id) REFERENCES public.draft_claim(id);
+
+--
+-- Name: review_task review_task_merge_queue_item_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_task
+    ADD CONSTRAINT review_task_merge_queue_item_id_fkey FOREIGN KEY (merge_queue_item_id) REFERENCES public.merge_queue_item(id);
+
+--
+-- Name: review_task review_task_report_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_task
+    ADD CONSTRAINT review_task_report_id_fkey FOREIGN KEY (report_id) REFERENCES public.report(id);
+
+--
+-- Name: review_task review_task_required_role_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_task
+    ADD CONSTRAINT review_task_required_role_id_fkey FOREIGN KEY (required_role_id) REFERENCES public.roles(id);
+
+--
+-- Name: review_task review_task_scope_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_task
+    ADD CONSTRAINT review_task_scope_place_id_fkey FOREIGN KEY (scope_place_id) REFERENCES public.entity(id);
+
+--
+-- Name: review_task review_task_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_task
+    ADD CONSTRAINT review_task_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: roles roles_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.roles
+    ADD CONSTRAINT roles_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: roles roles_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.roles
+    ADD CONSTRAINT roles_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: rti_reply rti_reply_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rti_reply
+    ADD CONSTRAINT rti_reply_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: rti_reply rti_reply_rti_request_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rti_reply
+    ADD CONSTRAINT rti_reply_rti_request_id_fkey FOREIGN KEY (rti_request_id) REFERENCES public.rti_request(id);
+
+--
+-- Name: rti_reply rti_reply_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rti_reply
+    ADD CONSTRAINT rti_reply_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: rti_reply rti_reply_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rti_reply
+    ADD CONSTRAINT rti_reply_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: rti_request rti_request_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rti_request
+    ADD CONSTRAINT rti_request_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: rti_request rti_request_target_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rti_request
+    ADD CONSTRAINT rti_request_target_entity_id_fkey FOREIGN KEY (target_entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: rti_request rti_request_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rti_request
+    ADD CONSTRAINT rti_request_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: search_alias search_alias_claim_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.search_alias
+    ADD CONSTRAINT search_alias_claim_fkey FOREIGN KEY (claim_id, claim_state_code) REFERENCES public.claim(id, state_code);
+
+--
+-- Name: search_alias search_alias_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.search_alias
+    ADD CONSTRAINT search_alias_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: search_alias search_alias_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.search_alias
+    ADD CONSTRAINT search_alias_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: search_alias search_alias_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.search_alias
+    ADD CONSTRAINT search_alias_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: source_current source_current_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.source_current
+    ADD CONSTRAINT source_current_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: source_current source_current_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.source_current
+    ADD CONSTRAINT source_current_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: source_current source_current_issuer_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.source_current
+    ADD CONSTRAINT source_current_issuer_org_id_fkey FOREIGN KEY (issuer_org_id) REFERENCES public.entity(id);
+
+--
+-- Name: source_current source_current_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.source_current
+    ADD CONSTRAINT source_current_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: source_current source_current_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.source_current
+    ADD CONSTRAINT source_current_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: source_page_text source_page_text_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.source_page_text
+    ADD CONSTRAINT source_page_text_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: source_page_text source_page_text_source_record_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.source_page_text
+    ADD CONSTRAINT source_page_text_source_record_fkey FOREIGN KEY (source_record_id, state_code) REFERENCES public.source_record(id, state_code);
+
+--
+-- Name: source_page_text source_page_text_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.source_page_text
+    ADD CONSTRAINT source_page_text_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: source_page_text source_page_text_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.source_page_text
+    ADD CONSTRAINT source_page_text_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: source_record source_record_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.source_record
+    ADD CONSTRAINT source_record_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: source_record source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.source_record
+    ADD CONSTRAINT source_record_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: source_record source_record_issuer_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.source_record
+    ADD CONSTRAINT source_record_issuer_org_id_fkey FOREIGN KEY (issuer_org_id) REFERENCES public.entity(id);
+
+--
+-- Name: source_record source_record_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.source_record
+    ADD CONSTRAINT source_record_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: source_record source_record_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.source_record
+    ADD CONSTRAINT source_record_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: state state_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.state
+    ADD CONSTRAINT state_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: state state_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.state
+    ADD CONSTRAINT state_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: state state_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.state
+    ADD CONSTRAINT state_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: topic topic_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.topic
+    ADD CONSTRAINT topic_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: topic_organisation topic_organisation_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.topic_organisation
+    ADD CONSTRAINT topic_organisation_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: topic_organisation topic_organisation_organisation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.topic_organisation
+    ADD CONSTRAINT topic_organisation_organisation_id_fkey FOREIGN KEY (organisation_id) REFERENCES public.entity(id);
+
+--
+-- Name: topic_organisation topic_organisation_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.topic_organisation
+    ADD CONSTRAINT topic_organisation_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: topic_organisation topic_organisation_topic_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.topic_organisation
+    ADD CONSTRAINT topic_organisation_topic_id_fkey FOREIGN KEY (topic_id) REFERENCES public.topic(id);
+
+--
+-- Name: topic_organisation topic_organisation_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.topic_organisation
+    ADD CONSTRAINT topic_organisation_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: topic topic_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.topic
+    ADD CONSTRAINT topic_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: user user_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public."user"
+    ADD CONSTRAINT user_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: user_link_role user_link_role_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_link_role
+    ADD CONSTRAINT user_link_role_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: user_link_role user_link_role_district_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_link_role
+    ADD CONSTRAINT user_link_role_district_id_fkey FOREIGN KEY (district_id) REFERENCES public.entity(id);
+
+--
+-- Name: user_link_role user_link_role_revoked_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_link_role
+    ADD CONSTRAINT user_link_role_revoked_by_fkey FOREIGN KEY (revoked_by) REFERENCES public."user"(id);
+
+--
+-- Name: user_link_role user_link_role_role_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_link_role
+    ADD CONSTRAINT user_link_role_role_id_fkey FOREIGN KEY (role_id) REFERENCES public.roles(id);
+
+--
+-- Name: user_link_role user_link_role_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_link_role
+    ADD CONSTRAINT user_link_role_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: user_link_role user_link_role_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_link_role
+    ADD CONSTRAINT user_link_role_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: user_link_role user_link_role_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_link_role
+    ADD CONSTRAINT user_link_role_user_id_fkey FOREIGN KEY (user_id) REFERENCES public."user"(id);
+
+--
+-- Name: user user_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public."user"
+    ADD CONSTRAINT user_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: vocabulary_term vocabulary_term_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vocabulary_term
+    ADD CONSTRAINT vocabulary_term_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: vocabulary_term vocabulary_term_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vocabulary_term
+    ADD CONSTRAINT vocabulary_term_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: vocabulary_term vocabulary_term_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vocabulary_term
+    ADD CONSTRAINT vocabulary_term_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: ward ward_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ward
+    ADD CONSTRAINT ward_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: ward ward_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ward
+    ADD CONSTRAINT ward_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: ward ward_local_body_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ward
+    ADD CONSTRAINT ward_local_body_id_fkey FOREIGN KEY (local_body_id) REFERENCES public.entity(id);
+
+--
+-- Name: ward ward_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ward
+    ADD CONSTRAINT ward_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: ward ward_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ward
+    ADD CONSTRAINT ward_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: work work_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work
+    ADD CONSTRAINT work_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: work_current work_current_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.work_current
+    ADD CONSTRAINT work_current_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: work_current work_current_department_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.work_current
+    ADD CONSTRAINT work_current_department_id_fkey FOREIGN KEY (department_id) REFERENCES public.entity(id);
+
+--
+-- Name: work_current work_current_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.work_current
+    ADD CONSTRAINT work_current_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: work_current work_current_implementing_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.work_current
+    ADD CONSTRAINT work_current_implementing_org_id_fkey FOREIGN KEY (implementing_org_id) REFERENCES public.entity(id);
+
+--
+-- Name: work_current work_current_proposed_by_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.work_current
+    ADD CONSTRAINT work_current_proposed_by_person_id_fkey FOREIGN KEY (proposed_by_person_id) REFERENCES public.entity(id);
+
+--
+-- Name: work_current work_current_scheme_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.work_current
+    ADD CONSTRAINT work_current_scheme_id_fkey FOREIGN KEY (scheme_id) REFERENCES public.entity(id);
+
+--
+-- Name: work_current work_current_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.work_current
+    ADD CONSTRAINT work_current_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: work_current work_current_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.work_current
+    ADD CONSTRAINT work_current_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: work work_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work
+    ADD CONSTRAINT work_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: work_place work_place_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work_place
+    ADD CONSTRAINT work_place_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: work_place work_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work_place
+    ADD CONSTRAINT work_place_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: work_place work_place_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work_place
+    ADD CONSTRAINT work_place_place_id_fkey FOREIGN KEY (place_id) REFERENCES public.entity(id);
+
+--
+-- Name: work_place work_place_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work_place
+    ADD CONSTRAINT work_place_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: work_place work_place_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work_place
+    ADD CONSTRAINT work_place_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: work_place work_place_work_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work_place
+    ADD CONSTRAINT work_place_work_id_fkey FOREIGN KEY (work_id) REFERENCES public.entity(id);
+
+--
+-- Name: work work_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work
+    ADD CONSTRAINT work_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: work work_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work
+    ADD CONSTRAINT work_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
 
 --
 -- PostgreSQL database dump complete
@@ -91,3 +9493,11 @@ ALTER TABLE ONLY public.schema_history
 --
 
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0001', 'extensions', '79c4901569e403a53bc9cf46c20b32683b7212c990bd5d2e0001c41d4d016e24');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0002', 'foundation', '09b37b6504a8724ead0f3a62697dc6ca5b854b21040e0a3a1af2e6315b6f131b');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0003', 'registry_and_places', '2f8bdf7a7ac0dfc3b5c0a3ee889c21c555d72fc51479cb6b51142525d103c66d');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0004', 'people_parties_offices', 'cb9162f89a3bc4fb219866626b4d169491168e729a2390c82a1f5df21b75ad12');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0005', 'elections_declarations', '1797b3474af4e7d76bdb0a6f0355f9144c8b63f6d944478460540c82428f8daa');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0006', 'promises_works_funds', '9fc532b466244243baf7d5061a4db266791e43e9b1d36621883f80674a732323');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0007', 'sources_claims', '51cb9ae8d7e7fde86f5ce6c84ae912ae0f67f8902b71fa10747f049aa3ad5d2b');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0008', 'import_review', 'b86430c6a06cc04e0ff226f5125c185336bded7858c84c61caa2f07dd2393c22');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0009', 'reports_publication_field', '50b843616c021d149446df7debb6a183ef984500d57aee9a9d872488a2794c5b');
