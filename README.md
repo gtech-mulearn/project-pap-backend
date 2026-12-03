@@ -14,7 +14,7 @@ Start PostgreSQL.
 docker compose up -d db
 ```
 
-In your PostgreSQL GUI, connect to `127.0.0.1:5432` and open the `postgres` database. The default local username is `pap`. Use the password from `.env`. Create `pap` from `template0`, connect to it, and run `database/dev.sql` in the query editor.
+In your PostgreSQL GUI, connect to `127.0.0.1:5432` and open the `postgres` database. The default local username is `pap`. Use the password from `.env`. Create `pap` from `template0`, connect to it, and run `database/dev.sql` in the query editor. Then run `database/seeds/bootstrap.sql` once: it adds the service accounts, roles, the `in` and `kl` states and their partitions. Any session that writes rows must first run `SET LOCAL pap.user_id = '<user id>'` inside its transaction.
 
 Start the API, Redis, and Celery.
 
@@ -30,7 +30,7 @@ Stop the local containers with `docker compose down`.
 
 ## Run tests
 
-Create `pap_test` from `template0` and load `database/dev.sql` through the PostgreSQL GUI. Run the checks from the dev container.
+Create `pap_test` from `template0` and load `database/dev.sql`, then `database/seeds/bootstrap.sql`, through the PostgreSQL GUI. Run the checks from the dev container.
 
 ```sh
 docker compose exec -e DJANGO_SETTINGS_MODULE=config.settings.test web pytest

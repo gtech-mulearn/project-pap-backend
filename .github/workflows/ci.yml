@@ -40,7 +40,6 @@ jobs:
           diff -u requirements.txt /tmp/pap-requirements.txt
       - name: Validate Compose and the startup script
         env:
-          PAP_IMAGE: ghcr.io/example/backend@sha256:0000000000000000000000000000000000000000000000000000000000000000
           DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
           POSTGRES_HOST: postgres.example.test
           POSTGRES_DB: pap
