@@ -45,8 +45,8 @@ def normalise(dump: str) -> str:
 def pg_dump_schema(dbname: str | None) -> str:
     command = shlex.split(os.environ.get("PAP_PG_DUMP", "pg_dump"))
     # Owners are environment-specific (database/roles/, P5). Grants are kept only for the
-    # public read login (see keep_public_read_grants): the snapshot records alter 0011 as
-    # applied, so a database built from it must already have what that alter granted.
+    # zone logins (see keep_public_read_grants): the snapshot records alters 0011 and 0012 as
+    # applied, so a database built from it must already have what they granted.
     command += ["--schema-only", "--no-owner"]
     if dbname:
         command += ["--dbname", dbname]
@@ -64,34 +64,41 @@ def pg_dump_schema(dbname: str | None) -> str:
     return keep_public_read_grants(result.stdout)
 
 
-READ_ROLE = "pap_read"
-_CREATE_READ_ROLE = f"""--
--- Login of the public read zone (created without login here; the database manager adds a
--- password on hosted databases). Its grants follow each object below.
---
+# Logins of the two zones that touch the tables: the public read login and the report intake
+# login. Each is created without login here (the database manager adds a password on hosted
+# databases); alters 0011 and 0012 grant them access.
+GRANTED_ROLES = ("pap_read", "report_intake")
 
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{READ_ROLE}') THEN
-        CREATE ROLE {READ_ROLE} NOLOGIN;
-    END IF;
-END
-$$;
 
-"""
+def _create_roles() -> str:
+    parts = ["--", "-- Logins of the database zones (grants follow each object below).", "--", ""]
+    for role in GRANTED_ROLES:
+        parts += [
+            "DO $$",
+            "BEGIN",
+            f"    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}') THEN",
+            f"        CREATE ROLE {role} NOLOGIN;",
+            "    END IF;",
+            "END",
+            "$$;",
+            "",
+        ]
+    return chr(10).join(parts) + chr(10)
 
 
 def keep_public_read_grants(dump: str) -> str:
-    """Drop every GRANT/REVOKE/default-privilege line except the grants to pap_read.
+    """Drop every GRANT/REVOKE/default-privilege line except the grants to the zone logins.
 
     pg_dump writes each privilege statement on one line. The ones for owners and other
-    roles depend on the environment and are dropped; the ones for pap_read are kept, with
-    the statement that creates the role put first.
+    roles depend on the environment and are dropped; the ones for pap_read and report_intake
+    are kept, with the statements that create those roles put first.
     """
     kept: list[str] = []
     for line in dump.split(chr(10)):
         if line.startswith(("GRANT ", "REVOKE ", "ALTER DEFAULT PRIVILEGES")):
-            if line.startswith("GRANT ") and re.search(rf" TO {READ_ROLE};$", line):
+            if line.startswith("GRANT ") and re.search(
+                rf" TO ({'|'.join(GRANTED_ROLES)});$", line
+            ):
                 kept.append(line)
             continue
         kept.append(line)
@@ -100,7 +107,7 @@ def keep_public_read_grants(dump: str) -> str:
     index = text.find(marker)
     if index < 0:
         raise ToolError("pg_dump output has no SET statement_timeout line to anchor the role")
-    return text[:index] + _CREATE_READ_ROLE + text[index:]
+    return text[:index] + _create_roles() + text[index:]
 
 
 def history_inserts(dbname: str | None) -> str:

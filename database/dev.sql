@@ -6,6 +6,19 @@
 -- PostgreSQL database dump
 --
 
+--
+-- Login of the public read zone (created without login here; the database manager adds a
+-- password on hosted databases). Its grants follow each object below.
+--
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pap_read') THEN
+        CREATE ROLE pap_read NOLOGIN;
+    END IF;
+END
+$$;
+
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
@@ -9508,6 +9521,332 @@ ALTER TABLE ONLY public.work
     ADD CONSTRAINT work_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
 
 --
+-- Name: SCHEMA public; Type: ACL; Schema: -; Owner: -
+--
+
+GRANT USAGE ON SCHEMA public TO pap_read;
+
+--
+-- Name: TABLE affidavit_current; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.affidavit_current TO pap_read;
+
+--
+-- Name: TABLE candidacy; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.candidacy TO pap_read;
+
+--
+-- Name: COLUMN claim.id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(id) ON TABLE public.claim TO pap_read;
+
+--
+-- Name: COLUMN claim.created_at; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(created_at) ON TABLE public.claim TO pap_read;
+
+--
+-- Name: COLUMN claim.state_code; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(state_code) ON TABLE public.claim TO pap_read;
+
+--
+-- Name: COLUMN claim.entity_id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(entity_id) ON TABLE public.claim TO pap_read;
+
+--
+-- Name: COLUMN claim.field_key; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(field_key) ON TABLE public.claim TO pap_read;
+
+--
+-- Name: COLUMN claim.value; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(value) ON TABLE public.claim TO pap_read;
+
+--
+-- Name: COLUMN claim.valid_from; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(valid_from) ON TABLE public.claim TO pap_read;
+
+--
+-- Name: COLUMN claim.valid_to; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(valid_to) ON TABLE public.claim TO pap_read;
+
+--
+-- Name: COLUMN claim.source_record_id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(source_record_id) ON TABLE public.claim TO pap_read;
+
+--
+-- Name: COLUMN claim.supersedes_claim_id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(supersedes_claim_id) ON TABLE public.claim TO pap_read;
+
+--
+-- Name: COLUMN claim.supersession_reason; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(supersession_reason) ON TABLE public.claim TO pap_read;
+
+--
+-- Name: COLUMN claim.publishable; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(publishable) ON TABLE public.claim TO pap_read;
+
+--
+-- Name: COLUMN claim.chain_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(chain_seq) ON TABLE public.claim TO pap_read;
+
+--
+-- Name: COLUMN claim_event.id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(id) ON TABLE public.claim_event TO pap_read;
+
+--
+-- Name: COLUMN claim_event.created_by; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(created_by) ON TABLE public.claim_event TO pap_read;
+
+--
+-- Name: COLUMN claim_event.created_at; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(created_at) ON TABLE public.claim_event TO pap_read;
+
+--
+-- Name: COLUMN claim_event.state_code; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(state_code) ON TABLE public.claim_event TO pap_read;
+
+--
+-- Name: COLUMN claim_event.claim_id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(claim_id) ON TABLE public.claim_event TO pap_read;
+
+--
+-- Name: COLUMN claim_event.event_type_code; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(event_type_code) ON TABLE public.claim_event TO pap_read;
+
+--
+-- Name: TABLE contest; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.contest TO pap_read;
+
+--
+-- Name: TABLE correction_note; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.correction_note TO pap_read;
+
+--
+-- Name: TABLE election_current; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.election_current TO pap_read;
+
+--
+-- Name: TABLE entity; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.entity TO pap_read;
+
+--
+-- Name: COLUMN entity.id; Type: ACL; Schema: public; Owner: -
+--
+
+--
+-- Name: COLUMN entity.public_id; Type: ACL; Schema: public; Owner: -
+--
+
+--
+-- Name: TABLE evidence_link; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.evidence_link TO pap_read;
+
+--
+-- Name: TABLE fund_position_current; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.fund_position_current TO pap_read;
+
+--
+-- Name: TABLE fund_scheme_current; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.fund_scheme_current TO pap_read;
+
+--
+-- Name: TABLE legislature_term; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.legislature_term TO pap_read;
+
+--
+-- Name: TABLE loan_current; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.loan_current TO pap_read;
+
+--
+-- Name: TABLE local_body_type; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.local_body_type TO pap_read;
+
+--
+-- Name: TABLE manifesto; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.manifesto TO pap_read;
+
+--
+-- Name: TABLE money_event; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.money_event TO pap_read;
+
+--
+-- Name: TABLE office_term_current; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.office_term_current TO pap_read;
+
+--
+-- Name: TABLE organisation_current; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.organisation_current TO pap_read;
+
+--
+-- Name: TABLE party_current; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.party_current TO pap_read;
+
+--
+-- Name: TABLE person_current; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.person_current TO pap_read;
+
+--
+-- Name: TABLE place_current; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.place_current TO pap_read;
+
+--
+-- Name: TABLE place_overlap; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.place_overlap TO pap_read;
+
+--
+-- Name: TABLE post; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.post TO pap_read;
+
+--
+-- Name: TABLE promise; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.promise TO pap_read;
+
+--
+-- Name: TABLE promise_current; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.promise_current TO pap_read;
+
+--
+-- Name: TABLE promise_place; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.promise_place TO pap_read;
+
+--
+-- Name: TABLE report; Type: ACL; Schema: public; Owner: -
+--
+
+--
+-- Name: TABLE source_current; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.source_current TO pap_read;
+
+--
+-- Name: COLUMN source_record.id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(id) ON TABLE public.source_record TO pap_read;
+
+--
+-- Name: COLUMN source_record.publishable; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(publishable) ON TABLE public.source_record TO pap_read;
+
+--
+-- Name: TABLE topic; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.topic TO pap_read;
+
+--
+-- Name: COLUMN "user".id; Type: ACL; Schema: public; Owner: -
+--
+
+--
+-- Name: COLUMN "user".service_key; Type: ACL; Schema: public; Owner: -
+--
+
+--
+-- Name: TABLE vocabulary_term; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.vocabulary_term TO pap_read;
+
+--
+-- Name: TABLE work_current; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.work_current TO pap_read;
+
+--
+-- Name: TABLE work_place; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.work_place TO pap_read;
+
+--
 -- PostgreSQL database dump complete
 --
 
@@ -9526,3 +9865,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0008', 'imp
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0009', 'reports_publication_field', '50b843616c021d149446df7debb6a183ef984500d57aee9a9d872488a2794c5b');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0010', 'link_only_sources', '35ae5efd4c25021d600ac2bc7cafeecd96a700c90f9c774d4b2113110d98cde3');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0011', 'public_read_grants', '717a5486f42443917a772aff09acfb3ef588a0739395474ee5147332f0ba5af4');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0012', 'report_intake_role', '56476da46c263082b0cb2b3458807bb2ac876a01e7d7f38858ae0b717e145f7d');
