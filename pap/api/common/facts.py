@@ -3,7 +3,8 @@
 A fact in a response is {"value": ..., "claim_id": ..., "verified": false, "source": "<hash12>",
 "source_url": "<the official page it came from>"}. `verified: false` is the "?" on the site:
 one extraction, not yet confirmed by a second person. `source_url` is the real link of the
-source record (null if it has none), so "View source" can open the official page directly. Text values are {bcp47: text} maps (rule 8).
+source record (null if it has none), so "View source" can open the official page directly.
+Text values are {bcp47: text} maps (rule 8).
 
 Two things live here:
 

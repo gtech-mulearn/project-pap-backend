@@ -89,15 +89,13 @@ def keep_public_read_grants(dump: str) -> str:
     the statement that creates the role put first.
     """
     kept: list[str] = []
-    for line in dump.split("
-"):
+    for line in dump.split(chr(10)):
         if line.startswith(("GRANT ", "REVOKE ", "ALTER DEFAULT PRIVILEGES")):
             if line.startswith("GRANT ") and re.search(rf" TO {READ_ROLE};$", line):
                 kept.append(line)
             continue
         kept.append(line)
-    text = "
-".join(kept)
+    text = chr(10).join(kept)
     marker = "SET statement_timeout"
     index = text.find(marker)
     if index < 0:
