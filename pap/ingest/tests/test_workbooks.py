@@ -80,7 +80,13 @@ def test_only_xlsx(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("value", "expected"),
-    [("Shri V. D. Satheesan", "V. D. Satheesan"), ("Adv. Smt. A B", "A B"), ("Abc", "Abc")],
+    [
+        ("Shri V. D. Satheesan", "V. D. Satheesan"),
+        ("Adv. Smt. A B", "A B"),
+        ("Adv.v.d.satheesan", "v.d.satheesan"),
+        ("Drishya", "Drishya"),
+        ("Abc", "Abc"),
+    ],
 )
 def test_person_name_drops_titles(value: str, expected: str) -> None:
     assert text.person_name(value) == expected
