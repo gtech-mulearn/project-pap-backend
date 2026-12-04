@@ -4,9 +4,9 @@ The status of a promise comes from the documents and works linked to it (a link 
 only when a document or the proposer names the promise; it is never inferred). Rules (the
 old promise_status view), first match wins:
 
-    Only public links count: a link whose own record is not published (or whose source is
-    not publishable) is ignored, as if it did not exist. A link counts as progress only if it
-    carries an official evidence kind or its work already has an official record.
+    Only public links count: a link whose cited source is not publishable is ignored, as if it
+    did not exist. A link counts as progress only if it carries an official evidence kind or
+    its work already has an official record.
 
     dropped      an official cancellation is linked;
     completed    an official completion report is linked, or every linked work is completed;
@@ -40,6 +40,7 @@ from pap.db.models import (
     Promise,
     PromiseCurrent,
     PromisePlace,
+    SourceRecord,
     Topic,
 )
 
@@ -123,16 +124,20 @@ def promise_rows(promises: Sequence[PromiseCurrent]) -> list[PromiseRow]:
     if not promises:
         return []
     ids = [p.entity_id for p in promises]
-    links = list(EvidenceLink.objects.filter(promise_id__in=ids).order_by("id_id"))
+    # Only links whose own cited document is publishable count, like every public fact.
+    links = list(
+        EvidenceLink.objects.filter(
+            promise_id__in=ids,
+            evidence_source_id__in=SourceRecord.objects.filter(publishable=True).values("id"),
+        ).order_by("id_id")
+    )
     kinds = published_facts(link.id_id for link in links)
     states = work_statuses({link.work_id for link in links if link.work_id})
     evidence: dict[UUID, list[Evidence]] = defaultdict(list)
     work_ids: dict[UUID, list[UUID]] = defaultdict(list)
     for link in links:
         found = kinds.get(link.id_id)
-        if found is None:
-            continue  # the link itself is not public: it proves nothing to a reader
-        kind = found.facts.get("evidence_kind_code")
+        kind = found.facts.get("evidence_kind_code") if found else None
         state = states.get(link.work_id) if link.work_id else None
         evidence[link.promise_id].append(Evidence(state, None if kind is None else str(kind)))
         if link.work_id:

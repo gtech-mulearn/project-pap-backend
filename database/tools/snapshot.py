@@ -44,8 +44,10 @@ def normalise(dump: str) -> str:
 
 def pg_dump_schema(dbname: str | None) -> str:
     command = shlex.split(os.environ.get("PAP_PG_DUMP", "pg_dump"))
-    # Owners and grants are environment-specific; they come from database/roles/ (P5).
-    command += ["--schema-only", "--no-owner", "--no-privileges"]
+    # Owners are environment-specific (database/roles/, P5). Grants are kept only for the
+    # public read login (see keep_public_read_grants): the snapshot records alter 0011 as
+    # applied, so a database built from it must already have what that alter granted.
+    command += ["--schema-only", "--no-owner"]
     if dbname:
         command += ["--dbname", dbname]
     try:
@@ -59,7 +61,48 @@ def pg_dump_schema(dbname: str | None) -> str:
     version_line = next((ln for ln in result.stdout.splitlines() if "Dumped by pg_dump" in ln), "")
     if version_line and "version 16." not in version_line:
         raise ToolError(f"pg_dump must be version 16, got: {version_line.strip()}")
-    return result.stdout
+    return keep_public_read_grants(result.stdout)
+
+
+READ_ROLE = "pap_read"
+_CREATE_READ_ROLE = f"""--
+-- Login of the public read zone (created without login here; the database manager adds a
+-- password on hosted databases). Its grants follow each object below.
+--
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{READ_ROLE}') THEN
+        CREATE ROLE {READ_ROLE} NOLOGIN;
+    END IF;
+END
+$$;
+
+"""
+
+
+def keep_public_read_grants(dump: str) -> str:
+    """Drop every GRANT/REVOKE/default-privilege line except the grants to pap_read.
+
+    pg_dump writes each privilege statement on one line. The ones for owners and other
+    roles depend on the environment and are dropped; the ones for pap_read are kept, with
+    the statement that creates the role put first.
+    """
+    kept: list[str] = []
+    for line in dump.split("
+"):
+        if line.startswith(("GRANT ", "REVOKE ", "ALTER DEFAULT PRIVILEGES")):
+            if line.startswith("GRANT ") and re.search(rf" TO {READ_ROLE};$", line):
+                kept.append(line)
+            continue
+        kept.append(line)
+    text = "
+".join(kept)
+    marker = "SET statement_timeout"
+    index = text.find(marker)
+    if index < 0:
+        raise ToolError("pg_dump output has no SET statement_timeout line to anchor the role")
+    return text[:index] + _CREATE_READ_ROLE + text[index:]
 
 
 def history_inserts(dbname: str | None) -> str:

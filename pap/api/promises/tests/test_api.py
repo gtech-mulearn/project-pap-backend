@@ -157,11 +157,11 @@ def test_a_source_that_is_not_publishable_never_appears(client: Client, seed: Se
     link = seed.evidence(promise, "a", work)
     seed.claims(link, {"evidence_kind_code": "cancellation"}, source=seed.hidden_source)
     data = get(client, f"promises/{promise.public_id}")["data"]
-    # The hidden certificate and the hidden cancellation count for nothing, and a link with
-    # nothing public about it proves nothing: the promise has no official record yet.
-    assert data["evidence_count"] == 0
+    # The hidden certificate and the hidden cancellation count for nothing. The link itself
+    # is public but proves nothing, so the promise still has no official record yet.
+    assert data["evidence_count"] == 1
     assert data["status"] == "no_record"
-    assert data["evidence"] == []
+    assert [e["status_code"] for e in data["evidence"]] == ["no_record"]
 
 
 def test_a_link_with_no_official_progress_does_not_move_a_promise(

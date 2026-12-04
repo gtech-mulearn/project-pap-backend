@@ -123,11 +123,12 @@ def descendant_ids(scope: PlaceCurrent) -> set[UUID]:
         mapped_ids = PlaceOverlap.objects.filter(assembly_seat_id__in=seat_ids).values_list(
             "place_id", flat=True
         )
-        types = dict(
-            PlaceCurrent.objects.filter(entity_id__in=list(mapped_ids)).values_list(
-                "entity_id", "place_type_code"
-            )
-        )
+        types = {
+            entity_id: code or ""
+            for entity_id, code in PlaceCurrent.objects.filter(
+                entity_id__in=list(mapped_ids)
+            ).values_list("entity_id", "place_type_code")
+        }
         body_ids = {i for i, t in types.items() if t == "local_body"}
     if scope.place_type_code == "local_body":
         body_ids = {scope.entity_id}
