@@ -13,4 +13,5 @@ urlpatterns = [
     path("", include("pap.api.promises.urls")),
     path("", include("pap.api.works.urls")),
     path("", include("pap.api.funds.urls")),
+    path("", include("pap.api.records.urls")),
 ]
