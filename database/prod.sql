@@ -2534,6 +2534,7 @@ CREATE TABLE public.source_current (
     collected_at timestamp with time zone,
     last_unchanged_at timestamp with time zone,
     has_searchable_text boolean,
+    is_archived boolean,
     CONSTRAINT source_current_hash12_check CHECK ((hash12 ~ '^[0-9a-f]{12}$'::text)),
     CONSTRAINT source_current_licence_code_check CHECK ((licence_code ~ '^[a-z][a-z0-9_]*$'::text)),
     CONSTRAINT source_current_record_type_code_check CHECK ((record_type_code ~ '^[a-z][a-z0-9_]*$'::text)),
@@ -2546,6 +2547,12 @@ PARTITION BY LIST (state_code);
 --
 
 COMMENT ON TABLE public.source_current IS 'Published projection: public source metadata for /source/{hash12} and citations. Never exposes the archive key.';
+
+--
+-- Name: COLUMN source_current.is_archived; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.source_current.is_archived IS 'false: known only by its link ("Link only, not yet archived"); true: a stored copy exists.';
 
 --
 -- Name: source_page_text; Type: TABLE; Schema: public; Owner: -
@@ -2587,10 +2594,10 @@ CREATE TABLE public.source_record (
     updated_by uuid,
     updated_at timestamp with time zone,
     state_code text NOT NULL,
-    sha256 bytea NOT NULL,
-    archive_key text NOT NULL,
-    media_type text NOT NULL,
-    size_bytes bigint NOT NULL,
+    sha256 bytea,
+    archive_key text,
+    media_type text,
+    size_bytes bigint,
     record_type_code text NOT NULL,
     title jsonb,
     issuer_name jsonb,
@@ -2609,12 +2616,15 @@ CREATE TABLE public.source_record (
     issuer_org_id uuid,
     attribution jsonb,
     last_unchanged_at timestamp with time zone,
+    link_key bytea,
     CONSTRAINT source_record_acquired_via_code_check CHECK ((acquired_via_code ~ '^[a-z][a-z0-9_]*$'::text)),
     CONSTRAINT source_record_licence_code_check CHECK ((licence_code ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT source_record_link_key_check CHECK (((link_key IS NULL) OR (octet_length(link_key) = 32))),
     CONSTRAINT source_record_page_count_check CHECK ((page_count > 0)),
     CONSTRAINT source_record_record_type_code_check CHECK ((record_type_code ~ '^[a-z][a-z0-9_]*$'::text)),
     CONSTRAINT source_record_sha256_check CHECK ((octet_length(sha256) = 32)),
-    CONSTRAINT source_record_size_bytes_check CHECK ((size_bytes >= 0))
+    CONSTRAINT source_record_size_bytes_check CHECK ((size_bytes >= 0)),
+    CONSTRAINT source_record_stored_or_linked_check CHECK ((((sha256 IS NOT NULL) AND (archive_key IS NOT NULL) AND (media_type IS NOT NULL) AND (size_bytes IS NOT NULL) AND (link_key IS NULL)) OR ((sha256 IS NULL) AND (archive_key IS NULL) AND (size_bytes IS NULL) AND (link_key IS NOT NULL) AND (original_url IS NOT NULL))))
 )
 PARTITION BY LIST (state_code);
 
@@ -2622,7 +2632,13 @@ PARTITION BY LIST (state_code);
 -- Name: TABLE source_record; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.source_record IS 'Private. One record per exact stored bytes (SHA-256). The public reads source_current.';
+COMMENT ON TABLE public.source_record IS 'Private. One record per exact stored bytes (SHA-256), or per cited link not yet archived (link_key). The public reads source_current.';
+
+--
+-- Name: COLUMN source_record.link_key; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.source_record.link_key IS 'Link-only record (no stored file yet): SHA-256 of original_url#title. NULL once the record is a stored file.';
 
 --
 -- Name: state; Type: TABLE; Schema: public; Owner: -
@@ -4005,6 +4021,13 @@ ALTER TABLE ONLY public.source_page_text
 
 ALTER TABLE ONLY public.source_record
     ADD CONSTRAINT source_record_key UNIQUE (state_code, sha256);
+
+--
+-- Name: source_record source_record_link_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.source_record
+    ADD CONSTRAINT source_record_link_key_key UNIQUE (state_code, link_key);
 
 --
 -- Name: source_record source_record_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -9501,3 +9524,5 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0006', 'pro
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0007', 'sources_claims', '51cb9ae8d7e7fde86f5ce6c84ae912ae0f67f8902b71fa10747f049aa3ad5d2b');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0008', 'import_review', 'b86430c6a06cc04e0ff226f5125c185336bded7858c84c61caa2f07dd2393c22');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0009', 'reports_publication_field', '50b843616c021d149446df7debb6a183ef984500d57aee9a9d872488a2794c5b');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0010', 'link_only_sources', '35ae5efd4c25021d600ac2bc7cafeecd96a700c90f9c774d4b2113110d98cde3');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0011', 'public_read_grants', '717a5486f42443917a772aff09acfb3ef588a0739395474ee5147332f0ba5af4');
