@@ -11,6 +11,9 @@ The API is **read-only**, needs **no key**, and returns **JSON**. The one except
   first item or two, marked by the list simply ending). The promises, works, funds, loans and
   reports examples come from synthetic test rows, because the dev server has no real rows for
   them yet; they are marked **(test data)**.
+- **Data now (4 Dec 2026):** the 4 Lok Sabha seats and 14 Assembly seats of Ernakulam district, their
+  MPs and MLAs, the 2019, 2021, 2024 and 2026 results, and 18 portraits. The local bodies and wards are
+  those of Ernakulam Lok Sabha. See the [version history](#20-version-history).
 - **What a value means:** every number and name comes from a source document. Nothing here is
   verified by a checker yet, so each sourced value shows `"verified": false` (the "?").
 
@@ -35,6 +38,7 @@ The API is **read-only**, needs **no key**, and returns **JSON**. The one except
 17. [Report an error](#17-report-an-error)
 18. [How status and totals are worked out](#18-how-status-and-totals-are-worked-out)
 19. [Not built yet](#19-not-built-yet)
+20. [Version history](#20-version-history)
 
 ---
 
@@ -496,6 +500,7 @@ Response `200`:
             "en": "Hibi Eden",
             "ml": "ഹൈബി ഈഡൻ"
           },
+          "photo": "https://pap-media.devwithpranav.in/e7b240c0a023f0e5419525c48a75a02a5fa7ed8c58150cda418d95257505f674.webp",
           "slug": "hibi-eden"
         },
         "portfolio": {
@@ -598,6 +603,7 @@ Response `200`:
           "en": "Hibi Eden",
           "ml": "ഹൈബി ഈഡൻ"
         },
+        "photo": "https://pap-media.devwithpranav.in/e7b240c0a023f0e5419525c48a75a02a5fa7ed8c58150cda418d95257505f674.webp",
         "slug": "hibi-eden"
       },
       "portfolio": {
@@ -648,6 +654,7 @@ Response `200`:
           "en": "V.E Abdul Gafoor",
           "ml": "വി.ഇ. അബ്ദുൽ ഗഫൂർ"
         },
+        "photo": "https://pap-media.devwithpranav.in/d3eb5cf97d03893d27b502a9a655b4d4c4242b0d41868d7ab56ad503979f915d.jpg",
         "slug": "v-e-abdul-gafoor"
       },
       "portfolio": {
@@ -888,6 +895,14 @@ The contests of one seat (see [Elections and contests](#9-elections-and-contests
 
 ## 8. People and parties
 
+**Portrait: `photo`.** A person shown by the people directory, a place's representatives, a party's
+office holders and the person page has a `photo` field: a link to the portrait (for example
+`https://pap-media.devwithpranav.in/<sha256>.webp`), or `null` when there is none. It is a plain link,
+not a sourced fact: it has no `claim_id` or `verified`. The file name is the SHA-256 of the image, so a
+changed picture gets a new link. Portraits are shown on the dev server only until their licence and
+credit are recorded (decision D1); a production site will return `null` until then. Other places that
+show a person (terms of a seat, contest results) do not carry `photo` yet.
+
 ### `GET /api/v1/people`
 The directory of people in office. Optional: `level` (`mp`, `mla`, `local_body_head`, `ward_member`),
 `party` (a party ID, or `independent`), `place` (a place ID; includes places inside it). Paged. Ordered by level, then name.
@@ -925,6 +940,7 @@ Response `200`:
           "en": "T .J. Vinod",
           "ml": "ടി.ജെ. വിനോദ്"
         },
+        "photo": "https://pap-media.devwithpranav.in/abb01f0a93b456ed0d2981fbf8ec8291cf062bce9b81a8733e5251ca3f9dca2c.webp",
         "slug": "t-j-vinod"
       },
       "place": {
@@ -957,7 +973,7 @@ Response `200`:
     "lang": "en",
     "limit": 2,
     "offset": 0,
-    "total": 7
+    "total": 14
   },
   "schema_version": "1.0.0",
   "status": 200
@@ -1094,6 +1110,7 @@ Response `200`:
         "term": "2026"
       }
     ],
+    "photo": "https://pap-media.devwithpranav.in/abb01f0a93b456ed0d2981fbf8ec8291cf062bce9b81a8733e5251ca3f9dca2c.webp",
     "slug": "t-j-vinod",
     "updated_at": "2026-12-04 05:05:13.069872+00:00"
   },
@@ -2667,3 +2684,48 @@ is stored with a share so totals do not count it twice.
 - **Archived source files:** sources are links for now; `sha256` and `download_url` are `null`.
 - **Search paging:** search has `limit` but no `offset`.
 - **OpenAPI file and contract tests:** this document is hand-written from the live server.
+- **Portrait licence and credit:** portraits are loaded with licence `unknown` and are not marked
+  publishable; the dev server shows them anyway (see [Portrait: `photo`](#8-people-and-parties)). There
+  is no credit line, alt text or source link in the answer yet.
+- **Replacing a portrait:** a person keeps the first portrait loaded; there is no way to replace it
+  until the admin console upload exists.
+
+## 20. Version history
+
+What changed in the API and its data, newest first. The API version stays `1.0.0` (`schema_version`)
+while changes only add fields or data; a change that removes or renames a field would need a new
+version with 12 months' notice.
+
+### 4 Dec 2026: portraits and the whole district
+
+**New field (added, nothing removed):**
+- `photo` on a person in `GET /api/v1/people`, `GET /api/v1/places/{id}/representatives` (and the
+  representatives inside `GET /api/v1/places/{id}`), `GET /api/v1/parties/{id}` (office holders) and on
+  the data of `GET /api/v1/people/{id}`. A link to the portrait on `https://pap-media.devwithpranav.in`,
+  or `null`. Clients must accept `null` and an absent field on older cached answers.
+- `photo` is not a fact: no `claim_id`, `source` or `verified`. The link is `<media site>/<file name>`;
+  the file name is the image's SHA-256 plus its extension, so it never changes for the same picture.
+
+**More data (same shapes):**
+- The officials workbook now covers every MP and MLA of Ernakulam district: Lok Sabha seats PC 11
+  Chalakudy, PC 12 Ernakulam, PC 13 Idukki and PC 14 Kottayam, and Assembly seats AC 74 to 87. Before,
+  only PC 12 and AC 77 to 83 were loaded. Lists that count seats, people or parties are longer
+  (`GET /api/v1/people?level=mla` now has `total` 14). Other seats of PC 11, 13 and 14 outside the district
+  are not loaded.
+- Each Assembly seat points to its own Lok Sabha seat (AC 85 Piravom to PC 14, AC 86 and 87 to PC 13,
+  AC 74, 75, 76 and 84 to PC 11).
+- The new seats come with their past results too (Assembly 2021 and 2026, Lok Sabha 2019 and 2024).
+- The values in this document's examples for these endpoints were taken from the dev server on this
+  date; the `photo` lines were added to examples that carry a person.
+
+**Database:** alter `0014_person_photo_file` adds `person_current.photo_file` (the file name). Nothing
+else changed for readers.
+
+**Known limits:** see [Not built yet](#19-not-built-yet): portrait licence and credit, and replacing a
+portrait.
+
+### First version (up to 3 Dec 2026)
+
+The first version of this document and of `/api/v1/`: places, people, parties, elections and contests,
+promises, works, funds and loans, source records, search, change log, overview, report an error and
+health, with the answer shape in section 2. All examples are from the dev server.
