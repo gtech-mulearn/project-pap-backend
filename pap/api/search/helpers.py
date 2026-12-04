@@ -18,6 +18,7 @@ from django.db.models.functions import Coalesce, Greatest
 
 from pap.api.common.constants import SEARCH_KINDS
 from pap.api.records.helpers import LABELLED
+from pap.db.models import SourceRecord
 from pap.util.response import bad_request
 
 MIN_LENGTH = 2
@@ -39,6 +40,9 @@ def check_query(q: str, kind: str | None) -> str:
 def _matches_of_kind(q: str, text: str, kind: str, limit: int) -> list[dict[str, Any]]:
     _, model, subtype, name_column = next(item for item in LABELLED if item[0] == kind)
     rows = model.objects.all()
+    if kind == "source":
+        # A source that is not publishable (restricted, link only) is never listed.
+        rows = rows.filter(entity_id__in=SourceRecord.objects.filter(publishable=True).values("id"))
     label = Coalesce("short_name", "name") if kind == "party" else F(name_column)
     rows = rows.annotate(label=label)
     scores = []
@@ -63,6 +67,7 @@ def _matches_of_kind(q: str, text: str, kind: str, limit: int) -> list[dict[str,
             "subtype": getattr(row, subtype) if subtype else None,
             "name": row.label,
             "slug": _slug(kind, row),
+            "url": row.original_url if kind == "source" else None,  # the real link
             "score": row.score,
         }
         for row in found

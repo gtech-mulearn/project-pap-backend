@@ -16,3 +16,4 @@ class ChangeSerializer(serializers.Serializer):  # type: ignore[type-arg]
     valid_from = serializers.ReadOnlyField()
     changed_at = serializers.ReadOnlyField()
     source = serializers.ReadOnlyField()
+    source_url = serializers.ReadOnlyField()  # the real link of the source

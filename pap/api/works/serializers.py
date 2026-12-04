@@ -6,6 +6,7 @@ from typing import Any
 
 from rest_framework import serializers
 
+from pap.api.common.facts import source_links
 from pap.api.common.fields import FactField, FactTextField
 from pap.api.works.helpers import EventRow, WorkRow
 from pap.db.models import PlaceCurrent
@@ -38,9 +39,14 @@ class PaperTrailSerializer(serializers.Serializer):  # type: ignore[type-arg]
     order_reference = serializers.ReadOnlyField()
     amount_paise = FactField("amount_paise")
     source = serializers.SerializerMethodField()
+    source_url = serializers.SerializerMethodField()
 
     def get_source(self, obj: EventRow) -> Any:
         return (obj.fact_refs.get("event_type_code") or {}).get("source")
+
+    def get_source_url(self, obj: EventRow) -> Any:
+        hash12 = self.get_source(obj)
+        return source_links([hash12]).get(hash12) if hash12 else None
 
 
 class WorkDetailSerializer(WorkSerializer):

@@ -89,6 +89,7 @@ def test_money_and_paper_trail(client: Client, seed: Seed) -> None:
     assert trail[0]["amount_paise"]["value"] == 1_000_000
     assert trail[0]["amount_paise"]["claim_id"]
     assert trail[0]["source"] == seed.source.hash12
+    assert trail[0]["source_url"] == "https://example.test/order.pdf"  # the real link
     assert [p["type"] for p in data["places"]] == ["ward"]
 
 

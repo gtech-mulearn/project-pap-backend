@@ -28,6 +28,20 @@ from django.utils import timezone
 from pap.db.models import Claim, ClaimEvent, SourceCurrent, SourceRecord
 
 
+def source_links(hashes: Iterable[str]) -> dict[str, str | None]:
+    """The real link (official page) of each source record, by its short ID (one query)."""
+    wanted = {h for h in hashes if h}
+    if not wanted:
+        return {}
+    return {
+        hash12: url
+        for hash12, url in SourceCurrent.objects.filter(hash12__in=wanted).values_list(
+            "hash12", "original_url"
+        )
+        if hash12
+    }
+
+
 def verified_claim_ids(claim_ids: Iterable[Any]) -> set[str]:
     """Claims whose value a second person confirmed blind (a 'match' event)."""
     ids = [str(i) for i in claim_ids if i]
@@ -75,12 +89,7 @@ class Facts:
 
     def _add_source_links(self) -> None:
         """Fill in each fact's source_url from its source record (one query)."""
-        hashes = {f["source"] for f in self._facts if f["source"]}
-        if not hashes:
-            return
-        urls = dict(
-            SourceCurrent.objects.filter(hash12__in=hashes).values_list("hash12", "original_url")
-        )
+        urls = source_links(f["source"] for f in self._facts)
         for fact in self._facts:
             fact["source_url"] = urls.get(fact["source"])
 

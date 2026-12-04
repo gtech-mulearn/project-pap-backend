@@ -30,6 +30,7 @@ class Change:
     new_value: Any
     claim_id: UUID
     reason: Any
+    source_url: str | None
     valid_from: date
     changed_at: datetime
     source: str | None
@@ -68,11 +69,12 @@ def changes(since: str | None, limit: int) -> list[Change]:
     # A replaced value is shown only if it was public itself: a public correction must
     # never reveal the private value it replaced.
     old_values = dict(public_claims().filter(id__in=old_ids).values_list("id", "value"))
-    hash12 = dict(
-        SourceCurrent.objects.filter(
+    sources = {
+        entity_id: (hash12, url)
+        for entity_id, hash12, url in SourceCurrent.objects.filter(
             entity_id__in={c.source_record_id for c in claims}
-        ).values_list("entity_id", "hash12")
-    )
+        ).values_list("entity_id", "hash12", "original_url")
+    }
     return [
         Change(
             id=c.entity.public_id,
@@ -84,7 +86,8 @@ def changes(since: str | None, limit: int) -> list[Change]:
             reason=c.supersession_reason,
             valid_from=c.valid_from,
             changed_at=c.created_at,
-            source=hash12.get(c.source_record_id),
+            source=sources.get(c.source_record_id, (None, None))[0],
+            source_url=sources.get(c.source_record_id, (None, None))[1],
         )
         for c in claims
     ]

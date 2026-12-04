@@ -40,6 +40,7 @@ def test_a_new_claim_is_listed_with_its_source(client: Client, seed: Seed) -> No
     assert row["type"] == "work" and row["field"] == "title.en"
     assert row["new_value"] == "Work w1" and row["old_value"] is None
     assert row["source"] == seed.source.hash12
+    assert row["source_url"] == "https://example.test/order.pdf"  # the real link
     assert row["reason"] is None
     assert row["claim_id"] and row["changed_at"] and row["valid_from"] == "2020-01-01"
 

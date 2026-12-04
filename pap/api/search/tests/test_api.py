@@ -40,7 +40,16 @@ def test_substring_match_and_shape(client: Client, seed: Seed) -> None:
     assert item["subtype"] == "road"
     assert item["name"] == {"en": "Kalamassery road repair"}
     assert item["slug"] is None
+    assert item["url"] is None  # only a source has a link of its own
     assert 0 <= item["score"] <= 1
+
+
+def test_a_source_result_carries_its_real_link(client: Client, seed: Seed) -> None:
+    items = call(client, q="link-only", type="source").json()["data"]
+    # The seed's hidden source never appears; the public one is found by its title.
+    found = call(client, q="official-order", type="source").json()["data"]
+    assert items == []
+    assert [i["url"] for i in found] == ["https://example.test/order.pdf"]
 
 
 def test_match_ignores_case_and_surrounding_spaces(client: Client, seed: Seed) -> None:
