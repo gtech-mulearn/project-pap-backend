@@ -12,6 +12,7 @@ dependencies = [
     "redis>=5,<7",
     "structlog>=24.4",
     "gunicorn~=23.0",
+    "openpyxl~=3.1",
 ]
 
 [dependency-groups]
@@ -48,6 +49,7 @@ ignore = ["RUF012"]  # mutable class attrs: Django Meta/DRF idioms
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S106"]
 "**/tests/**" = ["S101", "S106"]
+"pap/db/**" = ["DJ001", "DJ008"]  # mirrors existing nullable text columns; read-only models never print
 "database/tools/**" = ["T201", "S603", "S607", "S608"]  # CLI tools print; run pg_dump/psql; build SQL from file names
 
 # ---------------------------------------------------------------- mypy
@@ -61,6 +63,16 @@ exclude = ["^\\.venv/"]
 module = ["tests.*", "*.tests.*"]
 disallow_untyped_defs = false
 disallow_untyped_calls = false
+
+# djangorestframework ships no type information: its classes are Any to mypy.
+[[tool.mypy.overrides]]
+module = ["rest_framework", "rest_framework.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["pap.api.*", "pap.common.*", "pap.util.*"]
+disallow_subclassing_any = false
+warn_unused_ignores = false
 
 [tool.django-stubs]
 django_settings_module = "config.settings.test"
