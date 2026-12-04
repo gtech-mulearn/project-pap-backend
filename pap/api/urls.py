@@ -8,4 +8,5 @@ app_name = "api"
 urlpatterns = [
     path("", include("pap.api.elections.urls")),  # first: it owns places/{id}/elections
     path("", include("pap.api.places.urls")),
+    path("", include("pap.api.people.urls")),
 ]

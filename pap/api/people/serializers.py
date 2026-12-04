@@ -1,0 +1,202 @@
+"""Serializers for office holders. Reused by places, parties and the people directory."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from django.core.exceptions import ObjectDoesNotExist
+from rest_framework import serializers
+
+from pap.api.common.record import check_summary, last_changed_at
+from pap.api.people import helpers
+from pap.api.people.holdings import Holding
+from pap.db.models import PartyCurrent, PersonCurrent, PlaceCurrent
+
+
+def party_value(party: PartyCurrent | None) -> dict[str, Any]:
+    """A party as the API shows it; no party is shown as independent (never as 'none')."""
+    if party is None:
+        return {"id": None, "independent": True}
+    return {"id": party.public_id, "short_name": party.short_name}
+
+
+def place_number(place: PlaceCurrent) -> int | None:
+    return place.eci_number or place.ward_number
+
+
+class HoldingSerializer(serializers.Serializer):  # type: ignore[type-arg]
+    """One office term: the post, its term, the place, party and dates (each sourced)."""
+
+    role = serializers.ReadOnlyField(source="role_code")
+    level = serializers.ReadOnlyField(source="level_code")
+    term = serializers.ReadOnlyField(source="term_key")
+    is_current = serializers.ReadOnlyField()
+    place = serializers.SerializerMethodField()
+    party = serializers.SerializerMethodField()
+    start_on = serializers.SerializerMethodField()
+    end_on = serializers.ReadOnlyField()
+    portfolio = serializers.SerializerMethodField()
+
+    def get_place(self, obj: Holding) -> dict[str, Any]:
+        return {
+            "id": obj.place.public_id,
+            "type": obj.place.place_type_code,
+            "name": obj.place.name,
+            "number": place_number(obj.place),
+        }
+
+    def get_party(self, obj: Holding) -> Any:
+        return self.context["facts"](party_value(obj.party), obj.fact_refs.get("party"))
+
+    def get_start_on(self, obj: Holding) -> Any:
+        return self.context["facts"](obj.start_on, obj.fact_refs.get("start_on"))
+
+    def get_portfolio(self, obj: Holding) -> Any:
+        return self.context["facts"](obj.portfolio, obj.fact_refs.get("portfolio"))
+
+
+class RepresentativeSerializer(serializers.Serializer):  # type: ignore[type-arg]
+    """Someone who currently represents a place: 'Who represents you' and the rep tree."""
+
+    level = serializers.ReadOnlyField(source="level_code")
+    role = serializers.ReadOnlyField(source="role_code")
+    person = serializers.SerializerMethodField()
+    party = serializers.SerializerMethodField()
+    for_place = serializers.SerializerMethodField()
+    term = serializers.ReadOnlyField(source="term_key")
+    start_on = serializers.SerializerMethodField()
+    portfolio = serializers.SerializerMethodField()
+    office_term_id = serializers.SerializerMethodField()
+
+    def get_person(self, obj: Holding) -> dict[str, Any]:
+        return {"id": obj.person.public_id, "name": obj.person.name, "slug": obj.person.slug}
+
+    def get_party(self, obj: Holding) -> Any:
+        return self.context["facts"](party_value(obj.party), obj.fact_refs.get("party"))
+
+    def get_for_place(self, obj: Holding) -> dict[str, Any]:
+        return {
+            "id": obj.place.public_id,
+            "type": obj.place.place_type_code,
+            "name": obj.place.name,
+            "number": place_number(obj.place),
+        }
+
+    def get_start_on(self, obj: Holding) -> Any:
+        return self.context["facts"](obj.start_on, obj.fact_refs.get("start_on"))
+
+    def get_portfolio(self, obj: Holding) -> Any:
+        return self.context["facts"](obj.portfolio, obj.fact_refs.get("portfolio"))
+
+    def get_office_term_id(self, obj: Holding) -> None:
+        return None
+
+
+class DirectoryHoldingSerializer(HoldingSerializer):
+    """A person in office, as listed in the people directory."""
+
+    person = serializers.SerializerMethodField()
+    local_body = serializers.SerializerMethodField()
+
+    def get_person(self, obj: Holding) -> dict[str, Any]:
+        return {"id": obj.person.public_id, "name": obj.person.name, "slug": obj.person.slug}
+
+    def get_local_body(self, obj: Holding) -> dict[str, Any] | None:
+        try:
+            body = obj.place.local_body.place_current if obj.place.local_body_id else None
+        except ObjectDoesNotExist:
+            return None
+        return {"id": body.public_id, "name": body.name} if body else None
+
+
+class PartyHolderSerializer(HoldingSerializer):
+    """A current office holder on a party page (name only, no slug)."""
+
+    person = serializers.SerializerMethodField()
+
+    def get_person(self, obj: Holding) -> dict[str, Any]:
+        return {"id": obj.person.public_id, "name": obj.person.name}
+
+
+class PersonElectionSerializer(serializers.Serializer):  # type: ignore[type-arg]
+    """One election a person stood in: seat, party, votes, share, position, result."""
+
+    election = serializers.SerializerMethodField()
+    contest_id = serializers.ReadOnlyField(source="contest.public_id")
+    seat = serializers.SerializerMethodField()
+    party = serializers.SerializerMethodField()
+    votes = serializers.SerializerMethodField()
+    vote_share_pct = serializers.ReadOnlyField(source="candidate.vote_share_pct")
+    position = serializers.ReadOnlyField(source="candidate.position")
+    declared_winner = serializers.ReadOnlyField(source="candidate.declared_winner")
+
+    def get_election(self, obj: helpers.PersonElection) -> dict[str, Any]:
+        election = obj.contest.election
+        return {"id": election.public_id, "name": election.name, "year": election.election_year}
+
+    def get_seat(self, obj: helpers.PersonElection) -> dict[str, Any]:
+        seat = obj.contest.seat
+        return {
+            "id": seat.public_id,
+            "name": seat.name,
+            "number": seat.eci_number,
+            "type": seat.seat_type_code,
+        }
+
+    def get_party(self, obj: helpers.PersonElection) -> Any:
+        return self.context["facts"](obj.candidate.party, obj.candidate.fact_refs.get("party_id"))
+
+    def get_votes(self, obj: helpers.PersonElection) -> Any:
+        return self.context["facts"](
+            obj.candidate.votes, obj.candidate.fact_refs.get("votes_total")
+        )
+
+
+class PersonDetailSerializer(serializers.Serializer):  # type: ignore[type-arg]
+    """The person page: name, offices held, elections stood in, how well it is checked."""
+
+    id = serializers.ReadOnlyField(source="public_id")
+    name = serializers.SerializerMethodField()
+    slug = serializers.ReadOnlyField()
+    gender = serializers.SerializerMethodField()
+    offices = serializers.SerializerMethodField()
+    elections = serializers.SerializerMethodField()
+    affidavits = serializers.SerializerMethodField()
+    coverage = serializers.SerializerMethodField()
+    updated_at = serializers.SerializerMethodField()
+    check = serializers.SerializerMethodField()
+
+    def get_name(self, obj: PersonCurrent) -> dict[str, Any]:
+        refs = obj.fact_refs or {}
+        return {
+            lang: self.context["facts"](text, refs.get(f"name_{lang}"))
+            for lang, text in (obj.name or {}).items()
+        }
+
+    def get_gender(self, obj: PersonCurrent) -> Any:
+        return self.context["facts"](obj.gender_code, (obj.fact_refs or {}).get("gender_code"))
+
+    def get_offices(self, obj: PersonCurrent) -> Any:
+        return HoldingSerializer(helpers.office_rows_of(obj), many=True, context=self.context).data
+
+    def get_elections(self, obj: PersonCurrent) -> Any:
+        return PersonElectionSerializer(
+            helpers.elections_of(obj), many=True, context=self.context
+        ).data
+
+    def get_affidavits(self, obj: PersonCurrent) -> list[Any]:
+        # Affidavits (Form 26) are not loaded yet; the site shows "not added yet".
+        return []
+
+    def get_coverage(self, obj: PersonCurrent) -> dict[str, str]:
+        return {
+            "affidavits": "not_added_yet",
+            "promises": "not_added_yet",
+            "works": "not_added_yet",
+        }
+
+    def get_updated_at(self, obj: PersonCurrent) -> Any:
+        return last_changed_at(obj.entity_id)
+
+    def get_check(self, obj: PersonCurrent) -> dict[str, Any] | None:
+        return check_summary(obj.entity_id)
