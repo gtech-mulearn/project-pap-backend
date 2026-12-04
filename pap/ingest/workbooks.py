@@ -138,8 +138,19 @@ ASSEMBLY_SEATS = {
     81: "Thripunithura",
     82: "Ernakulam",
     83: "Thrikkakara",
+    # The other seats with a member in Ernakulam district (added 4 Dec 2026 with the
+    # district-wide MP and MLA workbook). Their Lok Sabha seats lie partly in other districts.
+    74: "Perumbavoor",
+    75: "Angamaly",
+    76: "Aluva",
+    84: "Kunnathunad",
+    85: "Piravom",
+    86: "Muvattupuzha",
+    87: "Kothamangalam",
 }
-LOK_SABHA_SEATS = {12: "Ernakulam"}
+LOK_SABHA_SEATS = {11: "Chalakudy", 12: "Ernakulam", 13: "Idukki", 14: "Kottayam"}
+# Lok Sabha seat that each Assembly seat belongs to (2008 delimitation).
+AC_TO_PC = {74: 11, 75: 11, 76: 11, 84: 11, 85: 14, 86: 13, 87: 13, **{n: 12 for n in range(77, 84)}}
 
 WARD_POSTS = {"Ward Member": "ward_member", "Councillor": "councillor"}
 BODY_POSTS = {
@@ -266,13 +277,24 @@ def read_workbook(path: Path) -> Batch:
         workbook.close()
 
     _check_personal_data(batch, sheets)
-    if "elections" in sheets and "Sheet1" in sheets:
+    if "elections" in sheets and _sitting_sheet(sheets):
         _read_officials(batch, sheets)
     elif "B1 Profile" in sheets:
         _read_field(batch, sheets)
     else:
         batch.errors.append(f"{path.name}: not a known PAP workbook layout")
     return batch
+
+
+# The sheet of sitting MPs and MLAs was "Sheet1"; the research team now names it "mp and mla".
+SITTING_SHEET_NAMES = ("mp and mla", "Sheet1")
+
+
+def _sitting_sheet(sheets: dict[str, Any]) -> str | None:
+    for title in sheets:
+        if title.strip().lower() in {n.lower() for n in SITTING_SHEET_NAMES}:
+            return title
+    return None
 
 
 def _rows(ws: Any) -> list[tuple[int, list[Any]]]:
@@ -420,7 +442,7 @@ def _read_officials(batch: Batch, sheets: dict[str, list[tuple[int, list[Any]]]]
     )
     _read_candidates(batch, sheets["elections"])
     _read_contest_totals(batch, sheets.get("Contest totals", []))
-    _read_sitting(batch, sheets["Sheet1"])
+    _read_sitting(batch, sheets[_sitting_sheet(sheets) or "Sheet1"])
     for key in (
         {c.votes_cite.source_key for c in batch.candidates}
         | {c.profile_cite.source_key for c in batch.candidates}
@@ -445,7 +467,12 @@ def _read_candidates(batch: Batch, rows: list[tuple[int, list[Any]]]) -> None:
             batch.error(sheet, number, "election type and year do not match a known election")
             continue
         election = ELECTIONS[key]
-        seat, problem = text.whole_number(_get(cells, header, "AC / PC no."), minimum=1)
+        # Older layout: one "AC / PC no." column. Current layout: separate "AC no." and "PC no.".
+        seat_column = "AC no." if election.seat_type == "ac" else "PC no."
+        seat_cell = _get(cells, header, seat_column)
+        if seat_cell is None:
+            seat_cell = _get(cells, header, "AC / PC no.")
+        seat, problem = text.whole_number(seat_cell, minimum=1)
         seats = ASSEMBLY_SEATS if election.seat_type == "ac" else LOK_SABHA_SEATS
         if problem or seat not in seats:
             batch.error(sheet, number, f"seat number not in the pilot: {problem or seat}")
@@ -555,17 +582,21 @@ def _read_contest_totals(batch: Batch, rows: list[tuple[int, list[Any]]]) -> Non
 
 
 def _read_sitting(batch: Batch, rows: list[tuple[int, list[Any]]]) -> None:
-    sheet = "Sheet1"
+    sheet = "mp and mla"
     header = _header(rows)
     for number, cells in rows[1:]:
         office = _get(cells, header, "Office Type")
+        if not office:
+            continue  # section banner row (district or Lok Sabha heading)
         seat_label = str(_get(cells, header, "Seat no.") or "")
         match = re.fullmatch(r"(AC|PC) (\d+)", seat_label)
         key = _election_key(_get(cells, header, "Election"))
         if not match or key is None:
             batch.error(sheet, number, f"unknown seat or election for {office!r}")
             continue
-        name = _get(cells, header, "Person Name")
+        name = _get(cells, header, "Person Name") or _get(cells, header, "Represenative Name")
+        if not name:
+            continue  # section banner row (district or Lok Sabha heading)
         name_ml = _get(cells, header, "Name in Malayalam")
         if problem := text.malayalam_error(name_ml):
             batch.error(sheet, number, problem)

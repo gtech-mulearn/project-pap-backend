@@ -21,6 +21,7 @@ from uuid import UUID
 from pap.ingest import ids, text
 from pap.ingest.ledger import Ledger, SourceRow
 from pap.ingest.workbooks import (
+    AC_TO_PC,
     ASSEMBLY_SEATS,
     BODY_POSTS,
     ELECTIONS,
@@ -121,7 +122,7 @@ class Importer:
         parent = None
         if seat_type == "ac":
             parent = self.ledger.entity(
-                ids.constituency(STATE, "pc", PC_DELIMITATION, PILOT_PC), "constituency", STATE
+                ids.constituency(STATE, "pc", PC_DELIMITATION, AC_TO_PC[number]), "constituency", STATE
             )
         self.ledger.upsert_current(
             "place_current",
