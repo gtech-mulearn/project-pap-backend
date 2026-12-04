@@ -1,15 +1,17 @@
 """Source-backed values ("facts") and the published value of any record.
 
-A fact in a response is {"value": ..., "claim_id": ..., "verified": false, "source": "<hash12>",
-"source_url": "<the official page it came from>"}. `verified: false` is the "?" on the site:
-one extraction, not yet confirmed by a second person. `source_url` is the real link of the
-source record (null if it has none), so "View source" can open the official page directly.
+A fact in a response is {"value": ..., "claim_id": ..., "verified": false, "verified_by": null,
+"source": "<hash12>", "source_url": "<the official page it came from>"}. `verified: false` is
+the "?" on the site: loaded from the source, not yet verified by a checker. `verified_by` says
+who confirmed it: "platform" (a checker on the platform) or the interim note (see
+interim_note). `source_url` is the real link of the source record (null if it has none), so
+"View source" can open the official page directly.
 Text values are {bcp47: text} maps (rule 8).
 
 Two things live here:
 
 - `Facts`, the collector a request uses while its serializers build facts. The view resolves
-  it once at the end, which marks the claims a second person confirmed (one query).
+  it once at the end, which marks the claims a checker verified (one query).
 - `published_facts()`, the replacement for the old SQL views: the latest publishable claim
   per field of any record, read from the claims ledger with the ORM.
 """
@@ -22,6 +24,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 
@@ -42,12 +45,26 @@ def source_links(hashes: Iterable[str]) -> dict[str, str | None]:
     }
 
 
+def interim_note() -> str:
+    """Who vouched for the data outside the platform (setting INTERIM_VERIFIED_NOTE), or "".
+
+    While the review console does not exist, the project lead may state that the data was
+    checked offline. Then every value that no platform checker confirmed is shown as verified,
+    with `verified_by` naming this note. Unset it and every "?" returns. Nothing is stored.
+    """
+    return str(getattr(settings, "INTERIM_VERIFIED_NOTE", "") or "")
+
+
+PLATFORM = "platform"
+VERIFIED_EVENT = "verified"
+
+
 def verified_claim_ids(claim_ids: Iterable[Any]) -> set[str]:
-    """Claims whose value a second person confirmed blind (a 'match' event)."""
+    """Claims a checker verified (a 'verified' event)."""
     ids = [str(i) for i in claim_ids if i]
     if not ids:
         return set()
-    found = ClaimEvent.objects.filter(event_type_code="match", claim_id__in=ids)
+    found = ClaimEvent.objects.filter(event_type_code=VERIFIED_EVENT, claim_id__in=ids)
     return {str(i) for i in found.values_list("claim_id", flat=True).distinct()}
 
 
@@ -65,6 +82,7 @@ class Facts:
             "value": value,
             "claim_id": ref.get("claim"),
             "verified": bool(ref.get("verified", False)),
+            "verified_by": ref.get("verified_by"),
             "source": ref.get("source"),
             "source_url": None,
         }
@@ -82,9 +100,14 @@ class Facts:
         self._add_source_links()
         pending = [f for f in self._facts if f["claim_id"] and not f["verified"]]
         confirmed = verified_claim_ids(f["claim_id"] for f in pending)
+        note = interim_note()
         for fact in pending:
             if str(fact["claim_id"]) in confirmed:
                 fact["verified"] = True
+                fact["verified_by"] = PLATFORM
+            elif note:
+                fact["verified"] = True
+                fact["verified_by"] = note
         self._facts = []
 
     def _add_source_links(self) -> None:
@@ -130,6 +153,7 @@ def published_facts(entity_ids: Iterable[UUID]) -> dict[UUID, EntityFacts]:
         ).values_list("entity_id", "hash12")
     )
     confirmed = verified_claim_ids(c.id for c in claims)
+    note = interim_note()
     out: dict[UUID, EntityFacts] = {}
     for c in claims:
         item = out.setdefault(c.entity_id, EntityFacts())
@@ -137,7 +161,8 @@ def published_facts(entity_ids: Iterable[UUID]) -> dict[UUID, EntityFacts]:
         item.refs[c.field_key] = {
             "claim": str(c.id),
             "source": hash12.get(c.source_record_id),
-            "verified": str(c.id) in confirmed,
+            "verified": str(c.id) in confirmed or bool(note),
+            "verified_by": PLATFORM if str(c.id) in confirmed else (note or None),
         }
         if item.last_recorded_at is None or c.created_at > item.last_recorded_at:
             item.last_recorded_at = c.created_at

@@ -35,16 +35,23 @@ VALUES ('service', 'importer', 'Importer'),
        ('service', 'extraction', 'Extraction')
 ON CONFLICT (service_key) DO NOTHING;
 
+-- Collectors only fill the research workbook; they have no platform login, so there is no
+-- collector role. Readers are the public: no login, no role. Whoever holds a role may do what
+-- that role is for; the database does not compare the checker with the extractor.
 INSERT INTO roles (code, label, description, requires_mfa, is_service_role)
 VALUES ('admin', '{"en": "Admin"}', '{"en": "Manages users, roles and settings."}', true, false),
-       ('editor', '{"en": "Editor"}', '{"en": "Resolves mismatches and reports, approves merges. Cannot set a status."}', true, false),
-       ('checker', '{"en": "Checker"}', '{"en": "Enters values blind from the same record. Never sees the first entry."}', false, false),
-       ('extractor', '{"en": "Extractor"}', '{"en": "Makes the first entry. Cannot verify their own claims."}', false, false),
-       ('collector', '{"en": "Collector"}', '{"en": "Collects documents and workbooks. Cannot publish."}', false, false),
+       ('editor', '{"en": "Editor"}', '{"en": "Edits details by adding a correcting claim that supersedes the old one. Cannot set a status."}', true, false),
+       ('checker', '{"en": "Checker"}', '{"en": "Sees what the extractor loaded and verifies each claim with one click."}', false, false),
+       ('extractor', '{"en": "Extractor"}', '{"en": "Loads the research workbook into the platform through the adapters."}', false, false),
        ('importer', '{"en": "Importer"}', '{"en": "Service role: matches identities and writes claims."}', false, true),
        ('publisher', '{"en": "Publisher"}', '{"en": "Service role: rebuilds projections and the outbox."}', false, true),
        ('adapter_runner', '{"en": "Adapter runner"}', '{"en": "Service role: runs fetchers and file adapters."}', false, true)
-ON CONFLICT (code) DO NOTHING;
+ON CONFLICT (code) DO UPDATE SET description = EXCLUDED.description
+    WHERE roles.description IS DISTINCT FROM EXCLUDED.description;
+
+-- Retire the collector role from databases bootstrapped before the redesign. Refuses (by
+-- foreign key) if anyone still holds it: revoke and delete those grants first.
+DELETE FROM roles WHERE code = 'collector';
 
 -- States: registry row first; entity.state_code -> state is checked at commit.
 INSERT INTO entity (public_id, entity_type_code, state_code)

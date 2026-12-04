@@ -8,7 +8,7 @@ from uuid import UUID
 
 from django.db.models import Count, Max
 
-from pap.api.common.facts import published_facts
+from pap.api.common.facts import VERIFIED_EVENT, published_facts
 from pap.db.models import Claim, ClaimEvent
 
 
@@ -21,19 +21,19 @@ def last_changed_at(entity_id: UUID) -> datetime | None:
 
 
 def check_summary(entity_id: UUID) -> dict[str, Any] | None:
-    """How many of the record's published fields a second person confirmed, and by how many
+    """How many of the record's published fields a checker verified, and by how many
     distinct checkers (never their names). None when the record has no published field."""
     found = published_facts([entity_id]).get(entity_id)
     if found is None:
         return None
     verified = sum(1 for ref in found.refs.values() if ref["verified"])
-    matches = ClaimEvent.objects.filter(
-        event_type_code="match",
+    checks = ClaimEvent.objects.filter(
+        event_type_code=VERIFIED_EVENT,
         claim_id__in=Claim.objects.filter(entity_id=entity_id).values("id"),
     ).aggregate(checkers=Count("created_by", distinct=True), last=Max("created_at"))
     return {
         "verified_fact_count": verified,
         "unverified_fact_count": len(found.refs) - verified,
-        "checker_count": matches["checkers"],
-        "last_checked_at": matches["last"],
+        "checker_count": checks["checkers"],
+        "last_checked_at": checks["last"],
     }

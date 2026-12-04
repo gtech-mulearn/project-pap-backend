@@ -34,6 +34,11 @@ SECRET_KEY = env("DJANGO_SECRET_KEY")
 DEBUG = False
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
 
+# Interim statement that the data was checked offline (see pap/api/common/facts.py). Empty
+# means every value without a platform confirmation shows the "?". Never set it in production
+# unless the project lead has put the same statement in writing.
+INTERIM_VERIFIED_NOTE = env("PAP_INTERIM_VERIFIED_NOTE", "")
+
 PAP_APPS = [
     "pap.common",
     "pap.db",

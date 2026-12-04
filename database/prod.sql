@@ -598,28 +598,6 @@ CREATE TABLE public.candidacy (
 COMMENT ON TABLE public.candidacy IS 'One matched candidate entry in a contest.';
 
 --
--- Name: check_entry; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.check_entry (
-    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
-    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_by uuid,
-    updated_at timestamp with time zone,
-    review_task_id uuid NOT NULL,
-    source_record_id uuid NOT NULL,
-    source_locator jsonb NOT NULL,
-    entered_value jsonb NOT NULL
-);
-
---
--- Name: TABLE check_entry; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON TABLE public.check_entry IS 'Append-only. One independent blind-check answer. created_by is the checker.';
-
---
 -- Name: claim; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -640,7 +618,6 @@ CREATE TABLE public.claim (
     source_locator jsonb NOT NULL,
     source_kind_code text NOT NULL,
     extracted_by_user_id uuid,
-    draft_claim_id uuid,
     supersedes_claim_id uuid,
     supersession_reason jsonb,
     schema_version text NOT NULL,
@@ -680,12 +657,10 @@ CREATE TABLE public.claim_event (
     state_code text NOT NULL,
     claim_id uuid NOT NULL,
     event_type_code text NOT NULL,
-    check_entry_id uuid,
     related_claim_id uuid,
     report_id uuid,
     reason jsonb,
     event_key text NOT NULL,
-    CONSTRAINT claim_event_check1 CHECK (((event_type_code <> ALL (ARRAY['match'::text, 'mismatch'::text])) OR (check_entry_id IS NOT NULL))),
     CONSTRAINT claim_event_event_type_code_check CHECK ((event_type_code ~ '^[a-z][a-z0-9_]*$'::text))
 )
 PARTITION BY LIST (state_code);
@@ -694,7 +669,7 @@ PARTITION BY LIST (state_code);
 -- Name: TABLE claim_event; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.claim_event IS 'Append-only. Verification, publication and correction actions on a claim. created_by is the actor.';
+COMMENT ON TABLE public.claim_event IS 'Append-only. Verification, publication and correction actions on a claim. created_by is the actor. A claim is verified when it has a ''verified'' event, written by a checker.';
 
 --
 -- Name: constituency; Type: TABLE; Schema: public; Owner: -
@@ -976,45 +951,6 @@ CREATE TABLE public.district (
 --
 
 COMMENT ON TABLE public.district IS 'District. Its OCD ID includes the LGD district code.';
-
---
--- Name: draft_claim; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.draft_claim (
-    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
-    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_by uuid,
-    updated_at timestamp with time zone,
-    draft_key text NOT NULL,
-    entity_id uuid NOT NULL,
-    field_key text NOT NULL,
-    proposed_value jsonb NOT NULL,
-    valid_from date NOT NULL,
-    valid_to date,
-    source_record_id uuid NOT NULL,
-    source_locator jsonb NOT NULL,
-    source_kind_code text NOT NULL,
-    schema_version text NOT NULL,
-    import_row_id uuid,
-    origin_code text NOT NULL,
-    confirmed_by_user_id uuid,
-    workflow_state_code text NOT NULL,
-    confirmed_at timestamp with time zone,
-    CONSTRAINT draft_claim_check1 CHECK (((confirmed_at IS NULL) = (confirmed_by_user_id IS NULL))),
-    CONSTRAINT draft_claim_check2 CHECK (((valid_to IS NULL) OR (valid_to > valid_from))),
-    CONSTRAINT draft_claim_check3 CHECK (((origin_code <> ALL (ARRAY['ocr'::text, 'ai'::text, 'machine_translation'::text])) OR (workflow_state_code <> ALL (ARRAY['confirmed'::text, 'imported'::text])) OR (confirmed_by_user_id IS NOT NULL))),
-    CONSTRAINT draft_claim_origin_code_check CHECK ((origin_code = ANY (ARRAY['human'::text, 'adapter'::text, 'ocr'::text, 'ai'::text, 'machine_translation'::text]))),
-    CONSTRAINT draft_claim_source_kind_code_check CHECK ((source_kind_code = ANY (ARRAY['official_api'::text, 'official_document'::text, 'community_data'::text, 'observation'::text, 'editorial'::text]))),
-    CONSTRAINT draft_claim_workflow_state_code_check CHECK ((workflow_state_code = ANY (ARRAY['draft'::text, 'confirmed'::text, 'imported'::text, 'rejected'::text])))
-);
-
---
--- Name: TABLE draft_claim; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON TABLE public.draft_claim IS 'Private candidate value. OCR, AI and machine-translation output starts here and needs a person''s confirmation.';
 
 --
 -- Name: election; Type: TABLE; Schema: public; Owner: -
@@ -2361,41 +2297,6 @@ CREATE TABLE public.report_source (
 COMMENT ON TABLE public.report_source IS 'Document submitted with a report.';
 
 --
--- Name: review_task; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.review_task (
-    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
-    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_by uuid,
-    updated_at timestamp with time zone,
-    task_key text NOT NULL,
-    task_type_code text NOT NULL,
-    draft_claim_id uuid,
-    claim_state_code text,
-    claim_id uuid,
-    report_id uuid,
-    merge_queue_item_id uuid,
-    required_role_id uuid NOT NULL,
-    assigned_user_id uuid,
-    scope_place_id uuid NOT NULL,
-    workflow_state_code text NOT NULL,
-    resolved_at timestamp with time zone,
-    resolution_code text,
-    CONSTRAINT review_task_check1 CHECK ((num_nonnulls(draft_claim_id, claim_id, report_id, merge_queue_item_id) = 1)),
-    CONSTRAINT review_task_check2 CHECK (((claim_id IS NULL) = (claim_state_code IS NULL))),
-    CONSTRAINT review_task_resolution_code_check CHECK ((resolution_code ~ '^[a-z][a-z0-9_]*$'::text)),
-    CONSTRAINT review_task_task_type_code_check CHECK ((task_type_code ~ '^[a-z][a-z0-9_]*$'::text))
-);
-
---
--- Name: TABLE review_task; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON TABLE public.review_task IS 'One assignment: extraction, blind check, editor resolution, audit, report or duplicate match.';
-
---
 -- Name: roles; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3042,20 +2943,6 @@ ALTER TABLE ONLY public.candidacy
     ADD CONSTRAINT candidacy_pkey PRIMARY KEY (id);
 
 --
--- Name: check_entry check_entry_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.check_entry
-    ADD CONSTRAINT check_entry_key UNIQUE (review_task_id, created_by);
-
---
--- Name: check_entry check_entry_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.check_entry
-    ADD CONSTRAINT check_entry_pkey PRIMARY KEY (id);
-
---
 -- Name: claim_event claim_event_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3243,20 +3130,6 @@ ALTER TABLE ONLY public.district
 
 ALTER TABLE ONLY public.district
     ADD CONSTRAINT district_pkey PRIMARY KEY (id);
-
---
--- Name: draft_claim draft_claim_draft_key_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.draft_claim
-    ADD CONSTRAINT draft_claim_draft_key_key UNIQUE (draft_key);
-
---
--- Name: draft_claim draft_claim_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.draft_claim
-    ADD CONSTRAINT draft_claim_pkey PRIMARY KEY (id);
 
 --
 -- Name: election_current election_current_key; Type: CONSTRAINT; Schema: public; Owner: -
@@ -3931,20 +3804,6 @@ ALTER TABLE ONLY public.report
     ADD CONSTRAINT report_submission_key_key UNIQUE (submission_key);
 
 --
--- Name: review_task review_task_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.review_task
-    ADD CONSTRAINT review_task_pkey PRIMARY KEY (id);
-
---
--- Name: review_task review_task_task_key_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.review_task
-    ADD CONSTRAINT review_task_task_key_key UNIQUE (task_key);
-
---
 -- Name: roles roles_code_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4238,18 +4097,6 @@ CREATE INDEX boundary_geometry_idx ON public.boundary USING gist (geometry);
 CREATE INDEX candidacy_person_id_idx ON public.candidacy USING btree (person_id);
 
 --
--- Name: check_entry_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX check_entry_source_record_id_idx ON public.check_entry USING btree (source_record_id);
-
---
--- Name: claim_draft_claim_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX claim_draft_claim_id_idx ON ONLY public.claim USING btree (draft_claim_id);
-
---
 -- Name: claim_entity_field_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -4260,6 +4107,12 @@ CREATE INDEX claim_entity_field_idx ON ONLY public.claim USING btree (entity_id,
 --
 
 CREATE INDEX claim_event_claim_id_idx ON ONLY public.claim_event USING btree (claim_id);
+
+--
+-- Name: claim_event_one_verified_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX claim_event_one_verified_idx ON ONLY public.claim_event USING btree (state_code, claim_id) WHERE (event_type_code = 'verified'::text);
 
 --
 -- Name: claim_event_report_id_idx; Type: INDEX; Schema: public; Owner: -
@@ -4368,30 +4221,6 @@ CREATE INDEX dead_letter_replayed_by_run_id_idx ON public.dead_letter USING btre
 --
 
 CREATE INDEX dead_letter_source_record_id_idx ON public.dead_letter USING btree (source_record_id);
-
---
--- Name: draft_claim_confirmed_by_user_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX draft_claim_confirmed_by_user_id_idx ON public.draft_claim USING btree (confirmed_by_user_id);
-
---
--- Name: draft_claim_entity_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX draft_claim_entity_id_idx ON public.draft_claim USING btree (entity_id);
-
---
--- Name: draft_claim_import_row_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX draft_claim_import_row_id_idx ON public.draft_claim USING btree (import_row_id);
-
---
--- Name: draft_claim_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX draft_claim_source_record_id_idx ON public.draft_claim USING btree (source_record_id);
 
 --
 -- Name: election_current_public_id_idx; Type: INDEX; Schema: public; Owner: -
@@ -4892,54 +4721,6 @@ CREATE INDEX report_target_claim_id_idx ON public.report USING btree (target_cla
 CREATE INDEX report_target_entity_id_idx ON public.report USING btree (target_entity_id);
 
 --
--- Name: review_task_assigned_user_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX review_task_assigned_user_id_idx ON public.review_task USING btree (assigned_user_id);
-
---
--- Name: review_task_claim_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX review_task_claim_id_idx ON public.review_task USING btree (claim_id);
-
---
--- Name: review_task_draft_claim_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX review_task_draft_claim_id_idx ON public.review_task USING btree (draft_claim_id);
-
---
--- Name: review_task_merge_queue_item_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX review_task_merge_queue_item_id_idx ON public.review_task USING btree (merge_queue_item_id);
-
---
--- Name: review_task_queue_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX review_task_queue_idx ON public.review_task USING btree (workflow_state_code, required_role_id, scope_place_id);
-
---
--- Name: review_task_report_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX review_task_report_id_idx ON public.review_task USING btree (report_id);
-
---
--- Name: review_task_required_role_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX review_task_required_role_id_idx ON public.review_task USING btree (required_role_id);
-
---
--- Name: review_task_scope_place_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX review_task_scope_place_id_idx ON public.review_task USING btree (scope_place_id);
-
---
 -- Name: rti_reply_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -5216,18 +4997,6 @@ CREATE TRIGGER candidacy_entity_types BEFORE INSERT OR UPDATE ON public.candidac
 CREATE TRIGGER candidacy_own_entity BEFORE INSERT OR UPDATE ON public.candidacy FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('candidacy', 'state_code');
 
 --
--- Name: check_entry check_entry_append_only; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER check_entry_append_only BEFORE DELETE OR UPDATE ON public.check_entry FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
-
---
--- Name: check_entry check_entry_entity_types; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER check_entry_entity_types BEFORE INSERT OR UPDATE ON public.check_entry FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
-
---
 -- Name: claim claim_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -5370,18 +5139,6 @@ CREATE TRIGGER district_audit BEFORE UPDATE ON public.district FOR EACH ROW EXEC
 --
 
 CREATE TRIGGER district_own_entity BEFORE INSERT OR UPDATE ON public.district FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('district', 'state_code');
-
---
--- Name: draft_claim draft_claim_audit; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER draft_claim_audit BEFORE UPDATE ON public.draft_claim FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
-
---
--- Name: draft_claim draft_claim_entity_types; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER draft_claim_entity_types BEFORE INSERT OR UPDATE ON public.draft_claim FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
 
 --
 -- Name: election election_audit; Type: TRIGGER; Schema: public; Owner: -
@@ -6026,18 +5783,6 @@ CREATE TRIGGER report_source_audit BEFORE UPDATE ON public.report_source FOR EAC
 CREATE TRIGGER report_source_entity_types BEFORE INSERT OR UPDATE ON public.report_source FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
 
 --
--- Name: review_task review_task_audit; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER review_task_audit BEFORE UPDATE ON public.review_task FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
-
---
--- Name: review_task review_task_entity_types; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER review_task_entity_types BEFORE INSERT OR UPDATE ON public.review_task FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('scope_place_id', 'state,district');
-
---
 -- Name: roles roles_audit; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -6546,34 +6291,6 @@ ALTER TABLE ONLY public.candidacy
     ADD CONSTRAINT candidacy_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
 
 --
--- Name: check_entry check_entry_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.check_entry
-    ADD CONSTRAINT check_entry_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
-
---
--- Name: check_entry check_entry_review_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.check_entry
-    ADD CONSTRAINT check_entry_review_task_id_fkey FOREIGN KEY (review_task_id) REFERENCES public.review_task(id);
-
---
--- Name: check_entry check_entry_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.check_entry
-    ADD CONSTRAINT check_entry_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
-
---
--- Name: check_entry check_entry_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.check_entry
-    ADD CONSTRAINT check_entry_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
-
---
 -- Name: claim claim_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6581,25 +6298,11 @@ ALTER TABLE public.claim
     ADD CONSTRAINT claim_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
 
 --
--- Name: claim claim_draft_claim_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE public.claim
-    ADD CONSTRAINT claim_draft_claim_id_fkey FOREIGN KEY (draft_claim_id) REFERENCES public.draft_claim(id);
-
---
 -- Name: claim claim_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE public.claim
     ADD CONSTRAINT claim_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
-
---
--- Name: claim_event claim_event_check_entry_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE public.claim_event
-    ADD CONSTRAINT claim_event_check_entry_id_fkey FOREIGN KEY (check_entry_id) REFERENCES public.check_entry(id);
 
 --
 -- Name: claim_event claim_event_claim_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -7048,48 +6751,6 @@ ALTER TABLE ONLY public.district
 
 ALTER TABLE ONLY public.district
     ADD CONSTRAINT district_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
-
---
--- Name: draft_claim draft_claim_confirmed_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.draft_claim
-    ADD CONSTRAINT draft_claim_confirmed_by_user_id_fkey FOREIGN KEY (confirmed_by_user_id) REFERENCES public."user"(id);
-
---
--- Name: draft_claim draft_claim_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.draft_claim
-    ADD CONSTRAINT draft_claim_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
-
---
--- Name: draft_claim draft_claim_entity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.draft_claim
-    ADD CONSTRAINT draft_claim_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
-
---
--- Name: draft_claim draft_claim_import_row_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.draft_claim
-    ADD CONSTRAINT draft_claim_import_row_id_fkey FOREIGN KEY (import_row_id) REFERENCES public.import_row(id);
-
---
--- Name: draft_claim draft_claim_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.draft_claim
-    ADD CONSTRAINT draft_claim_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
-
---
--- Name: draft_claim draft_claim_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.draft_claim
-    ADD CONSTRAINT draft_claim_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
 
 --
 -- Name: election election_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -8961,69 +8622,6 @@ ALTER TABLE ONLY public.report
     ADD CONSTRAINT report_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
 
 --
--- Name: review_task review_task_assigned_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.review_task
-    ADD CONSTRAINT review_task_assigned_user_id_fkey FOREIGN KEY (assigned_user_id) REFERENCES public."user"(id);
-
---
--- Name: review_task review_task_claim_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.review_task
-    ADD CONSTRAINT review_task_claim_fkey FOREIGN KEY (claim_id, claim_state_code) REFERENCES public.claim(id, state_code);
-
---
--- Name: review_task review_task_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.review_task
-    ADD CONSTRAINT review_task_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
-
---
--- Name: review_task review_task_draft_claim_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.review_task
-    ADD CONSTRAINT review_task_draft_claim_id_fkey FOREIGN KEY (draft_claim_id) REFERENCES public.draft_claim(id);
-
---
--- Name: review_task review_task_merge_queue_item_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.review_task
-    ADD CONSTRAINT review_task_merge_queue_item_id_fkey FOREIGN KEY (merge_queue_item_id) REFERENCES public.merge_queue_item(id);
-
---
--- Name: review_task review_task_report_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.review_task
-    ADD CONSTRAINT review_task_report_id_fkey FOREIGN KEY (report_id) REFERENCES public.report(id);
-
---
--- Name: review_task review_task_required_role_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.review_task
-    ADD CONSTRAINT review_task_required_role_id_fkey FOREIGN KEY (required_role_id) REFERENCES public.roles(id);
-
---
--- Name: review_task review_task_scope_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.review_task
-    ADD CONSTRAINT review_task_scope_place_id_fkey FOREIGN KEY (scope_place_id) REFERENCES public.entity(id);
-
---
--- Name: review_task review_task_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.review_task
-    ADD CONSTRAINT review_task_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
-
---
 -- Name: roles roles_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9884,3 +9482,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0009', 'rep
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0010', 'link_only_sources', '35ae5efd4c25021d600ac2bc7cafeecd96a700c90f9c774d4b2113110d98cde3');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0011', 'public_read_grants', '717a5486f42443917a772aff09acfb3ef588a0739395474ee5147332f0ba5af4');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0012', 'report_intake_role', '56476da46c263082b0cb2b3458807bb2ac876a01e7d7f38858ae0b717e145f7d');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0013', 'simple_verification', '2ca4c5f04a63d4276ab0c3695ec4a5162c25255e42e2675290e551f1d7872f0d');

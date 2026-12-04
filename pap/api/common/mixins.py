@@ -27,7 +27,7 @@ class ApiViewMixin:
 
     - checks `?lang=` (en or ml);
     - gives each request a `Facts` collector, passed to serializers as context["facts"]
-      and resolved once at the end (marks claims a second person confirmed);
+      and resolved once at the end (marks claims a checker verified);
     - adds an ETag and Cache-Control to GET answers, and answers 304 when the reader
       already has that version.
     """

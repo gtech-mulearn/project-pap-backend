@@ -62,7 +62,7 @@ class Claim(models.Model):
 
 
 class ClaimEvent(models.Model):
-    """Something that happened to a claim; 'match' means a second person confirmed it."""
+    """Something that happened to a claim; 'verified' means a checker confirmed it."""
 
     id = models.UUIDField(primary_key=True)
     state_code = models.TextField()
