@@ -1,0 +1,209 @@
+"""Promise status, worked out when asked from evidence links (no database views).
+
+The status of a promise comes from the documents and works linked to it (a link is made
+only when a document or the proposer names the promise; it is never inferred). Rules (the
+old promise_status view), first match wins:
+
+    dropped      an official cancellation is linked;
+    completed    an official completion report is linked, or every linked work is completed;
+    modified     a linked work is modified, or a revised order is linked;
+    stalled      a linked work is stalled;
+    in_progress  anything else is linked;
+    no_record    nothing is linked yet ("No official record yet").
+
+Whether a promise is tracked (design decision D2) is not decided, so none is hidden.
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+from django.db.models import Exists, OuterRef, QuerySet, Subquery
+
+from pap.api.common.facts import published_facts
+from pap.api.works.helpers import work_statuses
+from pap.db.models import (
+    Entity,
+    EvidenceLink,
+    Manifesto,
+    PartyCurrent,
+    PersonCurrent,
+    Promise,
+    PromiseCurrent,
+    PromisePlace,
+    Topic,
+)
+
+MOVING = ("in_progress", "completed", "modified")
+
+# ---------------------------------------------------------------- plain rule
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """One link of a promise: the status of its work (if any) and the kind of evidence."""
+
+    work_status: str | None = None
+    kind: str | None = None
+
+
+def promise_status(evidence: Sequence[Evidence]) -> str:
+    """The status of a promise from its evidence links (see the module note)."""
+    kinds = {e.kind for e in evidence}
+    work_states = [e.work_status for e in evidence if e.work_status is not None]
+    if "cancellation" in kinds:
+        return "dropped"
+    if "completion_report" in kinds or (
+        work_states and all(state == "completed" for state in work_states)
+    ):
+        return "completed"
+    if "modified" in work_states or "revised_order" in kinds:
+        return "modified"
+    if "stalled" in work_states:
+        return "stalled"
+    if evidence:
+        return "in_progress"
+    return "no_record"
+
+
+# ---------------------------------------------------------------- reading the records
+
+
+@dataclass
+class PromiseRow:
+    """A promise as the API shows it: its text, topic, manifesto, issuer and status."""
+
+    entity_id: UUID
+    public_id: str
+    promise_text: Any
+    number: int | None
+    topic: dict[str, Any] | None
+    manifesto_id: str | None
+    issuer: dict[str, Any]
+    status: str | None
+    evidence_count: int
+    target_quantity: Decimal | None
+    target_unit: str | None
+    fact_refs: dict[str, Any]
+    topic_code: str | None = None
+    work_ids: list[UUID] = field(default_factory=list)
+
+
+def promise_queryset() -> QuerySet[PromiseCurrent]:
+    """Published promises, in manifesto order."""
+    return (
+        PromiseCurrent.objects.filter(Exists(Promise.objects.filter(id_id=OuterRef("entity_id"))))
+        .annotate(
+            sequence_no=Subquery(
+                Promise.objects.filter(id_id=OuterRef("entity_id")).values("sequence_no")[:1]
+            )
+        )
+        .order_by("manifesto__public_id", "sequence_no", "public_id")
+    )
+
+
+def promises_in(place_ids: Iterable[UUID]) -> QuerySet[PromiseCurrent]:
+    """Published promises that apply to any of the given places."""
+    return promise_queryset().filter(
+        entity_id__in=PromisePlace.objects.filter(place_id__in=list(place_ids)).values("promise_id")
+    )
+
+
+def promise_rows(promises: Sequence[PromiseCurrent]) -> list[PromiseRow]:
+    """Worked-out rows for the given promises (in the given order)."""
+    if not promises:
+        return []
+    ids = [p.entity_id for p in promises]
+    links = list(EvidenceLink.objects.filter(promise_id__in=ids).order_by("id_id"))
+    kinds = published_facts(link.id_id for link in links)
+    states = work_statuses({link.work_id for link in links if link.work_id})
+    evidence: dict[UUID, list[Evidence]] = defaultdict(list)
+    work_ids: dict[UUID, list[UUID]] = defaultdict(list)
+    for link in links:
+        found = kinds.get(link.id_id)
+        kind = found.facts.get("evidence_kind_code") if found else None
+        state = states.get(link.work_id) if link.work_id else None
+        evidence[link.promise_id].append(Evidence(state, None if kind is None else str(kind)))
+        if link.work_id:
+            work_ids[link.promise_id].append(link.work_id)
+
+    manifesto_ids = {p.manifesto_id for p in promises if p.manifesto_id}
+    manifestos = dict(Entity.objects.filter(id__in=manifesto_ids).values_list("id", "public_id"))
+    issuer_of = dict(
+        Manifesto.objects.filter(id_id__in=manifesto_ids).values_list("id_id", "issuer_id")
+    )
+    issuers = _issuer_labels(set(issuer_of.values()))
+    sequence = dict(Promise.objects.filter(id_id__in=ids).values_list("id_id", "sequence_no"))
+    topics = {
+        t.code: t.label for t in Topic.objects.filter(code__in={p.topic_code for p in promises})
+    }
+
+    out: list[PromiseRow] = []
+    for p in promises:
+        issuer_id = issuer_of.get(p.manifesto_id) if p.manifesto_id else None
+        issuer = issuers.get(issuer_id) if issuer_id else None
+        own = evidence.get(p.entity_id, [])
+        out.append(
+            PromiseRow(
+                entity_id=p.entity_id,
+                public_id=p.public_id,
+                promise_text=p.promise_text,
+                number=sequence.get(p.entity_id),
+                topic={"code": p.topic_code, "label": topics.get(p.topic_code)}
+                if p.topic_code
+                else None,
+                manifesto_id=manifestos.get(p.manifesto_id) if p.manifesto_id else None,
+                issuer={"id": issuer[0], "name": issuer[1]}
+                if issuer
+                else {"id": None, "name": None},
+                status=promise_status(own),
+                evidence_count=len(own),
+                target_quantity=p.target_quantity,
+                target_unit=p.target_unit_code,
+                fact_refs=p.fact_refs or {},
+                topic_code=p.topic_code,
+                work_ids=work_ids.get(p.entity_id, []),
+            )
+        )
+    return out
+
+
+def _issuer_labels(issuer_ids: set[UUID]) -> dict[UUID, tuple[str, Any]]:
+    """Public ID and name of each manifesto issuer (a party, or a person)."""
+    labels: dict[UUID, tuple[str, Any]] = {}
+    for party in PartyCurrent.objects.filter(entity_id__in=issuer_ids):
+        labels[party.entity_id] = (
+            party.public_id,
+            party.short_name if party.short_name is not None else party.name,
+        )
+    for person in PersonCurrent.objects.filter(entity_id__in=issuer_ids):
+        labels[person.entity_id] = (person.public_id, person.name)
+    return labels
+
+
+def scope_promise_summary(place_ids: Iterable[UUID]) -> dict[str, Any]:
+    """Counts of promises that apply to any of the places, for place headers.
+
+    Returns promise_count and moving_promise_count (in progress, completed or modified).
+    """
+    rows = promise_rows(list(promises_in(place_ids)))
+    return {
+        "promise_count": len(rows),
+        "moving_promise_count": sum(1 for r in rows if r.status in MOVING),
+    }
+
+
+def promises_by_topic_status(place_ids: Iterable[UUID]) -> list[dict[str, Any]]:
+    """Promises that apply to any of the places, counted by topic and status.
+
+    Each item is {"topic_code": ..., "status_code": ..., "n": ...}, topics alphabetical
+    (promises without a topic last).
+    """
+    counts = Counter((r.topic_code, r.status) for r in promise_rows(list(promises_in(place_ids))))
+    ordered = sorted(counts, key=lambda k: (k[0] is None, k[0] or "", k[1] or ""))
+    return [{"topic_code": t, "status_code": s, "n": counts[(t, s)]} for t, s in ordered]
