@@ -12,7 +12,13 @@ def test_nothing_linked_is_no_record() -> None:
 def test_a_link_without_a_finished_work_is_in_progress() -> None:
     assert promise_status([Evidence(None, "sanction_order")]) == "in_progress"
     assert promise_status([Evidence("in_progress")]) == "in_progress"
-    assert promise_status([Evidence("no_record")]) == "in_progress"
+
+
+def test_a_link_alone_is_not_progress() -> None:
+    """A link with no official evidence kind, to a work with no official record, proves nothing."""
+    assert promise_status([Evidence("no_record")]) == "no_record"
+    assert promise_status([Evidence(None, None)]) == "no_record"
+    assert promise_status([Evidence("no_record", "sanction_order")]) == "in_progress"
 
 
 def test_completed_needs_every_linked_work_completed() -> None:

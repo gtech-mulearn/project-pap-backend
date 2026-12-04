@@ -4,11 +4,15 @@ The status of a promise comes from the documents and works linked to it (a link 
 only when a document or the proposer names the promise; it is never inferred). Rules (the
 old promise_status view), first match wins:
 
+    Only public links count: a link whose own record is not published (or whose source is
+    not publishable) is ignored, as if it did not exist. A link counts as progress only if it
+    carries an official evidence kind or its work already has an official record.
+
     dropped      an official cancellation is linked;
     completed    an official completion report is linked, or every linked work is completed;
     modified     a linked work is modified, or a revised order is linked;
     stalled      a linked work is stalled;
-    in_progress  anything else is linked;
+    in_progress  anything else official is linked;
     no_record    nothing is linked yet ("No official record yet").
 
 Whether a promise is tracked (design decision D2) is not decided, so none is hidden.
@@ -66,7 +70,7 @@ def promise_status(evidence: Sequence[Evidence]) -> str:
         return "modified"
     if "stalled" in work_states:
         return "stalled"
-    if evidence:
+    if any(e.kind is not None or e.work_status not in (None, "no_record") for e in evidence):
         return "in_progress"
     return "no_record"
 
@@ -126,7 +130,9 @@ def promise_rows(promises: Sequence[PromiseCurrent]) -> list[PromiseRow]:
     work_ids: dict[UUID, list[UUID]] = defaultdict(list)
     for link in links:
         found = kinds.get(link.id_id)
-        kind = found.facts.get("evidence_kind_code") if found else None
+        if found is None:
+            continue  # the link itself is not public: it proves nothing to a reader
+        kind = found.facts.get("evidence_kind_code")
         state = states.get(link.work_id) if link.work_id else None
         evidence[link.promise_id].append(Evidence(state, None if kind is None else str(kind)))
         if link.work_id:

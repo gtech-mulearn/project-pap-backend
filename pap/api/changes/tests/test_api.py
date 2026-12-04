@@ -55,6 +55,23 @@ def test_a_correction_shows_the_value_it_replaced(client: Client, seed: Seed) ->
     assert rows[1]["reason"] == {"en": "A newer source record gives a new value."}
 
 
+def test_a_public_correction_never_reveals_the_private_value_it_replaced(
+    client: Client, seed: Seed
+) -> None:
+    work = seed.work("w1")
+    seed.claims(
+        work, {"title.en": "private value"}, source=seed.hidden_source, valid_from=date(2024, 1, 1)
+    )
+    seed.claims(work, {"title.en": "public value"}, valid_from=date(2025, 1, 1))
+    response = call(client)
+    assert "private value" not in response.content.decode()
+    rows = rows_of(client, work.public_id)
+    assert [(r["old_value"], r["new_value"]) for r in rows] == [
+        (None, "Work w1"),
+        (None, "public value"),
+    ]
+
+
 def test_oldest_first_and_limit(client: Client, seed: Seed) -> None:
     seed.work("a")
     seed.work("b")

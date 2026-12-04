@@ -1,6 +1,7 @@
 """The public change log: every published claim, with the value it replaced.
 
 Replaces the old change_log SQL view. Newest last, in the order the claims were recorded.
+Only public claims appear, and only public replaced values.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from uuid import UUID
 
 from django.db.models import QuerySet
 
-from pap.db.models import Claim, SourceCurrent
+from pap.db.models import Claim, SourceCurrent, SourceRecord
 from pap.util.response import bad_request
 
 SINCE_LENGTH = len("YYYY-MM-DD")
@@ -45,8 +46,17 @@ def parse_since(since: str | None) -> datetime | None:
     return datetime(day.year, day.month, day.day, tzinfo=UTC)
 
 
+def public_claims() -> QuerySet[Claim]:
+    """Claims anyone may see: publishable, and cited to a source that is publishable too
+    (the same rule as the published facts of every page)."""
+    return Claim.objects.filter(
+        publishable=True,
+        source_record_id__in=SourceRecord.objects.filter(publishable=True).values("id"),
+    )
+
+
 def change_queryset(since: datetime | None) -> QuerySet[Claim]:
-    claims = Claim.objects.filter(publishable=True).select_related("entity")
+    claims = public_claims().select_related("entity")
     if since is not None:
         claims = claims.filter(created_at__gte=since)
     return claims.order_by("created_at", "id")
@@ -55,7 +65,9 @@ def change_queryset(since: datetime | None) -> QuerySet[Claim]:
 def changes(since: str | None, limit: int) -> list[Change]:
     claims = list(change_queryset(parse_since(since))[:limit])
     old_ids = [c.supersedes_claim_id for c in claims if c.supersedes_claim_id]
-    old_values = dict(Claim.objects.filter(id__in=old_ids).values_list("id", "value"))
+    # A replaced value is shown only if it was public itself: a public correction must
+    # never reveal the private value it replaced.
+    old_values = dict(public_claims().filter(id__in=old_ids).values_list("id", "value"))
     hash12 = dict(
         SourceCurrent.objects.filter(
             entity_id__in={c.source_record_id for c in claims}

@@ -43,12 +43,33 @@ def body_id_of(place: PlaceCurrent) -> UUID | None:
     return None
 
 
-def assembly_seats_of(place: PlaceCurrent) -> list[PlaceCurrent]:
-    """The Assembly segments a ward or local body lies in, by seat number."""
+def assembly_seat_ids_of(place: PlaceCurrent) -> set[UUID]:
+    """Ids of the Assembly segments a ward or local body lies in.
+
+    A ward that has mappings of its own (a body split between segments) uses only those;
+    otherwise it takes the mappings of its local body.
+    """
+    if place.place_type_code == "ward":
+        own = set(
+            PlaceOverlap.objects.filter(place_id=place.entity_id).values_list(
+                "assembly_seat_id", flat=True
+            )
+        )
+        if own:
+            return own
     body_id = body_id_of(place)
     if body_id is None:
+        return set()
+    return set(
+        PlaceOverlap.objects.filter(place_id=body_id).values_list("assembly_seat_id", flat=True)
+    )
+
+
+def assembly_seats_of(place: PlaceCurrent) -> list[PlaceCurrent]:
+    """The Assembly segments a ward or local body lies in, by seat number."""
+    seat_ids = assembly_seat_ids_of(place)
+    if not seat_ids:
         return []
-    seat_ids = PlaceOverlap.objects.filter(place_id=body_id).values("assembly_seat_id")
     return list(PlaceCurrent.objects.filter(entity_id__in=seat_ids).order_by("eci_number"))
 
 
@@ -74,13 +95,8 @@ def ancestor_ids(place: PlaceCurrent) -> set[UUID]:
     ids = {place.entity_id}
     if place.place_type_code == "ward" and place.local_body_id:
         ids.add(place.local_body_id)
-    body_id = body_id_of(place)
-    seat_ids: set[UUID] = set()
-    if body_id:
-        seat_ids = set(
-            PlaceOverlap.objects.filter(place_id=body_id).values_list("assembly_seat_id", flat=True)
-        )
-        ids |= seat_ids
+    seat_ids = assembly_seat_ids_of(place)
+    ids |= seat_ids
     for pc_id in PlaceCurrent.objects.filter(
         entity_id__in=seat_ids | {place.entity_id}, parent_pc_id__isnull=False
     ).values_list("parent_pc_id", flat=True):
@@ -102,21 +118,32 @@ def descendant_ids(scope: PlaceCurrent) -> set[UUID]:
         ids |= seat_ids
     elif scope.seat_type_code == "ac":
         seat_ids = {scope.entity_id}
+    types: dict[UUID, str] = {}
     if seat_ids:
-        body_ids = set(
-            PlaceOverlap.objects.filter(assembly_seat_id__in=seat_ids).values_list(
-                "place_id", flat=True
+        mapped_ids = PlaceOverlap.objects.filter(assembly_seat_id__in=seat_ids).values_list(
+            "place_id", flat=True
+        )
+        types = dict(
+            PlaceCurrent.objects.filter(entity_id__in=list(mapped_ids)).values_list(
+                "entity_id", "place_type_code"
             )
         )
+        body_ids = {i for i, t in types.items() if t == "local_body"}
     if scope.place_type_code == "local_body":
         body_ids = {scope.entity_id}
     ids |= body_ids
     if body_ids:
-        ids |= set(
-            PlaceCurrent.objects.filter(
-                local_body_id__in=body_ids, place_type_code="ward"
-            ).values_list("entity_id", flat=True)
-        )
+        ward_rows = PlaceCurrent.objects.filter(local_body_id__in=body_ids, place_type_code="ward")
+        wards = set(ward_rows.values_list("entity_id", flat=True))
+        if seat_ids:
+            # Wards with mappings of their own belong only to the segments they name.
+            has_own = set(
+                PlaceOverlap.objects.filter(place_id__in=wards).values_list("place_id", flat=True)
+            )
+            wards -= has_own
+        ids |= wards
+    # Wards mapped to these segments directly (their body may be split between segments).
+    ids |= {i for i, t in types.items() if t == "ward"}
     return ids
 
 

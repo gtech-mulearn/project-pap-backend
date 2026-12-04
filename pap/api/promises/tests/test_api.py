@@ -157,11 +157,23 @@ def test_a_source_that_is_not_publishable_never_appears(client: Client, seed: Se
     link = seed.evidence(promise, "a", work)
     seed.claims(link, {"evidence_kind_code": "cancellation"}, source=seed.hidden_source)
     data = get(client, f"promises/{promise.public_id}")["data"]
-    # The hidden certificate and the hidden cancellation count for nothing: the work has no
-    # published event, so it is linked but has no official record yet.
-    assert data["evidence_count"] == 1
-    assert data["status"] == "in_progress"
-    assert [e["status_code"] for e in data["evidence"]] == ["no_record"]
+    # The hidden certificate and the hidden cancellation count for nothing, and a link with
+    # nothing public about it proves nothing: the promise has no official record yet.
+    assert data["evidence_count"] == 0
+    assert data["status"] == "no_record"
+    assert data["evidence"] == []
+
+
+def test_a_link_with_no_official_progress_does_not_move_a_promise(
+    client: Client, seed: Seed
+) -> None:
+    manifesto = seed.manifesto()
+    promise = seed.promise(manifesto, 1)
+    work = seed.work("w")  # linked work has no money event: "No official record yet"
+    seed.evidence(promise, "a", work, kind=None)
+    assert get(client, f"promises/{promise.public_id}")["data"]["status"] == "no_record"
+    seed.evidence(promise, "b", work, kind="sanction_order")
+    assert get(client, f"promises/{promise.public_id}")["data"]["status"] == "in_progress"
 
 
 def test_errors(client: Client, seed: Seed) -> None:
