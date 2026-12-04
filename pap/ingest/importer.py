@@ -1,0 +1,751 @@
+"""Write a checked Batch: identities, claims and projections, in one transaction.
+
+Only this module mints IDs or decides identity (rule: adapters never mint IDs).
+Matching without a father's name is not possible (doc 8), so:
+- a ward member is found again by the SEC member record number;
+- a candidate is found again by election, seat and name as printed in the result;
+- a sitting MLA/MP is the person who won that seat in that election (same document trail);
+- nobody is merged across elections automatically. Same-name candidates in different
+  elections are listed in the load report for the merge queue (P6).
+"""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any
+from uuid import UUID
+
+from pap.ingest import ids, text
+from pap.ingest.ledger import Ledger, SourceRow
+from pap.ingest.workbooks import (
+    ASSEMBLY_SEATS,
+    BODY_POSTS,
+    ELECTIONS,
+    LOK_SABHA_SEATS,
+    WARD_POSTS,
+    Batch,
+    Candidate,
+    Cite,
+    ElectionRef,
+    LocalBodyRef,
+    SourceDef,
+    local_body_reference,
+)
+
+STATE = "kl"
+PC_DELIMITATION = 2008
+AC_DELIMITATION = 2008
+WARD_DELIMITATION = 2025
+COUNCIL_TERM = "2025-2030"
+PILOT_PC = 12
+
+Refs = dict[str, Any]
+
+
+@dataclass
+class Report:
+    stats: dict[str, int] = field(default_factory=dict)
+    possible_same_person: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+class Importer:
+    def __init__(self, ledger: Ledger, batch: Batch, today: date | None = None) -> None:
+        self.ledger = ledger
+        self.batch = batch
+        self.today = today or date.today()
+        self.sources: dict[str, SourceRow] = {}
+        self.report = Report(notes=list(batch.notes))
+
+    # ------------------------------------------------------------ entry point
+
+    def run(self) -> Report:
+        self.ledger.act_as("importer")
+        for key, definition in self.batch.sources.items():
+            self.sources[key] = self.ledger.source(definition, STATE)
+        if self.batch.candidates or self.batch.sitting:
+            self._officials()
+        if self.batch.ward_members:
+            self._ward_members()
+        self.report.stats = dict(self.ledger.stats)
+        return self.report
+
+    def _src(self, cite: Cite) -> SourceRow:
+        return self.sources[cite.source_key]
+
+    def _claims(
+        self,
+        entity_id: UUID,
+        state: str,
+        values: dict[str, Any],
+        valid_from: date,
+        cite: Cite,
+        scope: UUID | None = None,
+    ) -> Refs:
+        refs: Refs = {}
+        for key, value in values.items():
+            if value is None:
+                continue
+            refs[key] = self.ledger.claim(
+                entity_id, state, key, value, valid_from, self._src(cite), cite.locator, scope
+            )
+        return refs
+
+    # ------------------------------------------------------------ places
+
+    def _state_id(self, code: str) -> UUID:
+        row = self.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (ids.state(code),))
+        if row is None:
+            raise RuntimeError(f"state {code} missing: run bootstrap.sql")
+        return UUID(str(row[0]))
+
+    def seat(self, seat_type: str, number: int, cite: Cite, valid_from: date) -> tuple[UUID, str]:
+        delimitation = PC_DELIMITATION if seat_type == "pc" else AC_DELIMITATION
+        public_id = ids.constituency(STATE, seat_type, delimitation, number)
+        entity_id = self.ledger.entity(public_id, "constituency", STATE)
+        self.ledger.identity(
+            "constituency",
+            entity_id,
+            {
+                "state_code": STATE,
+                "seat_type_code": seat_type,
+                "eci_number": number,
+                "delimitation_year": delimitation,
+            },
+        )
+        name = (ASSEMBLY_SEATS if seat_type == "ac" else LOK_SABHA_SEATS)[number]
+        refs = self._claims(entity_id, STATE, {"name.en": name}, valid_from, cite)
+        parent = None
+        if seat_type == "ac":
+            parent = self.ledger.entity(
+                ids.constituency(STATE, "pc", PC_DELIMITATION, PILOT_PC), "constituency", STATE
+            )
+        self.ledger.upsert_current(
+            "place_current",
+            entity_id,
+            public_id,
+            STATE,
+            {
+                "place_type_code": "assembly_constituency"
+                if seat_type == "ac"
+                else "lok_sabha_constituency",
+                "name": {"en": name},
+                "slug": text.slugify(name),
+                "eci_number": number,
+                "seat_type_code": seat_type,
+                "delimitation_year": delimitation,
+                "parent_pc_id": parent,
+            },
+            {"name": refs.get("name.en")},
+        )
+        return entity_id, public_id
+
+    def local_body(self, body: LocalBodyRef, name_cite: Cite) -> tuple[UUID, str]:
+        public_id = ids.local_body(STATE, body.type_code, body.lgd_code)
+        entity_id = self.ledger.entity(public_id, "local_body", STATE)
+        self.ledger.identity(
+            "local_body",
+            entity_id,
+            {
+                "state_code": STATE,
+                "type_code": body.type_code,
+                "lgd_code": body.lgd_code,
+            },
+        )
+        refs = self._claims(entity_id, STATE, {"name.en": body.name_en}, self.today, name_cite)
+        lgd_cite = Cite(f"lgd-{body.lgd_code}", {})
+        if lgd_cite.source_key not in self.sources:
+            definition = _lgd_source(body)
+            self.sources[lgd_cite.source_key] = self.ledger.source(definition, STATE)
+        refs |= self._claims(entity_id, STATE, {"lgd_code": body.lgd_code}, self.today, lgd_cite)
+        self.ledger.upsert_current(
+            "place_current",
+            entity_id,
+            public_id,
+            STATE,
+            {
+                "place_type_code": "local_body",
+                "name": {"en": body.name_en},
+                "slug": text.slugify(body.name_en.removesuffix(" Grama Panchayat")),
+                "lgd_code": body.lgd_code,
+                "local_body_type_code": body.type_code,
+            },
+            {"name": refs.get("name.en"), "lgd_code": refs.get("lgd_code")},
+        )
+        for number in body.assembly_seats:
+            seat_public = ids.constituency(STATE, "ac", AC_DELIMITATION, number)
+            row = self.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (seat_public,))
+            if row is None:
+                raise RuntimeError("Load the MP and MLA workbook first: Assembly seats are missing")
+            overlap_public = ids.overlap(public_id, seat_public)
+            overlap_id = self.ledger.entity(overlap_public, "place_overlap", STATE)
+            self.ledger.identity(
+                "place_overlap",
+                overlap_id,
+                {
+                    "state_code": STATE,
+                    "place_id": entity_id,
+                    "assembly_seat_id": row[0],
+                    "mapping_key": f"delimitation-{AC_DELIMITATION}",
+                },
+            )
+        return entity_id, public_id
+
+    def ward(
+        self, body_id: UUID, body_public: str, body: LocalBodyRef, number: int, cite: Cite
+    ) -> tuple[UUID, str]:
+        public_id = ids.ward(body_public, WARD_DELIMITATION, number)
+        entity_id = self.ledger.entity(public_id, "ward", STATE)
+        self.ledger.identity(
+            "ward",
+            entity_id,
+            {
+                "state_code": STATE,
+                "local_body_id": body_id,
+                "delimitation_year": WARD_DELIMITATION,
+                "ward_number": number,
+            },
+        )
+        refs = self._claims(entity_id, STATE, {"ward_number": number}, self.today, cite)
+        self.ledger.upsert_current(
+            "place_current",
+            entity_id,
+            public_id,
+            STATE,
+            {
+                "place_type_code": "ward",
+                "ward_number": number,
+                "delimitation_year": WARD_DELIMITATION,
+                "local_body_id": body_id,
+                "local_body_type_code": body.type_code,
+                "slug": f"ward-{number}",
+            },
+            {"ward_number": refs.get("ward_number")},
+        )
+        return entity_id, public_id
+
+    # ------------------------------------------------------------ parties
+
+    def party(self, label: str | None, cite: Cite, valid_from: date) -> tuple[UUID, str] | None:
+        if label is None:
+            return None
+        public_id = ids.party(text.code(label))
+        entity_id = self.ledger.entity(public_id, "party", "in")
+        self.ledger.identity("party", entity_id, {"state_code": "in"})
+        existing = self.ledger.fetchone(
+            "SELECT 1 FROM claim WHERE state_code = 'in' AND entity_id = %s "
+            "AND field_key = 'short_name.en'",
+            (entity_id,),
+        )
+        if existing is None:
+            # The abbreviation as printed in the cited document. Full names need the
+            # ECI list of political parties (not loaded yet).
+            refs = self._claims(entity_id, "in", {"short_name.en": label}, valid_from, cite)
+            self.ledger.upsert_current(
+                "party_current",
+                entity_id,
+                public_id,
+                "in",
+                {
+                    "name": {"en": label},
+                    "short_name": {"en": label},
+                    "slug": text.slugify(label),
+                },
+                {"short_name": refs.get("short_name.en"), "name": refs.get("short_name.en")},
+            )
+        return entity_id, public_id
+
+    # ------------------------------------------------------------ people
+
+    def person_projection(self, person_id: UUID, public_id: str) -> None:
+        """Rebuild person_current from the latest name and gender claims."""
+        self.ledger.cursor.execute(
+            "SELECT DISTINCT ON (c.field_key) c.field_key, c.value, c.id, s.hash12 "
+            "FROM claim c LEFT JOIN source_current s ON s.entity_id = c.source_record_id "
+            "WHERE c.state_code = %s AND c.entity_id = %s "
+            "ORDER BY c.field_key, c.valid_from DESC, c.chain_seq DESC",
+            (STATE, person_id),
+        )
+        name: dict[str, str] = {}
+        refs: Refs = {}
+        gender = None
+        for field_key, raw_value, claim_id, hash12 in self.ledger.cursor.fetchall():
+            # Django returns jsonb as text.
+            value = json.loads(raw_value) if isinstance(raw_value, str) else raw_value
+            ref = {"claim": str(claim_id), "source": hash12}
+            if field_key.startswith("name."):
+                name[field_key.split(".", 1)[1]] = value
+                refs[field_key.replace(".", "_")] = ref
+            elif field_key == "gender_code":
+                gender = value
+                refs["gender_code"] = ref
+        self.ledger.upsert_current(
+            "person_current",
+            person_id,
+            public_id,
+            STATE,
+            {
+                "name": name,
+                "slug": text.slugify(name.get("en", "person")),
+                "gender_code": gender,
+            },
+            refs,
+        )
+
+    def candidate_person(
+        self, election: ElectionRef, candidate: Candidate, contest_public: str
+    ) -> tuple[UUID, str]:
+        key = f"{election.seat_type}-{candidate.seat_number}:{text.normalise_key(candidate.name)}"
+        found = self.ledger.find_external(STATE, "eci_result_row", key, scope=contest_public)
+        if found:
+            row = self.ledger.fetch_required("SELECT public_id FROM entity WHERE id = %s", (found,))
+            return found, str(row[0])
+        person_id, public_id = self.ledger.mint_person(STATE)
+        self.ledger.external_id(person_id, STATE, "eci_result_row", key, scope=contest_public)
+        return person_id, public_id
+
+    # ------------------------------------------------------------ elections
+
+    def election(self, election: ElectionRef, cite: Cite) -> tuple[UUID, str]:
+        public_id = ids.election(
+            election.authority, election.state_code, election.poll_month, election.kind
+        )
+        entity_id = self.ledger.entity(public_id, "election", election.state_code)
+        self.ledger.identity(
+            "election",
+            entity_id,
+            {
+                "state_code": election.state_code,
+                "authority_code": election.authority,
+                "election_type_code": election.kind.replace("-", "_"),
+            },
+        )
+        self.ledger.upsert_current(
+            "election_current",
+            entity_id,
+            public_id,
+            election.state_code,
+            {
+                "name": {"en": election.name_en},
+                "authority_code": election.authority,
+                "election_type_code": election.kind.replace("-", "_"),
+                "election_year": election.year,
+                "count_on": election.result_on,
+            },
+            {},
+        )
+        return entity_id, public_id
+
+    def legislature(self, election: ElectionRef) -> UUID | None:
+        if election.term_label is None:
+            return None
+        body_state = "in" if election.body_code == "lok_sabha" else STATE
+        body_place = ids.state(body_state)
+        public_id = ids.legislature_term(body_place, election.body_code, str(election.year))
+        entity_id = self.ledger.entity(public_id, "legislature_term", body_state)
+        self.ledger.identity(
+            "legislature_term",
+            entity_id,
+            {
+                "state_code": body_state,
+                "body_code": election.body_code,
+                "body_place_id": self._state_id(body_state),
+                "term_key": str(election.year),
+            },
+        )
+        return entity_id
+
+    def _officials(self) -> None:
+        batch = self.batch
+        first_cite: dict[str, Cite] = {}
+        for c in batch.candidates:
+            first_cite.setdefault(c.election_key, c.votes_cite)
+        # Seat names as printed in the earliest result document that covers the seat.
+        seat_cite: dict[tuple[str, int], tuple[date, Cite]] = {}
+        for c in batch.candidates:
+            election = ELECTIONS[c.election_key]
+            key = (election.seat_type, c.seat_number)
+            if key not in seat_cite or election.result_on < seat_cite[key][0]:
+                seat_cite[key] = (election.result_on, c.votes_cite)
+        # Lok Sabha seat first: Assembly seats point at it.
+        for (seat_type, number), (when, cite) in sorted(
+            seat_cite.items(), key=lambda i: i[0][0] != "pc"
+        ):
+            self.seat(seat_type, number, cite, when)
+
+        winners: dict[tuple[str, int], tuple[UUID, str, Candidate]] = {}
+        names_seen: dict[str, list[str]] = defaultdict(list)
+        by_contest: dict[tuple[str, int], list[Candidate]] = defaultdict(list)
+        for c in batch.candidates:
+            by_contest[(c.election_key, c.seat_number)].append(c)
+
+        for (election_key, number), rows in sorted(by_contest.items()):
+            election = ELECTIONS[election_key]
+            election_id, election_public = self.election(election, first_cite[election_key])
+            seat_public = ids.constituency(
+                STATE,
+                election.seat_type,
+                PC_DELIMITATION if election.seat_type == "pc" else AC_DELIMITATION,
+                number,
+            )
+            seat_id = self.ledger.entity(seat_public, "constituency", STATE)
+            contest_public = ids.contest(election_public, seat_public)
+            contest_id = self.ledger.entity(contest_public, "contest", STATE)
+            self.ledger.identity(
+                "contest",
+                contest_id,
+                {
+                    "state_code": STATE,
+                    "election_id": election_id,
+                    "seat_id": seat_id,
+                },
+            )
+            for c in rows:
+                if c.is_nota:
+                    self._claims(
+                        contest_id,
+                        STATE,
+                        {"nota_votes": c.votes_total},
+                        election.result_on,
+                        c.votes_cite,
+                        seat_id,
+                    )
+                    continue
+                person_id, person_public = self.candidate_person(election, c, contest_public)
+                names_seen[text.normalise_key(text.person_name(c.name))].append(
+                    f"{election.name_en}, {election.seat_type.upper()} {number}"
+                )
+                candidacy_public = ids.candidacy(contest_public, person_public)
+                candidacy_id = self.ledger.entity(candidacy_public, "candidacy", STATE)
+                self.ledger.identity(
+                    "candidacy",
+                    candidacy_id,
+                    {
+                        "state_code": STATE,
+                        "contest_id": contest_id,
+                        "person_id": person_id,
+                    },
+                )
+                party = self.party(c.party, c.profile_cite, election.result_on)
+                self._claims(
+                    candidacy_id,
+                    STATE,
+                    {
+                        "votes_evm": c.votes_evm,
+                        "votes_postal": c.votes_postal,
+                        "votes_total": c.votes_total,
+                        "result": "won" if c.won else None,
+                    },
+                    election.result_on,
+                    c.votes_cite,
+                    seat_id,
+                )
+                self._claims(
+                    candidacy_id,
+                    STATE,
+                    {
+                        "name_on_ballot": c.name,
+                        "party_id": party[1] if party else "independent",
+                        "symbol.en": c.symbol,
+                        "age_at_election": c.age,
+                        "category": text.code(c.category) if c.category else None,
+                    },
+                    election.result_on,
+                    c.profile_cite,
+                    seat_id,
+                )
+                self._claims(
+                    person_id,
+                    STATE,
+                    {
+                        "name.en": text.person_name(c.name),
+                        "name.ml": c.name_ml,
+                        "gender_code": text.code(c.gender) if c.gender else None,
+                    },
+                    election.result_on,
+                    c.profile_cite,
+                )
+                self.person_projection(person_id, person_public)
+                if c.won:
+                    winners[(election_key, number)] = (person_id, person_public, c)
+            for totals in batch.contest_totals:
+                if (totals.election_key, totals.seat_number) == (election_key, number):
+                    self._claims(
+                        contest_id,
+                        STATE,
+                        dict(totals.values),
+                        election.result_on,
+                        totals.cite,
+                        seat_id,
+                    )
+
+        sitting = {(m.election_key, m.seat_number): m for m in batch.sitting}
+        for (election_key, number), (person_id, person_public, c) in sorted(winners.items()):
+            election = ELECTIONS[election_key]
+            member = sitting.get((election_key, number))
+            self._office_from_election(election, number, person_id, person_public, c, member)
+        for name, places in sorted(names_seen.items()):
+            if len(places) > 1:
+                self.report.possible_same_person.append(f"{name}: {'; '.join(places)}")
+
+    def _office_from_election(
+        self,
+        election: ElectionRef,
+        number: int,
+        person_id: UUID,
+        person_public: str,
+        c: Candidate,
+        member: Any,
+    ) -> None:
+        seat_public = ids.constituency(STATE, election.seat_type, AC_DELIMITATION, number)
+        seat_id = self.ledger.entity(seat_public, "constituency", STATE)
+        role = "mla" if election.seat_type == "ac" else "mp"
+        post_public = ids.post(seat_public, role)
+        post_id = self.ledger.entity(post_public, "post", STATE)
+        self.ledger.identity(
+            "post",
+            post_id,
+            {
+                "state_code": STATE,
+                "place_id": seat_id,
+                "role_code": role,
+            },
+        )
+        term_public = ids.office_term(post_public, str(election.year))
+        term_id = self.ledger.entity(term_public, "office_term", STATE)
+        self.ledger.identity(
+            "office_term",
+            term_id,
+            {
+                "state_code": STATE,
+                "post_id": post_id,
+                "person_id": person_id,
+                "term_key": str(election.year),
+            },
+        )
+        party = self.party(c.party, c.profile_cite, election.result_on)
+        refs = self._claims(
+            term_id,
+            STATE,
+            {
+                "person_id": person_public,
+                "party_id": party[1] if party else "independent",
+                "start_kind_code": "elected",
+            },
+            election.result_on,
+            c.votes_cite,
+            seat_id,
+        )
+        columns: dict[str, Any] = {
+            "post_id": post_id,
+            "person_id": person_id,
+            "place_id": seat_id,
+            "party_id": party[0] if party else None,
+            "start_kind_code": "elected",
+            "legislature_term_id": self.legislature(election),
+        }
+        if member is not None:
+            # The official roster (niyamasabha.org / sansad.in) names the sitting member.
+            refs |= self._claims(
+                term_id,
+                STATE,
+                {
+                    "start_on": member.term_start.isoformat() if member.term_start else None,
+                    "portfolio.en": member.portfolio,
+                },
+                member.term_start or election.result_on,
+                member.roster_cite,
+                seat_id,
+            )
+            self._claims(
+                person_id,
+                STATE,
+                {
+                    "name.en": member.name,
+                    "name.ml": member.name_ml,
+                },
+                member.term_start or election.result_on,
+                member.roster_cite,
+            )
+            self.person_projection(person_id, person_public)
+            columns["start_on"] = member.term_start
+            columns["portfolio"] = {"en": member.portfolio} if member.portfolio else None
+        self.ledger.upsert_current(
+            "office_term_current",
+            term_id,
+            term_public,
+            STATE,
+            columns,
+            {
+                "person": refs.get("person_id"),
+                "party": refs.get("party_id"),
+                "start_on": refs.get("start_on"),
+                "portfolio": refs.get("portfolio.en"),
+            },
+        )
+
+    # ------------------------------------------------------------ ward members
+
+    def _ward_members(self) -> None:
+        bodies: dict[str, tuple[UUID, str]] = {}
+        councils: dict[str, UUID] = {}
+        for m in self.batch.ward_members:
+            if m.body.name_en not in bodies:
+                bodies[m.body.name_en] = self.local_body(m.body, m.cite)
+                body_id, body_public = bodies[m.body.name_en]
+                council_public = ids.legislature_term(body_public, "local_council", COUNCIL_TERM)
+                council_id = self.ledger.entity(council_public, "legislature_term", STATE)
+                self.ledger.identity(
+                    "legislature_term",
+                    council_id,
+                    {
+                        "state_code": STATE,
+                        "body_code": "local_council",
+                        "body_place_id": body_id,
+                        "term_key": COUNCIL_TERM,
+                    },
+                )
+                councils[m.body.name_en] = council_id
+            body_id, body_public = bodies[m.body.name_en]
+            ward_id, ward_public = self.ward(body_id, body_public, m.body, m.ward_number, m.cite)
+
+            person_id = self.ledger.find_external(STATE, "sec_kerala_member", m.sec_member_key)
+            if person_id is None:
+                person_id, person_public = self.ledger.mint_person(STATE)
+                self.ledger.external_id(person_id, STATE, "sec_kerala_member", m.sec_member_key)
+            else:
+                row = self.ledger.fetch_required(
+                    "SELECT public_id FROM entity WHERE id = %s", (person_id,)
+                )
+                person_public = str(row[0])
+            # The SEC page shows the member as elected now; the council's start date is not
+            # in the workbook, so values are dated from the day we first recorded them.
+            self._claims(
+                person_id, STATE, {"name.en": m.name, "name.ml": m.name_ml}, self.today, m.cite
+            )
+            self.person_projection(person_id, person_public)
+            party = self.party(m.party, m.cite, self.today)
+            ward_role = "councillor" if m.body.type_code in ("mty", "mcorp") else "ward_member"
+            self._term(
+                ward_id,
+                ward_public,
+                ward_role,
+                person_id,
+                person_public,
+                party,
+                councils[m.body.name_en],
+                m.cite,
+                ward_id,
+                {"age_at_election": m.age},
+            )
+            if m.post not in WARD_POSTS:
+                role = BODY_POSTS.get(m.post) or text.code(m.post)
+                self._term(
+                    body_id,
+                    body_public,
+                    role,
+                    person_id,
+                    person_public,
+                    party,
+                    councils[m.body.name_en],
+                    m.cite,
+                    ward_id,
+                    {},
+                )
+
+    def _term(
+        self,
+        place_id: UUID,
+        place_public: str,
+        role: str,
+        person_id: UUID,
+        person_public: str,
+        party: tuple[UUID, str] | None,
+        council_id: UUID,
+        cite: Cite,
+        scope: UUID,
+        extra: dict[str, Any],
+    ) -> None:
+        post_public = ids.post(place_public, role)
+        post_id = self.ledger.entity(post_public, "post", STATE)
+        self.ledger.identity(
+            "post",
+            post_id,
+            {
+                "state_code": STATE,
+                "place_id": place_id,
+                "role_code": role,
+            },
+        )
+        term_public = ids.office_term(post_public, COUNCIL_TERM)
+        term_id = self.ledger.entity(term_public, "office_term", STATE)
+        self.ledger.identity(
+            "office_term",
+            term_id,
+            {
+                "state_code": STATE,
+                "post_id": post_id,
+                "person_id": person_id,
+                "term_key": COUNCIL_TERM,
+            },
+        )
+        refs = self._claims(
+            term_id,
+            STATE,
+            {
+                "person_id": person_public,
+                "party_id": party[1] if party else "independent",
+                "start_kind_code": "elected",
+                **extra,
+            },
+            self.today,
+            cite,
+            scope,
+        )
+        self.ledger.upsert_current(
+            "office_term_current",
+            term_id,
+            term_public,
+            STATE,
+            {
+                "post_id": post_id,
+                "person_id": person_id,
+                "place_id": place_id,
+                "party_id": party[0] if party else None,
+                "start_kind_code": "elected",
+                "legislature_term_id": council_id,
+            },
+            {"person": refs.get("person_id"), "party": refs.get("party_id")},
+        )
+
+
+def _lgd_source(body: LocalBodyRef) -> SourceDef:
+    reference = local_body_reference_row(body.name_en)
+    url = reference["lgd_code_source"]
+    official = "secc.gov.in" in url
+    return SourceDef(
+        f"lgd-{body.lgd_code}",
+        f"LGD local body code for {body.name_en}",
+        "Government of India (SECC report)" if official else "Wikidata",
+        url,
+        "reference_listing",
+        source_kind_code="official_document" if official else "community_data",
+    )
+
+
+def local_body_reference_row(name: str) -> dict[str, str]:
+    import csv
+
+    from pap.ingest.workbooks import REFERENCE_DIR
+
+    with (REFERENCE_DIR / "kl_ernakulam_local_bodies.csv").open(encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            if row["name_en"] == name:
+                return row
+    raise KeyError(name)
+
+
+__all__ = ["Importer", "Report", "local_body_reference"]
