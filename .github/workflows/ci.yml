@@ -125,6 +125,11 @@ jobs:
       - name: Models match the database
         run: uv run python database/tools/check_models.py
 
+      - name: Seed the service accounts, roles and states the tests need
+        run: |
+          /usr/lib/postgresql/16/bin/psql -X -v ON_ERROR_STOP=1 -q \
+            -d pap_from_alters -f database/seeds/bootstrap.sql
+
       - name: Unit tests
         run: uv run pytest
 

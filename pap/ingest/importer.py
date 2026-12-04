@@ -43,6 +43,8 @@ PC_DELIMITATION = 2008
 AC_DELIMITATION = 2008
 WARD_DELIMITATION = 2025
 COUNCIL_TERM = "2025-2030"
+# Years of slack when comparing a candidate's age at two elections (ages are rounded).
+AGE_TOLERANCE = 2
 PILOT_PC = 12
 
 Refs = dict[str, Any]
@@ -69,6 +71,8 @@ class Importer:
         self.photos = photos or {}
         self.media_dir = media_dir
         self.sitting_people: dict[UUID, tuple[str, str]] = {}
+        # Candidates seen in this batch by normalised name: (person, public id, year, age).
+        self._candidates_by_name: dict[str, list[tuple[UUID, str, int, int | None]]] = {}
         self.today = today or date.today()
         self.sources: dict[str, SourceRow] = {}
         self.report = Report(notes=list(batch.notes))
@@ -315,11 +319,63 @@ class Importer:
     def candidate_person(
         self, election: ElectionRef, candidate: Candidate, contest_public: str
     ) -> tuple[UUID, str]:
-        key = f"{election.seat_type}-{candidate.seat_number}:{text.normalise_key(candidate.name)}"
-        found = self.ledger.find_external(STATE, "eci_result_row", key, scope=contest_public)
+        person_id, public_id = self._match_candidate(election, candidate, contest_public)
+        name_key = text.normalise_key(text.person_name(candidate.name))
+        self._candidates_by_name.setdefault(name_key, []).append(
+            (person_id, public_id, election.year, candidate.age)
+        )
+        return person_id, public_id
+
+    def _public_id(self, entity_id: UUID) -> str:
+        row = self.ledger.fetch_required("SELECT public_id FROM entity WHERE id = %s", (entity_id,))
+        return str(row[0])
+
+    def _match_candidate(
+        self, election: ElectionRef, candidate: Candidate, contest_public: str
+    ) -> tuple[UUID, str]:
+        """The person a result row belongs to: an existing one, or a newly minted one.
+
+        Rule 3 (one row per real person) and the matching rule: the same name, an age that
+        fits the years between the elections, and the same district (every seat loaded is
+        in Ernakulam district). Father's name is not in the workbook. Anything weaker is
+        left unmerged and goes to the report of possible duplicates.
+        """
+        seat = f"{election.seat_type}-{candidate.seat_number}"
+        name_key = text.normalise_key(text.person_name(candidate.name))
+        # Ballot names carry titles that differ between elections ("Adv.v.d.satheesan" in
+        # 2026, "V.D. SATHEESAN" in 2021), so the key drops them. Rows loaded before that
+        # change were keyed on the raw ballot name: look for those in this contest too.
+        key = f"{seat}:{name_key}"
+        raw_key = f"{seat}:{text.normalise_key(candidate.name)}"
+        found = self.ledger.find_external(
+            STATE, "eci_result_row", key, scope=contest_public
+        ) or self.ledger.find_external(STATE, "eci_result_row", raw_key, scope=contest_public)
         if found:
-            row = self.ledger.fetch_required("SELECT public_id FROM entity WHERE id = %s", (found,))
-            return found, str(row[0])
+            return found, self._public_id(found)
+
+        # 1. The same name in the same seat at another election. If several rows already
+        #    hold the key we cannot tell which is right, so a new row is minted.
+        earlier = self.ledger.find_external_everywhere(STATE, "eci_result_row", key)
+        if len(earlier) == 1:
+            self.ledger.external_id(earlier[0], STATE, "eci_result_row", key, scope=contest_public)
+            return earlier[0], self._public_id(earlier[0])
+
+        # 2. A full name (two words or more) seen earlier in this batch in another seat, with
+        #    ages that fit the years between the two elections (within 2).
+        if candidate.age is not None and len(name_key.split()) >= 2:
+            fits = [
+                (pid, pub)
+                for pid, pub, year, age in self._candidates_by_name.get(name_key, [])
+                if age is not None
+                and abs((candidate.age - age) - (election.year - year)) <= AGE_TOLERANCE
+            ]
+            if len({pid for pid, _ in fits}) == 1:
+                person_id, public_id = fits[0]
+                self.ledger.external_id(
+                    person_id, STATE, "eci_result_row", key, scope=contest_public
+                )
+                return person_id, public_id
+
         person_id, public_id = self.ledger.mint_person(STATE)
         self.ledger.external_id(person_id, STATE, "eci_result_row", key, scope=contest_public)
         return person_id, public_id
@@ -395,6 +451,7 @@ class Importer:
 
         winners: dict[tuple[str, int], tuple[UUID, str, Candidate]] = {}
         names_seen: dict[str, list[str]] = defaultdict(list)
+        people_by_name: dict[str, set[UUID]] = defaultdict(set)
         by_contest: dict[tuple[str, int], list[Candidate]] = defaultdict(list)
         for c in batch.candidates:
             by_contest[(c.election_key, c.seat_number)].append(c)
@@ -432,6 +489,7 @@ class Importer:
                     )
                     continue
                 person_id, person_public = self.candidate_person(election, c, contest_public)
+                people_by_name[text.normalise_key(text.person_name(c.name))].add(person_id)
                 names_seen[text.normalise_key(text.person_name(c.name))].append(
                     f"{election.name_en}, {election.seat_type.upper()} {number}"
                 )
@@ -505,7 +563,7 @@ class Importer:
             member = sitting.get((election_key, number))
             self._office_from_election(election, number, person_id, person_public, c, member)
         for name, places in sorted(names_seen.items()):
-            if len(places) > 1:
+            if len(people_by_name[name]) > 1:  # same name, still more than one person
                 self.report.possible_same_person.append(f"{name}: {'; '.join(places)}")
 
     def _office_from_election(

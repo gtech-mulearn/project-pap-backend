@@ -123,6 +123,15 @@ class Ledger:
         )
         return UUID(str(row[0])) if row else None
 
+    def find_external_everywhere(self, state_code: str, system: str, key: str) -> list[UUID]:
+        """Every distinct entity holding this key in any scope (empty, one, or several)."""
+        self.cursor.execute(
+            "SELECT DISTINCT entity_id FROM external_id "
+            "WHERE state_code = %s AND system_code = %s AND external_key = %s",
+            (state_code, system, key),
+        )
+        return [UUID(str(row[0])) for row in self.cursor.fetchall()]
+
     def mint_person(self, state_code: str) -> tuple[UUID, str]:
         row = self.fetch_required("SELECT pap_uuidv7()")
         public_id = ids.person(str(row[0]))
