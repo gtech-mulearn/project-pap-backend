@@ -1,0 +1,78 @@
+"""The public change log: every published claim, with the value it replaced.
+
+Replaces the old change_log SQL view. Newest last, in the order the claims were recorded.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from typing import Any
+from uuid import UUID
+
+from django.db.models import QuerySet
+
+from pap.db.models import Claim, SourceCurrent
+from pap.util.response import bad_request
+
+SINCE_LENGTH = len("YYYY-MM-DD")
+
+
+@dataclass(frozen=True)
+class Change:
+    """One published claim and the claim it superseded."""
+
+    id: str
+    type: str
+    field: str
+    old_value: Any
+    new_value: Any
+    claim_id: UUID
+    reason: Any
+    valid_from: date
+    changed_at: datetime
+    source: str | None
+
+
+def parse_since(since: str | None) -> datetime | None:
+    """Midnight (UTC) of the day in ?since= (a date or a timestamp), or a 400."""
+    if not since:
+        return None
+    try:
+        day = date.fromisoformat(since[:SINCE_LENGTH])
+    except ValueError as exc:
+        raise bad_request("since must be a date (YYYY-MM-DD) or timestamp") from exc
+    return datetime(day.year, day.month, day.day, tzinfo=UTC)
+
+
+def change_queryset(since: datetime | None) -> QuerySet[Claim]:
+    claims = Claim.objects.filter(publishable=True).select_related("entity")
+    if since is not None:
+        claims = claims.filter(created_at__gte=since)
+    return claims.order_by("created_at", "id")
+
+
+def changes(since: str | None, limit: int) -> list[Change]:
+    claims = list(change_queryset(parse_since(since))[:limit])
+    old_ids = [c.supersedes_claim_id for c in claims if c.supersedes_claim_id]
+    old_values = dict(Claim.objects.filter(id__in=old_ids).values_list("id", "value"))
+    hash12 = dict(
+        SourceCurrent.objects.filter(
+            entity_id__in={c.source_record_id for c in claims}
+        ).values_list("entity_id", "hash12")
+    )
+    return [
+        Change(
+            id=c.entity.public_id,
+            type=c.entity.entity_type_code,
+            field=c.field_key,
+            old_value=old_values.get(c.supersedes_claim_id) if c.supersedes_claim_id else None,
+            new_value=c.value,
+            claim_id=c.id,
+            reason=c.supersession_reason,
+            valid_from=c.valid_from,
+            changed_at=c.created_at,
+            source=hash12.get(c.source_record_id),
+        )
+        for c in claims
+    ]

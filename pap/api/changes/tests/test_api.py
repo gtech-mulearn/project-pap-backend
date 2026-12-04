@@ -1,0 +1,79 @@
+"""The public change log."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any
+
+import pytest
+from django.test import Client
+
+from pap.api.works.tests.seed import Seed
+
+pytestmark = [pytest.mark.db, pytest.mark.django_db]
+
+
+@pytest.fixture
+def seed() -> Seed:
+    return Seed()
+
+
+def call(client: Client, **params: Any) -> Any:
+    return client.get("/api/v1/changes", params)
+
+
+def rows_of(client: Client, work_id: str) -> list[dict[str, Any]]:
+    data: list[dict[str, Any]] = call(client).json()["data"]
+    return [r for r in data if r["id"] == work_id]
+
+
+def test_empty_state(client: Client, seed: Seed) -> None:
+    body = call(client).json()
+    assert body["data"] == [] and body["meta"]["limit"] == 50 and body["meta"]["total"] == 0
+
+
+def test_a_new_claim_is_listed_with_its_source(client: Client, seed: Seed) -> None:
+    work = seed.work("w1")
+    rows = rows_of(client, work.public_id)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["type"] == "work" and row["field"] == "title.en"
+    assert row["new_value"] == "Work w1" and row["old_value"] is None
+    assert row["source"] == seed.source.hash12
+    assert row["reason"] is None
+    assert row["claim_id"] and row["changed_at"] and row["valid_from"] == "2020-01-01"
+
+
+def test_a_correction_shows_the_value_it_replaced(client: Client, seed: Seed) -> None:
+    work = seed.work("w1")
+    seed.claims(work, {"title.en": "Work w1, revised"}, valid_from=date(2025, 1, 1))
+    rows = rows_of(client, work.public_id)
+    assert [(r["old_value"], r["new_value"]) for r in rows] == [
+        (None, "Work w1"),
+        ("Work w1", "Work w1, revised"),
+    ]
+    assert rows[1]["reason"] == {"en": "A newer source record gives a new value."}
+
+
+def test_oldest_first_and_limit(client: Client, seed: Seed) -> None:
+    seed.work("a")
+    seed.work("b")
+    stamps = [r["changed_at"] for r in call(client).json()["data"]]
+    assert len(stamps) >= 2 and stamps == sorted(stamps)
+    assert len(call(client, limit=1).json()["data"]) == 1
+
+
+def test_since(client: Client, seed: Seed) -> None:
+    seed.work("a")
+    today = date.today()
+    assert call(client, since=today.isoformat()).json()["data"]
+    assert call(client, since=f"{today.isoformat()}T10:00:00Z").json()["data"]
+    assert call(client, since=(today + timedelta(days=2)).isoformat()).json()["data"] == []
+
+
+def test_bad_parameters(client: Client, seed: Seed) -> None:
+    assert call(client, since="yesterday").status_code == 400
+    assert call(client, since="2026-13-45").status_code == 400
+    assert call(client, limit=0).status_code == 400
+    assert call(client, limit=101).status_code == 400
+    assert call(client, lang="fr").status_code == 400
