@@ -7,8 +7,8 @@
 | 2 Store each document once | Files are keyed by SHA-256; `pap-src:sha256:<hash>`. Same hash = same record. |
 | 3 One record per real thing | Identity tables hold only IDs; descriptive values are claims. Only the importer mints IDs. |
 | 4 Borrow official identifiers | ECI/LGD/SEC/Wikidata IDs live in `crosswalk` as join keys, never as our primary keys. |
-| 5 Store raw values, derive the rest | No stored totals, shares or counts. They are SQL views in `database/objects/views/`. |
-| 6 Status is computed | No writable status column, form field or API. Status comes from `rules` views only. |
+| 5 Store raw values, derive the rest | No stored totals, shares or counts. They are computed when asked, in Python over the ORM (`pap/api/<topic>/helpers.py`). |
+| 6 Status is computed | No writable status column, form field or API. Status comes from the pure functions in `pap/api/works/helpers.py` and `pap/api/promises/helpers.py` only. |
 | 7 Time is part of every fact | `valid_from`/`valid_to` + `recorded_at`. No UPDATE/DELETE on claims (trigger-enforced); supersede instead. |
 | 8 Many languages, one record | Text is a `{bcp47: text}` JSON map (`en`, `ml` required in Kerala), never a second row. |
 | 9 Same template for every party | No party-specific branches, scores, rankings or adjectives. Lists sort alphabetically. |
@@ -16,7 +16,7 @@
 
 ## Python
 - Python 3.12, fully typed (`mypy --strict`), formatted and linted by ruff (line length 100).
-- App layout: `models.py` (managed = False), `services.py` (business logic: views, tasks and admin call services, never the ORM directly for writes), `selectors.py` (reads), `tasks.py`, `admin.py`, `serializers.py`/`views.py`, `tests/`.
+- App layout: `pap/db/` holds the ORM models (managed = False, one file per topic). Each API topic is a folder `pap/api/<topic>/` with `urls.py`, `views.py` (DRF class-based generic views + mixins), `serializers.py`, `helpers.py` (ORM reads, status and total rules) and `tests/`. Shared mixins, paging and facts are in `pap/api/common/`. Writes go through services (`tasks.py`, importer), never straight from a view. See `pap/api/README.md`.
 - No migrations folders and no SQL inside apps: all SQL lives in `database/`.
 - Parameterised SQL only. Never build SQL from user input; use `psycopg.sql.Identifier` for names.
 - Settings and secrets come from env vars via `config/settings/base.py:env()`. Never hard-code secrets.
