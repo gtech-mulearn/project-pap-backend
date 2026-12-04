@@ -123,6 +123,32 @@ def test_person_and_record(client: Client, loaded: None) -> None:
     assert record["is_archived"] is False and record["used_by"]
 
 
+def test_person_portrait_link(client: Client, tmp_path: Path, settings: Any) -> None:
+    officials = factories.write(tmp_path / "officials.xlsx", factories.officials_rows())
+    field = factories.write(tmp_path / "field.xlsx", factories.field_rows())
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    (photos / "Test Person One.jpg").write_bytes(b"fake jpeg bytes for the test")
+    media = tmp_path / "media"
+    call_command("load_workbook", str(officials), str(field), photos=photos, media_dir=media)
+    stored = [p.name for p in media.iterdir()]
+    assert len(stored) == 1 and stored[0].endswith(".jpg")
+    assert _count("entity_image") == 1
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT publishable, licence_code FROM source_record WHERE record_type_code = 'photo'"
+        )
+        assert cursor.fetchone() == (False, "unknown")
+    settings.MEDIA_BASE_URL = "https://media.example.test"
+    mla = get(client, "people", level="mla")["data"][0]
+    expected = f"https://media.example.test/{stored[0]}"
+    assert mla["person"]["photo"] == expected
+    assert get(client, f"people/{mla['person']['id']}")["data"]["photo"] == expected
+    settings.MEDIA_BASE_URL = ""
+    cache.clear()
+    assert get(client, f"people/{mla['person']['id']}")["data"]["photo"] is None
+
+
 def test_works_and_promises_empty_states(client: Client, loaded: None) -> None:
     assert get(client, "works", place=AC77)["meta"]["total"] == 0
     assert get(client, "promises", place=AC77)["meta"]["total"] == 0

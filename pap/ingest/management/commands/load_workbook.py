@@ -18,6 +18,7 @@ from django.db import connection, transaction
 
 from pap.ingest.importer import Importer
 from pap.ingest.ledger import Ledger
+from pap.ingest.photos import PhotoFile, read_photos
 from pap.ingest.workbooks import read_workbook
 
 MAX_LISTED_ERRORS = 50
@@ -29,8 +30,28 @@ class Command(BaseCommand):
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("files", nargs="+", type=Path)
         parser.add_argument("--check", action="store_true", help="check only; write nothing")
+        parser.add_argument(
+            "--photos", type=Path, help="folder of portrait images named for the people they show"
+        )
+        parser.add_argument(
+            "--media-dir",
+            type=Path,
+            help="folder the images are copied into (served as the public media site)",
+        )
 
     def handle(self, *args: Any, **options: Any) -> None:
+        photo_files: dict[str, PhotoFile] = {}
+        if options["photos"]:
+            if not options["photos"].is_dir():
+                raise CommandError(f"{options['photos']}: folder not found")
+            photo_files, problems = read_photos(options["photos"])
+            if problems:
+                for line in problems:
+                    self.stderr.write(f"  {line}")
+                raise CommandError("photo folder rejected; nothing was written")
+            if not options["check"] and not options["media_dir"]:
+                raise CommandError("--photos needs --media-dir")
+            self.stdout.write(f"{len(photo_files)} photo files read")
         batches = []
         for path in options["files"]:
             if not path.is_file():
@@ -59,7 +80,12 @@ class Command(BaseCommand):
         for batch in batches:
             with transaction.atomic(), connection.cursor() as cursor:
                 raw = connection.connection
-                report = Importer(Ledger(cursor, raw), batch).run()
+                report = Importer(
+                    Ledger(cursor, raw),
+                    batch,
+                    photos=photo_files,
+                    media_dir=options["media_dir"],
+                ).run()
             self.stdout.write(self.style.SUCCESS(f"{batch.path.name}: loaded"))
             for key, value in sorted(report.stats.items()):
                 self.stdout.write(f"  {key}: {value}")

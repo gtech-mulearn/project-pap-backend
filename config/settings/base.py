@@ -38,6 +38,9 @@ ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
 # means every value without a platform confirmation shows the "?". Never set it in production
 # unless the project lead has put the same statement in writing.
 INTERIM_VERIFIED_NOTE = env("PAP_INTERIM_VERIFIED_NOTE", "")
+# Public site that serves the portrait files (person_current.photo_file is the file name).
+# Empty means no portrait links are returned.
+MEDIA_BASE_URL = env("PAP_MEDIA_BASE_URL", "").rstrip("/")
 
 PAP_APPS = [
     "pap.common",

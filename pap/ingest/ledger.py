@@ -183,6 +183,54 @@ class Ledger:
         )
         return SourceRow(entity_id, state_code, hash12, definition.source_kind_code)
 
+    def photo_source(self, photo: Any, title: str, state_code: str) -> UUID:
+        """A stored image file as a source record: licence unknown, not publishable."""
+        public_id = ids.source(photo.sha256)
+        entity_id = self.entity(public_id, "source_record", state_code)
+        self.cursor.execute(
+            "INSERT INTO source_record (id, state_code, sha256, archive_key, media_type, "
+            "size_bytes, record_type_code, title, licence_code, publishable, collected_at, "
+            "acquired_via_code) VALUES (%s, %s, %s, %s, %s, %s, 'photo', %s, 'unknown', "
+            "false, now(), 'collector_file') ON CONFLICT (id, state_code) DO NOTHING",
+            (
+                entity_id,
+                state_code,
+                bytes.fromhex(photo.sha256),
+                photo.archive_key,
+                photo.media_type,
+                photo.size_bytes,
+                _canonical({"en": title}),
+            ),
+        )
+        return entity_id
+
+    def set_person_photo(self, person_id: UUID, state_code: str, archive_key: str) -> None:
+        """Publish the portrait's media file name on the person (dev server, alter 0014)."""
+        self.cursor.execute(
+            "UPDATE person_current SET photo_file = %s WHERE entity_id = %s AND state_code = %s "
+            "AND photo_file IS DISTINCT FROM %s",
+            (archive_key, person_id, state_code, archive_key),
+        )
+
+    def entity_image(
+        self,
+        subject_id: UUID,
+        subject_public_id: str,
+        source_id: UUID,
+        state_code: str,
+        role_code: str,
+        image_key: str = "primary",
+    ) -> UUID:
+        public_id = ids.image(subject_public_id, role_code, image_key)
+        image_id = self.entity(public_id, "entity_image", state_code)
+        self.cursor.execute(
+            "INSERT INTO entity_image (id, state_code, subject_id, source_record_id, "
+            "image_role_code, image_key) VALUES (%s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (id) DO NOTHING",
+            (image_id, state_code, subject_id, source_id, role_code, image_key),
+        )
+        return image_id
+
     # ------------------------------------------------------------ claims
 
     def claim(

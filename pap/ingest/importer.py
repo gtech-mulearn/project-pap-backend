@@ -15,11 +15,13 @@ import json
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from pap.ingest import ids, text
+from pap.ingest import ids, photos, text
 from pap.ingest.ledger import Ledger, SourceRow
+from pap.ingest.photos import PhotoFile, find_photo
 from pap.ingest.workbooks import (
     AC_TO_PC,
     ASSEMBLY_SEATS,
@@ -54,9 +56,19 @@ class Report:
 
 
 class Importer:
-    def __init__(self, ledger: Ledger, batch: Batch, today: date | None = None) -> None:
+    def __init__(
+        self,
+        ledger: Ledger,
+        batch: Batch,
+        today: date | None = None,
+        photos: dict[str, PhotoFile] | None = None,
+        media_dir: Path | None = None,
+    ) -> None:
         self.ledger = ledger
         self.batch = batch
+        self.photos = photos or {}
+        self.media_dir = media_dir
+        self.sitting_people: dict[UUID, tuple[str, str]] = {}
         self.today = today or date.today()
         self.sources: dict[str, SourceRow] = {}
         self.report = Report(notes=list(batch.notes))
@@ -71,6 +83,8 @@ class Importer:
             self._officials()
         if self.batch.ward_members:
             self._ward_members()
+        if self.photos:
+            self._portraits()
         self.report.stats = dict(self.ledger.stats)
         return self.report
 
@@ -122,7 +136,9 @@ class Importer:
         parent = None
         if seat_type == "ac":
             parent = self.ledger.entity(
-                ids.constituency(STATE, "pc", PC_DELIMITATION, AC_TO_PC[number]), "constituency", STATE
+                ids.constituency(STATE, "pc", PC_DELIMITATION, AC_TO_PC[number]),
+                "constituency",
+                STATE,
             )
         self.ledger.upsert_current(
             "place_current",
@@ -572,6 +588,7 @@ class Importer:
                 member.roster_cite,
             )
             self.person_projection(person_id, person_public)
+            self.sitting_people[person_id] = (member.name, person_public)
             columns["start_on"] = member.term_start
             columns["portfolio"] = {"en": member.portfolio} if member.portfolio else None
         self.ledger.upsert_current(
@@ -587,6 +604,24 @@ class Importer:
                 "portfolio": refs.get("portfolio.en"),
             },
         )
+
+    def _portraits(self) -> None:
+        """Attach each supplied photo to the sitting member it is named for (unpublished)."""
+        used: set[str] = set()
+        for person_id, (name, person_public) in self.sitting_people.items():
+            photo = find_photo(self.photos, name)
+            if photo is None:
+                self.report.notes.append(f"no photo file for {name}")
+                continue
+            used.add(photo.sha256)
+            if self.media_dir is not None:
+                photos.store(photo, self.media_dir)
+            source_id = self.ledger.photo_source(photo, f"Portrait of {name}", STATE)
+            self.ledger.entity_image(person_id, person_public, source_id, STATE, "portrait")
+            self.ledger.set_person_photo(person_id, STATE, photo.archive_key)
+        for photo in self.photos.values():
+            if photo.sha256 not in used:
+                self.report.notes.append(f"photo file {photo.path.name} matched nobody")
 
     # ------------------------------------------------------------ ward members
 

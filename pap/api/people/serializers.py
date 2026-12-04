@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
 
@@ -11,6 +12,22 @@ from pap.api.common.record import check_summary, last_changed_at
 from pap.api.people import helpers
 from pap.api.people.holdings import Holding
 from pap.db.models import PartyCurrent, PersonCurrent, PlaceCurrent
+
+
+def person_ref(person: PersonCurrent, *, slug: bool = True) -> dict[str, Any]:
+    """A person as lists show them: id, name, optionally slug, and the portrait link."""
+    out: dict[str, Any] = {"id": person.public_id, "name": person.name}
+    if slug:
+        out["slug"] = person.slug
+    out["photo"] = photo_url(person)
+    return out
+
+
+def photo_url(person: PersonCurrent) -> str | None:
+    """Link to the portrait on the media site; none when no file or no media site is set."""
+    if not person.photo_file or not settings.MEDIA_BASE_URL:
+        return None
+    return f"{settings.MEDIA_BASE_URL}/{person.photo_file}"
 
 
 def party_value(party: PartyCurrent | None) -> dict[str, Any]:
@@ -69,7 +86,7 @@ class RepresentativeSerializer(serializers.Serializer):  # type: ignore[type-arg
     office_term_id = serializers.SerializerMethodField()
 
     def get_person(self, obj: Holding) -> dict[str, Any]:
-        return {"id": obj.person.public_id, "name": obj.person.name, "slug": obj.person.slug}
+        return person_ref(obj.person)
 
     def get_party(self, obj: Holding) -> Any:
         return self.context["facts"](party_value(obj.party), obj.fact_refs.get("party"))
@@ -99,7 +116,7 @@ class DirectoryHoldingSerializer(HoldingSerializer):
     local_body = serializers.SerializerMethodField()
 
     def get_person(self, obj: Holding) -> dict[str, Any]:
-        return {"id": obj.person.public_id, "name": obj.person.name, "slug": obj.person.slug}
+        return person_ref(obj.person)
 
     def get_local_body(self, obj: Holding) -> dict[str, Any] | None:
         try:
@@ -115,7 +132,7 @@ class PartyHolderSerializer(HoldingSerializer):
     person = serializers.SerializerMethodField()
 
     def get_person(self, obj: Holding) -> dict[str, Any]:
-        return {"id": obj.person.public_id, "name": obj.person.name}
+        return person_ref(obj.person, slug=False)
 
 
 class PersonElectionSerializer(serializers.Serializer):  # type: ignore[type-arg]
@@ -158,6 +175,7 @@ class PersonDetailSerializer(serializers.Serializer):  # type: ignore[type-arg]
     id = serializers.ReadOnlyField(source="public_id")
     name = serializers.SerializerMethodField()
     slug = serializers.ReadOnlyField()
+    photo = serializers.SerializerMethodField()
     gender = serializers.SerializerMethodField()
     offices = serializers.SerializerMethodField()
     elections = serializers.SerializerMethodField()
@@ -172,6 +190,9 @@ class PersonDetailSerializer(serializers.Serializer):  # type: ignore[type-arg]
             lang: self.context["facts"](text, refs.get(f"name_{lang}"))
             for lang, text in (obj.name or {}).items()
         }
+
+    def get_photo(self, obj: PersonCurrent) -> str | None:
+        return photo_url(obj)
 
     def get_gender(self, obj: PersonCurrent) -> Any:
         return self.context["facts"](obj.gender_code, (obj.fact_refs or {}).get("gender_code"))

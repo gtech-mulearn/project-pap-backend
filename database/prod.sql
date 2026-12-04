@@ -1926,6 +1926,7 @@ CREATE TABLE public.person_current (
     nationality_code text,
     languages_known text[],
     links jsonb,
+    photo_file text,
     CONSTRAINT person_current_gender_code_check CHECK ((gender_code ~ '^[a-z][a-z0-9_]*$'::text)),
     CONSTRAINT person_current_nationality_code_check CHECK ((nationality_code ~ '^[A-Z]{2}$'::text))
 )
@@ -1936,6 +1937,12 @@ PARTITION BY LIST (state_code);
 --
 
 COMMENT ON TABLE public.person_current IS 'Published projection: latest public version of each person.';
+
+--
+-- Name: COLUMN person_current.photo_file; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.person_current.photo_file IS 'File name of the portrait on the media site (<sha256>.<ext>). Set by the importer on the dev server before the photo permission (D1) is settled; leave empty to show no portrait.';
 
 --
 -- Name: person_link; Type: TABLE; Schema: public; Owner: -
@@ -9483,3 +9490,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0010', 'lin
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0011', 'public_read_grants', '717a5486f42443917a772aff09acfb3ef588a0739395474ee5147332f0ba5af4');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0012', 'report_intake_role', '56476da46c263082b0cb2b3458807bb2ac876a01e7d7f38858ae0b717e145f7d');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0013', 'simple_verification', '2ca4c5f04a63d4276ab0c3695ec4a5162c25255e42e2675290e551f1d7872f0d');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0014', 'person_photo_file', '2db1b03f4d818e00ebd15c1f2f507ba2526506b1dcdbf6681d04a9ed1a7f6ef6');

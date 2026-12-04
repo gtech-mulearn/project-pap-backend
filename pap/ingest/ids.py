@@ -70,3 +70,7 @@ def source(sha256_hex: str) -> str:
 def link_source(link_key_hex: str) -> str:
     """A source known only by its link (alter 0010)."""
     return f"pap-src:link:{link_key_hex}"
+
+
+def image(subject_public_id: str, role_code: str, image_key: str) -> str:
+    return f"pap-image:{subject_public_id}#{role_code}:{image_key}"

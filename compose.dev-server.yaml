@@ -36,6 +36,8 @@ services:
       POSTGRES_SSLROOTCERT: /run/pap/postgres-ca.pem
       # Interim: say who checked the data offline, so values show as verified. Empty = the "?".
       PAP_INTERIM_VERIFIED_NOTE: ${PAP_INTERIM_VERIFIED_NOTE:-}
+      # Public media site for portraits (empty = no portrait links in the API).
+      PAP_MEDIA_BASE_URL: ${PAP_MEDIA_BASE_URL:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

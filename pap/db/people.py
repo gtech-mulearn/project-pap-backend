@@ -10,6 +10,7 @@ class PersonCurrent(CurrentProjection):
     name = models.JSONField(null=True)
     slug = models.TextField(null=True)
     gender_code = models.TextField(null=True)
+    photo_file = models.TextField(null=True)
 
     class Meta(CurrentProjection.Meta):
         db_table = "person_current"

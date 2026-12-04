@@ -150,7 +150,16 @@ ASSEMBLY_SEATS = {
 }
 LOK_SABHA_SEATS = {11: "Chalakudy", 12: "Ernakulam", 13: "Idukki", 14: "Kottayam"}
 # Lok Sabha seat that each Assembly seat belongs to (2008 delimitation).
-AC_TO_PC = {74: 11, 75: 11, 76: 11, 84: 11, 85: 14, 86: 13, 87: 13, **{n: 12 for n in range(77, 84)}}
+AC_TO_PC = {
+    74: 11,
+    75: 11,
+    76: 11,
+    84: 11,
+    85: 14,
+    86: 13,
+    87: 13,
+    **dict.fromkeys(range(77, 84), 12),
+}
 
 WARD_POSTS = {"Ward Member": "ward_member", "Councillor": "councillor"}
 BODY_POSTS = {
