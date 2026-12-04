@@ -30,6 +30,7 @@ class RecordSerializer(serializers.Serializer):  # type: ignore[type-arg]
     official_reference = serializers.ReadOnlyField()
     document_on = serializers.ReadOnlyField()
     original_url = serializers.ReadOnlyField()
+    source_url = serializers.ReadOnlyField(source="original_url")  # the real link, up front
     page_count = serializers.ReadOnlyField()
     languages = serializers.ReadOnlyField(source="language_tags")
     licence = serializers.ReadOnlyField(source="licence_code")

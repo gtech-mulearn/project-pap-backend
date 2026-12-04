@@ -84,6 +84,7 @@ def test_contest_result(client: Client, loaded: None) -> None:
     assert first["votes"]["value"] == 600 and first["declared_winner"]["value"] is True
     assert first["vote_share_pct"] == 54.05  # 600 / (1100 + 10 NOTA)
     assert first["votes"]["verified"] is False  # one extraction: shows "?"
+    assert first["votes"]["source_url"].startswith("http")  # the real link of the source
     assert first["votes"]["source"] and first["votes"]["claim_id"]
     assert third["party"]["value"] == {"id": None, "independent": True}
 

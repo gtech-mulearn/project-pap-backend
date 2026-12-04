@@ -1,8 +1,9 @@
 """Source-backed values ("facts") and the published value of any record.
 
-A fact in a response is {"value": ..., "claim_id": ..., "verified": false, "source": "<hash12>"}.
-`verified: false` is the "?" on the site: one extraction, not yet confirmed by a second
-person. Text values are {bcp47: text} maps (rule 8).
+A fact in a response is {"value": ..., "claim_id": ..., "verified": false, "source": "<hash12>",
+"source_url": "<the official page it came from>"}. `verified: false` is the "?" on the site:
+one extraction, not yet confirmed by a second person. `source_url` is the real link of the
+source record (null if it has none), so "View source" can open the official page directly. Text values are {bcp47: text} maps (rule 8).
 
 Two things live here:
 
@@ -50,6 +51,7 @@ class Facts:
             "claim_id": ref.get("claim"),
             "verified": bool(ref.get("verified", False)),
             "source": ref.get("source"),
+            "source_url": None,
         }
         self._facts.append(fact)
         return fact
@@ -62,12 +64,24 @@ class Facts:
         return self(value, ref)
 
     def resolve(self) -> None:
+        self._add_source_links()
         pending = [f for f in self._facts if f["claim_id"] and not f["verified"]]
         confirmed = verified_claim_ids(f["claim_id"] for f in pending)
         for fact in pending:
             if str(fact["claim_id"]) in confirmed:
                 fact["verified"] = True
         self._facts = []
+
+    def _add_source_links(self) -> None:
+        """Fill in each fact's source_url from its source record (one query)."""
+        hashes = {f["source"] for f in self._facts if f["source"]}
+        if not hashes:
+            return
+        urls = dict(
+            SourceCurrent.objects.filter(hash12__in=hashes).values_list("hash12", "original_url")
+        )
+        for fact in self._facts:
+            fact["source_url"] = urls.get(fact["source"])
 
 
 @dataclass
