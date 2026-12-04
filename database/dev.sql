@@ -7,14 +7,21 @@
 --
 
 --
--- Login of the public read zone (created without login here; the database manager adds a
--- password on hosted databases). Its grants follow each object below.
+-- Logins of the database zones (grants follow each object below).
 --
 
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pap_read') THEN
         CREATE ROLE pap_read NOLOGIN;
+    END IF;
+END
+$$;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'report_intake') THEN
+        CREATE ROLE report_intake NOLOGIN;
     END IF;
 END
 $$;
@@ -9525,6 +9532,7 @@ ALTER TABLE ONLY public.work
 --
 
 GRANT USAGE ON SCHEMA public TO pap_read;
+GRANT USAGE ON SCHEMA public TO report_intake;
 
 --
 -- Name: TABLE affidavit_current; Type: ACL; Schema: public; Owner: -
@@ -9680,9 +9688,13 @@ GRANT SELECT ON TABLE public.entity TO pap_read;
 -- Name: COLUMN entity.id; Type: ACL; Schema: public; Owner: -
 --
 
+GRANT SELECT(id) ON TABLE public.entity TO report_intake;
+
 --
 -- Name: COLUMN entity.public_id; Type: ACL; Schema: public; Owner: -
 --
+
+GRANT SELECT(public_id) ON TABLE public.entity TO report_intake;
 
 --
 -- Name: TABLE evidence_link; Type: ACL; Schema: public; Owner: -
@@ -9796,6 +9808,8 @@ GRANT SELECT ON TABLE public.promise_place TO pap_read;
 -- Name: TABLE report; Type: ACL; Schema: public; Owner: -
 --
 
+GRANT SELECT,INSERT ON TABLE public.report TO report_intake;
+
 --
 -- Name: TABLE source_current; Type: ACL; Schema: public; Owner: -
 --
@@ -9824,9 +9838,13 @@ GRANT SELECT ON TABLE public.topic TO pap_read;
 -- Name: COLUMN "user".id; Type: ACL; Schema: public; Owner: -
 --
 
+GRANT SELECT(id) ON TABLE public."user" TO report_intake;
+
 --
 -- Name: COLUMN "user".service_key; Type: ACL; Schema: public; Owner: -
 --
+
+GRANT SELECT(service_key) ON TABLE public."user" TO report_intake;
 
 --
 -- Name: TABLE vocabulary_term; Type: ACL; Schema: public; Owner: -

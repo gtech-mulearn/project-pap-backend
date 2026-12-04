@@ -96,9 +96,7 @@ def keep_public_read_grants(dump: str) -> str:
     kept: list[str] = []
     for line in dump.split(chr(10)):
         if line.startswith(("GRANT ", "REVOKE ", "ALTER DEFAULT PRIVILEGES")):
-            if line.startswith("GRANT ") and re.search(
-                rf" TO ({'|'.join(GRANTED_ROLES)});$", line
-            ):
+            if line.startswith("GRANT ") and re.search(rf" TO ({'|'.join(GRANTED_ROLES)});$", line):
                 kept.append(line)
             continue
         kept.append(line)
