@@ -6,4 +6,5 @@ from django.urls import include, path
 app_name = "api"
 
 urlpatterns = [
+    path("", include("pap.api.elections.urls")),  # first: it owns places/{id}/elections
 ]
