@@ -1,0 +1,9 @@
+"""Routes of /api/v1/: one include per topic folder. Place IDs are OCD division IDs, which
+contain '/', so those routes are regular expressions (see each topic's urls.py)."""
+
+from django.urls import include, path
+
+app_name = "api"
+
+urlpatterns = [
+]

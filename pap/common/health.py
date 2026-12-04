@@ -11,13 +11,16 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import Any
 
 import redis
 from django.conf import settings
 from django.db import connection
-from django.http import HttpRequest, JsonResponse
-from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET
+from rest_framework.request import Request
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from pap.util.response import NO_STORE, unavailable
 
 logger = logging.getLogger(__name__)
 
@@ -53,17 +56,29 @@ def heartbeat_age_seconds() -> float | None:
     return time.time() - float(raw)
 
 
-@never_cache
-@require_GET
-def live(request: HttpRequest) -> JsonResponse:
-    return JsonResponse({"status": "ok"})
+class HealthView(APIView):
+    """Probes are never cached and need no sign-in; wrong methods get the standard 405."""
+
+    def finalize_response(
+        self, request: Request, response: Response, *args: Any, **kwargs: Any
+    ) -> Response:
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response["Cache-Control"] = NO_STORE
+        return response
 
 
-@never_cache
-@require_GET
-def ready(request: HttpRequest) -> JsonResponse:
-    healthy = check_database()
-    return JsonResponse(
-        {"status": "ok" if healthy else "unavailable", "checks": {"database": healthy}},
-        status=200 if healthy else 503,
-    )
+class LiveView(HealthView):
+    def get(self, request: Request) -> Response:
+        return Response({"status": "ok"})
+
+
+class ReadyView(HealthView):
+    def get(self, request: Request) -> Response:
+        checks = {"database": check_database()}
+        if not all(checks.values()):
+            raise unavailable("Not ready: a dependency is not answering.", {"checks": checks})
+        return Response({"status": "ok", "checks": checks})
+
+
+live = LiveView.as_view()
+ready = ReadyView.as_view()

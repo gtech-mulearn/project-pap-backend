@@ -9,28 +9,33 @@ from pap.common import health
 def test_live_needs_no_dependencies(client):
     response = client.get("/health/")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    body = response.json()
+    assert body["has_error"] is False and body["error"] is None
+    assert body["data"] == {"status": "ok"}
+    assert "no-cache" in response["Cache-Control"] or "no-store" in response["Cache-Control"]
 
 
 def test_live_rejects_post(client):
-    assert client.post("/health/").status_code == 405
+    response = client.post("/health/")
+    assert response.status_code == 405
+    assert response.json()["error"]["code"] == "method_not_allowed"
 
 
 def test_ready_reports_unavailable_without_leaking_details(client, monkeypatch):
     monkeypatch.setattr(health, "check_database", lambda: False)
     response = client.get("/health/ready/")
     assert response.status_code == 503
-    assert response.json() == {
-        "status": "unavailable",
-        "checks": {"database": False},
-    }
+    body = response.json()
+    assert body["has_error"] is True and body["data"] is None
+    assert body["error"]["code"] == "unavailable"
+    assert body["error"]["details"] == {"checks": {"database": False}}
 
 
 def test_ready_ok(client, monkeypatch):
     monkeypatch.setattr(health, "check_database", lambda: True)
     response = client.get("/health/ready/")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "checks": {"database": True}}
+    assert response.json()["data"] == {"status": "ok", "checks": {"database": True}}
 
 
 @pytest.mark.parametrize("url", ["/console/", "/admin/"])

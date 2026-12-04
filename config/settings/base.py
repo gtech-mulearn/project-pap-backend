@@ -36,6 +36,9 @@ ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
 
 PAP_APPS = [
     "pap.common",
+    "pap.db",
+    "pap.ingest",
+    "pap.api",
 ]
 
 INSTALLED_APPS = [
@@ -49,6 +52,8 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
+# A refused cross-site POST answers in the standard JSON shape, not Django's HTML page.
+CSRF_FAILURE_VIEW = "pap.util.response.handle_csrf_failure"
 
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
@@ -99,11 +104,16 @@ USE_TZ = True
 # ------------------------------------------------------------------ REST framework
 # The public API is read-only and keyless (doc 6).
 REST_FRAMEWORK = {
-    "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    # Every reply (data, errors, health probes) has the same eight keys: pap/util/response.py.
+    "DEFAULT_RENDERER_CLASSES": ["pap.util.response.ApiRenderer"],
+    "EXCEPTION_HANDLER": "pap.util.response.api_exception_handler",
+    "DEFAULT_PAGINATION_CLASS": "pap.api.common.pagination.ApiPagination",
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
     "DEFAULT_AUTHENTICATION_CLASSES": [],
     "UNAUTHENTICATED_USER": None,
+    "DEFAULT_THROTTLE_RATES": {"reports": "10/hour"},
+    "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }
 
 # ------------------------------------------------------------------ Redis / Celery
