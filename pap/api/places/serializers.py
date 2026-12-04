@@ -1,0 +1,195 @@
+"""Place payloads: the card (list item) and the full place page."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from django.core.exceptions import ObjectDoesNotExist
+from rest_framework import serializers
+
+from pap.api.common.constants import LEVEL_BY_ROLE, STRIP_LEVELS
+from pap.api.common.fields import FactField, FactTextField
+from pap.api.common.record import check_summary, last_changed_at
+from pap.api.funds.helpers import place_debt
+from pap.api.people.holdings import current_holding_rows
+from pap.api.people.serializers import RepresentativeSerializer, party_value
+from pap.api.places import helpers
+from pap.api.places.representatives import representatives_of
+from pap.api.promises.helpers import scope_promise_summary
+from pap.api.works.helpers import scope_work_summary
+from pap.db.models import PlaceCurrent
+
+
+def place_ref(place: PlaceCurrent | None, **extra: Any) -> dict[str, Any] | None:
+    if place is None:
+        return None
+    return {"id": place.public_id, "name": place.name, **extra}
+
+
+def _current(entity: Any) -> PlaceCurrent | None:
+    try:
+        return entity.place_current if entity is not None else None  # type: ignore[no-any-return]
+    except ObjectDoesNotExist:
+        return None
+
+
+class PlaceCardSerializer(serializers.Serializer):  # type: ignore[type-arg]
+    """A place in a list: name, kind, number and its official code (each sourced)."""
+
+    id = serializers.ReadOnlyField(source="public_id")
+    type = serializers.ReadOnlyField(source="place_type_code")
+    name = FactTextField("name")
+    slug = serializers.ReadOnlyField()
+    seat_type = serializers.ReadOnlyField(source="seat_type_code")
+    number = serializers.SerializerMethodField()
+    delimitation_year = serializers.ReadOnlyField()
+    local_body_type = serializers.ReadOnlyField(source="local_body_type_code")
+    lgd_code = FactField("lgd_code")
+
+    def get_number(self, obj: PlaceCurrent) -> int | None:
+        return obj.eci_number if obj.eci_number is not None else obj.ward_number
+
+
+class PlaceListSerializer(PlaceCardSerializer):
+    ward_count = serializers.SerializerMethodField()
+    local_body_count = serializers.SerializerMethodField()
+    local_body = serializers.SerializerMethodField()
+
+    def _counts(self, obj: PlaceCurrent) -> dict[str, Any]:
+        cache: dict[Any, dict[str, Any]] = self.context.setdefault("_counts", {})
+        if obj.entity_id not in cache:
+            cache[obj.entity_id] = helpers.scope_counts(obj)
+        return cache[obj.entity_id]
+
+    def get_ward_count(self, obj: PlaceCurrent) -> int:
+        return int(self._counts(obj)["ward_count"])
+
+    def get_local_body_count(self, obj: PlaceCurrent) -> int:
+        return int(self._counts(obj)["local_body_count"])
+
+    def get_local_body(self, obj: PlaceCurrent) -> dict[str, Any] | None:
+        return place_ref(_current(obj.local_body))
+
+
+class PlaceDetailSerializer(PlaceCardSerializer):
+    """The place page: header, counts, who represents it, and how well it is checked."""
+
+    local_body = serializers.SerializerMethodField()
+    lok_sabha_seat = serializers.SerializerMethodField()
+    assembly_seats = serializers.SerializerMethodField()
+    summary = serializers.SerializerMethodField()
+    representatives = serializers.SerializerMethodField()
+    updated_at = serializers.SerializerMethodField()
+    check = serializers.SerializerMethodField()
+
+    def get_local_body(self, obj: PlaceCurrent) -> dict[str, Any] | None:
+        body = _current(obj.local_body)
+        return place_ref(body, slug=body.slug) if body else None
+
+    def get_lok_sabha_seat(self, obj: PlaceCurrent) -> dict[str, Any] | None:
+        seat = helpers.lok_sabha_seat_of(obj)
+        return place_ref(seat, number=seat.eci_number) if seat else None
+
+    def get_assembly_seats(self, obj: PlaceCurrent) -> list[dict[str, Any]]:
+        return [
+            {"id": s.public_id, "name": s.name, "number": s.eci_number}
+            for s in helpers.assembly_seats_of(obj)
+        ]
+
+    def get_summary(self, obj: PlaceCurrent) -> dict[str, Any]:
+        counts = helpers.scope_counts(obj)
+        ids = counts["place_ids"]
+        works = scope_work_summary(ids)
+        promises = scope_promise_summary(ids)
+        strip_roles = [role for role, level in LEVEL_BY_ROLE.items() if level in STRIP_LEVELS]
+        people = (
+            current_holding_rows()
+            .filter(place_id__in=ids, post__post__role_code__in=strip_roles)
+            .count()
+        )
+        return {
+            "local_body_count": counts["local_body_count"],
+            "local_body_counts": counts["local_body_counts"],
+            "ward_count": counts["ward_count"],
+            "people_in_office": people,
+            "work_count": works["work_count"],
+            "completed_work_count": works["completed_work_count"],
+            "money": {
+                "sanctioned_paise": works["sanctioned_paise"],
+                "released_paise": works["released_paise"],
+                "spent_paise": works["spent_paise"],
+            },
+            "promise_count": promises["promise_count"],
+            "moving_promise_count": promises["moving_promise_count"],
+            "debt": place_debt(obj.entity_id),
+        }
+
+    def get_representatives(self, obj: PlaceCurrent) -> Any:
+        return RepresentativeSerializer(
+            representatives_of(obj, STRIP_LEVELS), many=True, context=self.context
+        ).data
+
+    def get_updated_at(self, obj: PlaceCurrent) -> Any:
+        return last_changed_at(obj.entity_id)
+
+    def get_check(self, obj: PlaceCurrent) -> dict[str, Any] | None:
+        return check_summary(obj.entity_id)
+
+
+class WardSerializer(serializers.Serializer):  # type: ignore[type-arg]
+    """A ward in a local body's grid: its number, member and party."""
+
+    id = serializers.ReadOnlyField(source="place.public_id")
+    number = serializers.ReadOnlyField(source="place.ward_number")
+    member = serializers.SerializerMethodField()
+    party = serializers.SerializerMethodField()
+
+    def get_member(self, obj: Any) -> dict[str, Any] | None:
+        holding = obj.holding
+        if holding is None:
+            return None
+        return {"id": holding.person.public_id, "name": holding.person.name}
+
+    def get_party(self, obj: Any) -> dict[str, Any] | None:
+        holding = obj.holding
+        return None if holding is None else party_value(holding.party)
+
+
+class CompositionPartySerializer(serializers.Serializer):  # type: ignore[type-arg]
+    party = serializers.ReadOnlyField()
+    seat_count = serializers.ReadOnlyField()
+
+
+class CompositionSerializer(serializers.Serializer):  # type: ignore[type-arg]
+    """Seats per party in a local council ('Council, 2025 to 2030')."""
+
+    term = serializers.ReadOnlyField()
+    seat_total = serializers.ReadOnlyField()
+    majority_needed = serializers.ReadOnlyField()
+    parties = CompositionPartySerializer(many=True)
+
+
+class TermSerializer(serializers.Serializer):  # type: ignore[type-arg]
+    """One term of a seat ('One seat, four terms')."""
+
+    term = serializers.ReadOnlyField(source="term_key")
+    role = serializers.ReadOnlyField(source="role_code")
+    is_current = serializers.ReadOnlyField()
+    person = serializers.SerializerMethodField()
+    party = serializers.SerializerMethodField()
+    start_on = serializers.SerializerMethodField()
+
+    def get_person(self, obj: Any) -> dict[str, Any]:
+        return {"id": obj.person.public_id, "name": obj.person.name, "slug": obj.person.slug}
+
+    def get_party(self, obj: Any) -> Any:
+        return self.context["facts"](party_value(obj.party), obj.fact_refs.get("party"))
+
+    def get_start_on(self, obj: Any) -> Any:
+        return self.context["facts"](obj.start_on, obj.fact_refs.get("start_on"))
+
+
+class BodyTermSerializer(serializers.Serializer):  # type: ignore[type-arg]
+    """One term of a local council."""
+
+    term = serializers.ReadOnlyField(source="term_key")
