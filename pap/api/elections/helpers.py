@@ -24,7 +24,7 @@ from uuid import UUID
 from django.db.models import QuerySet
 
 from pap.api.common.facts import published_facts
-from pap.api.common.filters import PeopleFilters
+from pap.api.common.filters import ELECTION_CODE_PREFIX, PeopleFilters
 from pap.db.models import (
     Candidacy,
     Contest,
@@ -294,7 +294,8 @@ def contest_list(
         rows = rows.filter(election__election_current__election_year=year)
     if filters is not None:
         if filters.election_type:
-            rows = rows.filter(election__election_current__election_type_code=filters.election_type)
+            prefix = ELECTION_CODE_PREFIX[filters.election_type]
+            rows = rows.filter(election__election_current__election_type_code__startswith=prefix)
         if filters.period is not None:
             rows = rows.filter(
                 election__election_current__election_year__gte=filters.period[0],

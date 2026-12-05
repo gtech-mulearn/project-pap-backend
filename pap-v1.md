@@ -195,6 +195,8 @@ filters (each endpoint's section says which it takes).
   Sabha key is the election year and the term runs five years from it (`2021` is 2021 to 2026), so in
   2026 both the 2021 and 2026 assemblies match. End dates are not stored yet.
 - For `elections` and `contests`, `year` and `tenure` match the election year (inside the range).
+  An election's `type` keeps the ECI kind (`ac_general`, `pc_general`); `election_type=assembly`
+  matches every `ac_…` type and `lok_sabha` every `pc_…` type.
   `local_body` elections are not loaded yet, so that type returns nothing there.
 
 ### Caching

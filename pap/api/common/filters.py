@@ -29,11 +29,19 @@ TERM_YEARS = 5
 YEAR_RE = re.compile(r"^\d{4}$")
 TENURE_RE = re.compile(r"^(\d{4})-(\d{4})$")
 
-# election_type -> LegislatureTerm.body_code, and -> ElectionCurrent.election_type_code
+# election_type -> LegislatureTerm.body_code (office terms)
 BODY_BY_TYPE = {
     "assembly": "state_assembly",
     "lok_sabha": "lok_sabha",
     "local_body": "local_council",
+}
+# election_type -> prefix of ElectionCurrent.election_type_code, which keeps the ECI kind
+# (ac-general -> ac_general, pc-general -> pc_general; a bye-election would be ac_bye...).
+# No local body elections are loaded yet; "sec_" is the State Election Commission's.
+ELECTION_CODE_PREFIX = {
+    "assembly": "ac_",
+    "lok_sabha": "pc_",
+    "local_body": "sec_",
 }
 ELECTION_TYPES = tuple(BODY_BY_TYPE)
 
@@ -117,7 +125,7 @@ def filter_elections(
     """Narrow elections by election type and by year (an election counts when it was held in,
     or its term overlaps, the asked period; only the election year is known, so it is that)."""
     if f.election_type:
-        rows = rows.filter(election_type_code=f.election_type)
+        rows = rows.filter(election_type_code__startswith=ELECTION_CODE_PREFIX[f.election_type])
     if f.period is not None:
         rows = rows.filter(election_year__gte=f.period[0], election_year__lte=f.period[1])
     return rows
