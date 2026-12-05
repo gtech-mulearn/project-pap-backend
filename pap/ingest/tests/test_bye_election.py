@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from django.core.management import call_command
@@ -16,7 +17,7 @@ ELECTION = "pap-election:eci/kl/2022-05/ac-bye-83"
 AC83 = "ocd-division/country:in/state:kl/delimitation:2008/ac:83"
 
 
-def _one(query: str, *params: object) -> tuple[object, ...]:
+def _one(query: str, *params: Any) -> tuple[Any, ...]:
     with connection.cursor() as cursor:
         cursor.execute(query, params)
         row = cursor.fetchone()

@@ -503,10 +503,11 @@ def _read_candidates(batch: Batch, rows: list[tuple[int, list[Any]]]) -> None:
         if first not in ("Assembly", "Assembly by-election", "Lok Sabha"):
             section = _section_election(str(first)) or section
             continue
+        key: str | None
         if first == "Assembly by-election":
             bye_seat, _ = text.whole_number(_get(cells, header, "AC no."), minimum=1)
-            key = f"assembly-bye-{_get(cells, header, 'Year')}-ac{bye_seat}"
-            key = key if key in ELECTIONS else None
+            bye_key = f"assembly-bye-{_get(cells, header, 'Year')}-ac{bye_seat}"
+            key = bye_key if bye_key in ELECTIONS else None
         else:
             key = _election_key(f"{first} {_get(cells, header, 'Year')}")
         if key is None or key != section:
