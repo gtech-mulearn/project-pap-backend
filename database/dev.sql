@@ -1927,6 +1927,7 @@ CREATE TABLE public.person_current (
     languages_known text[],
     links jsonb,
     photo_file text,
+    search_key text,
     CONSTRAINT person_current_gender_code_check CHECK ((gender_code ~ '^[a-z][a-z0-9_]*$'::text)),
     CONSTRAINT person_current_nationality_code_check CHECK ((nationality_code ~ '^[A-Z]{2}$'::text))
 )
@@ -1943,6 +1944,12 @@ COMMENT ON TABLE public.person_current IS 'Published projection: latest public v
 --
 
 COMMENT ON COLUMN public.person_current.photo_file IS 'File name of the portrait on the media site (<sha256>.<ext>). Set by the importer on the dev server before the photo permission (D1) is settled; leave empty to show no portrait.';
+
+--
+-- Name: COLUMN person_current.search_key; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.person_current.search_key IS 'Derived folded form of the English name for search (pap/util/names.py). Written by the importer; never typed.';
 
 --
 -- Name: person_link; Type: TABLE; Schema: public; Owner: -
@@ -4564,6 +4571,12 @@ CREATE INDEX person_current_photo_source_id_idx ON ONLY public.person_current US
 --
 
 CREATE INDEX person_current_public_id_idx ON ONLY public.person_current USING btree (public_id);
+
+--
+-- Name: person_current_search_key_trgm_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX person_current_search_key_trgm_idx ON ONLY public.person_current USING gin (search_key public.gin_trgm_ops);
 
 --
 -- Name: person_match_input_affidavit_id_idx; Type: INDEX; Schema: public; Owner: -
@@ -9491,3 +9504,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0011', 'pub
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0012', 'report_intake_role', '56476da46c263082b0cb2b3458807bb2ac876a01e7d7f38858ae0b717e145f7d');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0013', 'simple_verification', '2ca4c5f04a63d4276ab0c3695ec4a5162c25255e42e2675290e551f1d7872f0d');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0014', 'person_photo_file', '2db1b03f4d818e00ebd15c1f2f507ba2526506b1dcdbf6681d04a9ed1a7f6ef6');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0015', 'person_search_key', '6bb768c686513f19398a437697063bef7aab7d95f99aeaf2b6c066920d9bcd61');

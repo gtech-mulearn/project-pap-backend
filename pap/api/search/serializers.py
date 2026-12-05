@@ -12,4 +12,6 @@ class SearchResultSerializer(serializers.Serializer):  # type: ignore[type-arg]
     name = serializers.ReadOnlyField()
     slug = serializers.ReadOnlyField()
     url = serializers.ReadOnlyField()  # a source's real link (null for other kinds)
+    photo = serializers.ReadOnlyField()  # a person's portrait link (null for other kinds)
+    roles = serializers.ReadOnlyField()  # a person's current offices (null for other kinds)
     score = serializers.ReadOnlyField()

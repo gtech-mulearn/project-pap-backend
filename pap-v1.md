@@ -2335,6 +2335,13 @@ Results are grouped by kind in a fixed order (place, person, promise, work, part
 then closest first. `score` is only how close the name is to the text. A source result carries its real
 link in `url`; other kinds have `url: null`. `meta.total` is the number returned in this answer.
 
+Person names match however they are typed: `v d satheesan`, `vd sadishan`, `v.d. satheesan` and
+`vdsatheesan` all find V. D. Satheesan (initials are joined and common spelling variants are folded).
+A person result also carries `photo` (portrait link or `null`) and `roles`: every office the person
+holds now, for example `mla` and `chief_minister`, each with `role`, `level`, `place`, `party`,
+`portfolio` and `start_on`, in a fixed order (chief minister, minister, MP, MLA, local body, ward).
+Other kinds have `photo: null` and `roles: null`.
+
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/search?q=kalamassery&type=place"
 ```
