@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from django.test import Client
 
-from pap.api.tests.test_api import AC77, get, loaded  # noqa: F401 (loaded is a fixture)
+from pap.api.tests.test_api import AC77, BODY, get, loaded  # noqa: F401 (loaded is a fixture)
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
 
@@ -51,6 +51,30 @@ def test_election_type_splits_levels(loaded: None, client: Client) -> None:  # n
 def test_place_narrows_the_list(loaded: None, client: Client) -> None:  # noqa: F811
     rows = get(client, "people", place=AC77, year=2027, election_type="assembly")["data"]
     assert rows and {r["place"]["id"] for r in rows} == {AC77}
+
+
+def test_several_places_match_any_of_them(loaded: None, client: Client) -> None:  # noqa: F811
+    seat = get(client, "people", place=AC77)["data"]
+    body = get(client, "people", place=BODY)["data"]
+    both = get(client, "people", place=f"{AC77},{BODY}")["data"]
+    ids = lambda rows: {(r["person"]["id"], r["term"]) for r in rows}  # noqa: E731
+    assert both and ids(both) == ids(seat) | ids(body)
+    # the repeated form gives the same answer
+    response = client.get("/api/v1/people", [("place", AC77), ("place", BODY)])
+    assert ids(response.json()["data"]) == ids(both)
+
+
+def test_several_places_with_an_unknown_one_is_a_404(loaded: None, client: Client) -> None:  # noqa: F811
+    bad = "ocd-division/country:in/state:kl/delimitation:2008/ac:999"
+    assert client.get("/api/v1/people", {"place": f"{AC77},{bad}"}).status_code == 404
+
+
+def test_contests_on_several_seats(loaded: None, client: Client) -> None:  # noqa: F811
+    one = get(client, "contests", place=AC77)["data"]
+    other = "ocd-division/country:in/state:kl/delimitation:2008/ac:78"
+    many = get(client, "contests", place=f"{AC77},{other}")["data"]
+    assert one and {c["seat"]["id"] for c in many} <= {AC77, other}
+    assert {c["id"] for c in one} <= {c["id"] for c in many}
 
 
 def test_representatives_take_the_same_filters(loaded: None, client: Client) -> None:  # noqa: F811

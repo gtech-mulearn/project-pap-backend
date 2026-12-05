@@ -284,12 +284,14 @@ def contest_list(
 ) -> list[ContestRow]:
     """Contests, newest election first, then seat type and number; candidates are listed
     when asking for one seat or when only one contest is found. `filters` adds the shared
-    election type and year/tenure range (election years inside the range)."""
+    election type, year/tenure range (election years inside the range) and several seats
+    (`filters.places`, a contest on any of them; a seat ID matches exactly, as `place`)."""
+    seats = [*([place] if place else []), *(filters.places if filters else ())]
     rows = contest_rows()
     if election:
         rows = rows.filter(election__election_current__public_id=election)
-    if place:
-        rows = rows.filter(seat__place_current__public_id=place)
+    if seats:
+        rows = rows.filter(seat__place_current__public_id__in=seats)
     if year:
         rows = rows.filter(election__election_current__election_year=year)
     if filters is not None:
@@ -308,4 +310,5 @@ def contest_list(
         "id__public_id",
     )
     contests = list(rows)
-    return contest_results(contests, with_candidates=bool(place or len(contests) == 1))
+    # candidates when asking for exactly one seat (as before), or when one contest is found
+    return contest_results(contests, with_candidates=len(set(seats)) == 1 or len(contests) == 1)

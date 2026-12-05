@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import pytest
+from django.http import QueryDict
 from rest_framework.exceptions import APIException
 
 from pap.api.common.filters import (
+    MAX_PLACES,
     PeopleFilters,
     keys_overlapping,
     parse_filters,
@@ -29,8 +31,25 @@ def test_year_and_tenure_parse() -> None:
 
 def test_place_and_election_type_pass_through() -> None:
     f = parse_filters({"place": "ocd-division/x", "election_type": "assembly"})
-    assert f.place == "ocd-division/x" and f.election_type == "assembly"
+    assert f.places == ("ocd-division/x",) and f.election_type == "assembly"
     assert not f.wants_history  # no period: still current holders
+
+
+def test_several_places_as_a_comma_list() -> None:
+    f = parse_filters({"place": "ocd-division/a, ocd-division/b,,ocd-division/a"})
+    assert f.places == ("ocd-division/a", "ocd-division/b")  # trimmed, no blanks, no repeats
+
+
+def test_several_places_as_a_repeated_param() -> None:
+    params = QueryDict("place=ocd-division/a&place=ocd-division/b,ocd-division/c")
+    assert parse_filters(params).places == ("ocd-division/a", "ocd-division/b", "ocd-division/c")
+
+
+def test_too_many_places_is_a_400() -> None:
+    many = ",".join(f"ocd-division/p{i}" for i in range(MAX_PLACES + 1))
+    with pytest.raises(APIException) as err:
+        parse_filters({"place": many})
+    assert err.value.status_code == 400
 
 
 @pytest.mark.parametrize(

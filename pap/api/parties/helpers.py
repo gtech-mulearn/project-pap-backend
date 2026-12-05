@@ -18,7 +18,7 @@ from pap.api.people.holdings import (
     level_rank,
     representation_by_party,
 )
-from pap.api.places.helpers import descendant_ids, get_place
+from pap.api.places.helpers import descendant_ids, descendant_ids_of_all
 from pap.db.models import PartyCurrent, PlaceCurrent
 from pap.util.response import not_found
 
@@ -84,7 +84,6 @@ def current_holders(party: PartyCurrent, filters: PeopleFilters | None = None) -
             F("entity_id"),
         )
     )
-    if f.place:
-        place_ids = descendant_ids(get_place(f.place))
-        rows = rows.filter(place_id__in=place_ids)
+    if f.places:
+        rows = rows.filter(place_id__in=descendant_ids_of_all(f.places))
     return holdings(rows)

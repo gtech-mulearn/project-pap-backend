@@ -10,6 +10,7 @@ its local body, that body's segments and their Lok Sabha seat.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
@@ -145,6 +146,15 @@ def descendant_ids(scope: PlaceCurrent) -> set[UUID]:
         ids |= wards
     # Wards mapped to these segments directly (their body may be split between segments).
     ids |= {i for i, t in types.items() if t == "ward"}
+    return ids
+
+
+def descendant_ids_of_all(public_ids: Iterable[str]) -> set[UUID]:
+    """The union of descendant_ids over several places (a filter on any of them). An unknown
+    place ID is a 404, as for one place. A shared ward is counted once (it is a set)."""
+    ids: set[UUID] = set()
+    for public_id in public_ids:
+        ids |= descendant_ids(get_place(public_id))
     return ids
 
 
