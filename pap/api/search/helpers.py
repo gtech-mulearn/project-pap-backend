@@ -26,6 +26,8 @@ from pap.util.response import bad_request
 
 MIN_LENGTH = 2
 MIN_SIMILARITY = 0.3
+# Folded-name match: how much of the typed key must be found inside the stored key.
+MIN_KEY_SIMILARITY = 0.6
 # Languages whose names are searched (the two required ones; others are not stored yet).
 LANGUAGE_TAGS = ("en", "ml")
 KIND_ORDER = ("place", "person", "promise", "work", "party", "election", "source")
@@ -64,7 +66,7 @@ def _matches_of_kind(q: str, text: str, kind: str, limit: int) -> list[dict[str,
         for number, key in enumerate(names.query_keys(text)):
             rows = rows.annotate(**{f"key_{number}": TrigramWordSimilarity(key, "search_key")})
             scores.append(f"key_{number}")
-            match |= Q(search_key__trigram_word_similar=key)
+            match |= Q(**{f"key_{number}__gte": MIN_KEY_SIMILARITY})
     found = (
         rows.filter(match)
         .annotate(score=Greatest(*scores))
