@@ -50,10 +50,9 @@ class ContestListView(ApiViewMixin, generics.ListAPIView):
 
     def get_queryset(self) -> list[Any]:
         params = self.request.query_params
-        # year and tenure both become an election-year range (year alone = that one year)
-        return contest_list(
-            params.get("election"), params.get("place"), None, parse_filters(params)
-        )
+        # year and tenure both become an election-year range (year alone = that one year);
+        # place (one seat or a comma list of seats) comes in through the shared filters
+        return contest_list(params.get("election"), None, None, parse_filters(params))
 
 
 class ContestDetailView(ApiViewMixin, generics.RetrieveAPIView):

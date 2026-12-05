@@ -1,6 +1,8 @@
 """Shared query filters for the people-related endpoints: place, year, tenure, election type.
 
-    ?place=<place id>            the place and everything inside or overlapping it
+    ?place=<place id>            the place and everything inside or overlapping it;
+                                 several places as a comma list (or a repeated param)
+                                 match any of them (at most MAX_PLACES)
     ?year=2022                   everyone who held office at any point in 2022
     ?tenure=2025-2030            everyone whose term overlaps 2025 to 2030
     ?election_type=assembly      assembly | lok_sabha | local_body
@@ -26,6 +28,7 @@ from pap.db.models import ElectionCurrent, LegislatureTerm, OfficeTermCurrent
 from pap.util.response import bad_request
 
 TERM_YEARS = 5
+MAX_PLACES = 20
 YEAR_RE = re.compile(r"^\d{4}$")
 TENURE_RE = re.compile(r"^(\d{4})-(\d{4})$")
 
@@ -48,9 +51,10 @@ ELECTION_TYPES = tuple(BODY_BY_TYPE)
 
 @dataclass(frozen=True)
 class PeopleFilters:
-    """What the reader asked for. `period` is (first year, last year) or None."""
+    """What the reader asked for. `places` are place IDs (any of them matches; empty means
+    no place filter). `period` is (first year, last year) or None."""
 
-    place: str | None = None
+    places: tuple[str, ...] = ()
     period: tuple[int, int] | None = None
     election_type: str | None = None
 
@@ -58,6 +62,22 @@ class PeopleFilters:
     def wants_history(self) -> bool:
         """A period was asked for, so past terms must be listed too."""
         return self.period is not None
+
+
+def parse_places(params: Mapping[str, str]) -> tuple[str, ...]:
+    """Place IDs from `place`: a comma list, a repeated param, or both. Place IDs never
+    contain a comma. Duplicates are dropped, order is kept; more than MAX_PLACES is a 400."""
+    getlist = getattr(params, "getlist", None)
+    raw = getlist("place") if getlist is not None else [params.get("place") or ""]
+    places: list[str] = []
+    for value in raw:
+        for item in value.split(","):
+            item = item.strip()
+            if item and item not in places:
+                places.append(item)
+    if len(places) > MAX_PLACES:
+        raise bad_request(f"place takes at most {MAX_PLACES} place IDs")
+    return tuple(places)
 
 
 def parse_filters(params: Mapping[str, str]) -> PeopleFilters:
@@ -78,7 +98,7 @@ def parse_filters(params: Mapping[str, str]) -> PeopleFilters:
     election_type = params.get("election_type")
     if election_type and election_type not in ELECTION_TYPES:
         raise bad_request(f"election_type must be one of: {', '.join(ELECTION_TYPES)}")
-    return PeopleFilters(params.get("place") or None, period, election_type or None)
+    return PeopleFilters(parse_places(params), period, election_type or None)
 
 
 def term_period(term_key: str) -> tuple[int, int] | None:

@@ -18,8 +18,7 @@ from pap.api.people.holdings import (
     holdings,
     level_rank,
 )
-from pap.api.places.helpers import descendant_ids as scope_ids
-from pap.api.places.helpers import get_place
+from pap.api.places.helpers import descendant_ids_of_all
 from pap.db.models import Candidacy, OfficeTermCurrent, PersonCurrent
 from pap.util.response import not_found
 
@@ -58,9 +57,10 @@ def directory_rows(
     directory's order: level, then local body (or place) name, ward number, person name.
 
     With a year or tenure in `filters` it lists everyone who held office in that period
-    (past terms too, newest term first within a person); `place` there is the shared one."""
-    f = filters or PeopleFilters(place=place)
-    place = place or f.place
+    (past terms too, newest term first within a person). `place` is one place ID; the
+    shared `filters.places` may hold several (a row in any of them matches)."""
+    f = filters or PeopleFilters()
+    places = (place, *f.places) if place else f.places
     base = holding_rows() if f.wants_history else current_holding_rows()
     rows = filter_terms(base, f).filter(post__post__role_code__in=roles_of(STRIP_LEVELS))
     if level:
@@ -69,8 +69,8 @@ def directory_rows(
         rows = rows.filter(party__party_current__isnull=True)
     elif party:
         rows = rows.filter(party__party_current__public_id=party)
-    if place:
-        rows = rows.filter(place_id__in=scope_ids(get_place(place)))
+    if places:
+        rows = rows.filter(place_id__in=descendant_ids_of_all(places))
     return rows.select_related("place__place_current__local_body__place_current").order_by(
         level_rank(),
         Coalesce(

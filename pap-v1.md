@@ -182,7 +182,7 @@ filters (each endpoint's section says which it takes).
 
 | Param | Meaning |
 |---|---|
-| `place` | A place ID; includes the places inside it. |
+| `place` | A place ID; includes the places inside it. Several places: a comma list (`place=<id1>,<id2>`) or the param repeated; a row in **any** of them matches. At most 20; an unknown ID is a `404`. On `contests`, each ID is a seat and matches exactly. |
 | `year` | Four digits, for example `2022`: everyone who held office at any point in that year. |
 | `tenure` | `first-last`, for example `2025-2030`: everyone whose term overlaps those years. |
 | `election_type` | `assembly`, `lok_sabha` or `local_body`. |
