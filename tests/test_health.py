@@ -4,6 +4,7 @@ import pytest
 from django.core.management import CommandError, call_command
 
 from pap.common import health
+from pap.common.constants import HEARTBEAT_KEY
 
 
 def test_live_needs_no_dependencies(client):
@@ -74,7 +75,7 @@ def test_heartbeat_task_makes_beat_healthy(monkeypatch):
 
 def test_stale_heartbeat_is_unhealthy(monkeypatch):
     fake = FakeRedis()
-    fake.set(health.HEARTBEAT_KEY, str(time.time() - 600))
+    fake.set(HEARTBEAT_KEY, str(time.time() - 600))
     monkeypatch.setattr(health, "redis_client", lambda: fake)
     with pytest.raises(CommandError, match="last heartbeat"):
         call_command("healthcheck", "beat")
