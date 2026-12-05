@@ -1,8 +1,9 @@
 """Election endpoints (Django REST framework generic views and mixins).
 
 GET /elections                    the elections we hold results for
+                                  (?year= ?tenure= ?election_type=)
 GET /elections/{id}               one election with its contests
-GET /contests                     contests (?election= ?place= ?year=)
+GET /contests                     contests (?election= ?place= ?year= ?tenure= ?election_type=)
 GET /contests/{id}                one contest with every candidate
 GET /places/{id}/elections        the contests of one seat
 """
@@ -14,11 +15,12 @@ from typing import Any
 from django.db.models import QuerySet
 from rest_framework import generics
 
+from pap.api.common.filters import filter_elections, parse_filters
 from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
 from pap.api.elections import serializers as s
 from pap.api.elections.helpers import contest_list, contest_results, contest_rows
 from pap.db.models import ElectionCurrent
-from pap.util.response import bad_request, not_found
+from pap.util.response import not_found
 
 
 class ElectionListView(ApiViewMixin, generics.ListAPIView):
@@ -26,7 +28,10 @@ class ElectionListView(ApiViewMixin, generics.ListAPIView):
     pagination_class = None
 
     def get_queryset(self) -> QuerySet[ElectionCurrent]:
-        return ElectionCurrent.objects.order_by("-election_year", "election_type_code", "public_id")
+        rows = filter_elections(
+            ElectionCurrent.objects.all(), parse_filters(self.request.query_params)
+        )
+        return rows.order_by("-election_year", "election_type_code", "public_id")
 
 
 class ElectionDetailView(ApiViewMixin, generics.RetrieveAPIView):
@@ -45,11 +50,9 @@ class ContestListView(ApiViewMixin, generics.ListAPIView):
 
     def get_queryset(self) -> list[Any]:
         params = self.request.query_params
-        year = params.get("year")
-        if year and not year.isdigit():
-            raise bad_request("year must be a number")
+        # year and tenure both become an election-year range (year alone = that one year)
         return contest_list(
-            params.get("election"), params.get("place"), int(year) if year else None
+            params.get("election"), params.get("place"), None, parse_filters(params)
         )
 
 

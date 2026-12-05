@@ -81,7 +81,9 @@ class RepresentativeSerializer(serializers.Serializer):  # type: ignore[type-arg
     party = serializers.SerializerMethodField()
     for_place = serializers.SerializerMethodField()
     term = serializers.ReadOnlyField(source="term_key")
+    is_current = serializers.ReadOnlyField()
     start_on = serializers.SerializerMethodField()
+    end_on = serializers.ReadOnlyField()
     portfolio = serializers.SerializerMethodField()
     office_term_id = serializers.SerializerMethodField()
 

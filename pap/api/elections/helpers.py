@@ -24,6 +24,7 @@ from uuid import UUID
 from django.db.models import QuerySet
 
 from pap.api.common.facts import published_facts
+from pap.api.common.filters import PeopleFilters
 from pap.db.models import (
     Candidacy,
     Contest,
@@ -275,9 +276,15 @@ def contest_results(contests: Sequence[Contest], with_candidates: bool) -> list[
     return out
 
 
-def contest_list(election: str | None, place: str | None, year: int | None) -> list[ContestRow]:
+def contest_list(
+    election: str | None,
+    place: str | None,
+    year: int | None,
+    filters: PeopleFilters | None = None,
+) -> list[ContestRow]:
     """Contests, newest election first, then seat type and number; candidates are listed
-    when asking for one seat or when only one contest is found."""
+    when asking for one seat or when only one contest is found. `filters` adds the shared
+    election type and year/tenure range (election years inside the range)."""
     rows = contest_rows()
     if election:
         rows = rows.filter(election__election_current__public_id=election)
@@ -285,6 +292,14 @@ def contest_list(election: str | None, place: str | None, year: int | None) -> l
         rows = rows.filter(seat__place_current__public_id=place)
     if year:
         rows = rows.filter(election__election_current__election_year=year)
+    if filters is not None:
+        if filters.election_type:
+            rows = rows.filter(election__election_current__election_type_code=filters.election_type)
+        if filters.period is not None:
+            rows = rows.filter(
+                election__election_current__election_year__gte=filters.period[0],
+                election__election_current__election_year__lte=filters.period[1],
+            )
     rows = rows.order_by(
         "-election__election_current__election_year",
         "-seat__place_current__seat_type_code",

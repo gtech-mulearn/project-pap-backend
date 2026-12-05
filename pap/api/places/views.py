@@ -2,7 +2,8 @@
 
 GET /places                          list, filter by type, parent, q
 GET /places/{id}                     the place page
-GET /places/{id}/representatives     who represents it (?level=all|mp,mla,...)
+GET /places/{id}/representatives     who represents it (?level=all|mp,mla,...
+                                     ?year= ?tenure= ?election_type=)
 GET /places/{id}/wards               a local body's ward grid
 GET /places/{id}/composition         seats per party in a local council
 GET /places/{id}/terms               the seat's terms, newest first
@@ -19,6 +20,7 @@ from django.db.models.functions import Coalesce
 from rest_framework import generics
 
 from pap.api.common.constants import STRIP_LEVELS
+from pap.api.common.filters import parse_filters
 from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
 from pap.api.people.holdings import current_holding_rows, holding_rows, holdings
 from pap.api.people.serializers import RepresentativeSerializer
@@ -69,7 +71,7 @@ class PlaceRepresentativesView(NoHistoryMixin, ApiViewMixin, generics.ListAPIVie
         place = get_place(self.kwargs["public_id"])
         level = self.request.query_params.get("level")
         levels = None if level == "all" else (tuple(level.split(",")) if level else STRIP_LEVELS)
-        return representatives_of(place, levels)
+        return representatives_of(place, levels, parse_filters(self.request.query_params))
 
 
 class PlaceWardsView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
