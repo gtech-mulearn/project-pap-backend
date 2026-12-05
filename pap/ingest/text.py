@@ -94,6 +94,16 @@ def person_name(value: str) -> str:
     return value
 
 
+def government_role(portfolio: str | None) -> str | None:
+    """'chief_minister' or 'minister' when the roster's role text names a government office."""
+    key = normalise_key(portfolio or "")
+    if key.startswith("chief minister"):
+        return "chief_minister"
+    if key.startswith(("minister ", "minister of ", "minister for ")) or key == "minister":
+        return "minister"
+    return None
+
+
 def normalise_key(value: str) -> str:
     """Lowercase ASCII-ish key for matching names and labels (not for display)."""
     folded = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode()

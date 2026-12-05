@@ -37,6 +37,7 @@ from pap.ingest.workbooks import (
     SourceDef,
     local_body_reference,
 )
+from pap.util import names
 
 STATE = "kl"
 PC_DELIMITATION = 2008
@@ -311,6 +312,7 @@ class Importer:
             {
                 "name": name,
                 "slug": text.slugify(name.get("en", "person")),
+                "search_key": names.search_key(name.get("en")),
                 "gender_code": gender,
             },
             refs,
@@ -649,6 +651,7 @@ class Importer:
             self.sitting_people[person_id] = (member.name, person_public)
             columns["start_on"] = member.term_start
             columns["portfolio"] = {"en": member.portfolio} if member.portfolio else None
+            self._government_office(election, person_id, party, member)
         self.ledger.upsert_current(
             "office_term_current",
             term_id,
@@ -661,6 +664,78 @@ class Importer:
                 "start_on": refs.get("start_on"),
                 "portfolio": refs.get("portfolio.en"),
             },
+        )
+
+    def _state_place(self) -> tuple[UUID, str]:
+        """The state as a place, so state-level posts (Chief Minister, ministers) can sit on it."""
+        public_id = ids.state(STATE)
+        entity_id = self._state_id(STATE)
+        self.ledger.upsert_current(
+            "place_current",
+            entity_id,
+            public_id,
+            STATE,
+            {"place_type_code": "state", "name": {"en": "Kerala"}, "slug": "kerala"},
+            {},
+        )
+        return entity_id, public_id
+
+    def _government_office(
+        self, election: ElectionRef, person_id: UUID, party: Any, member: Any
+    ) -> None:
+        """A Chief Minister or minister is also an office holder of the state, besides the seat."""
+        role = text.government_role(member.portfolio)
+        if role is None:
+            return
+        place_id, place_public = self._state_place()
+        # Each minister's post is told apart by the portfolio; there is one Chief Minister post.
+        post_key = text.slugify(member.portfolio)[:80] if role == "minister" else ""
+        post_public = ids.post(place_public, role, post_key)
+        post_id = self.ledger.entity(post_public, "post", STATE)
+        self.ledger.identity(
+            "post",
+            post_id,
+            {"state_code": STATE, "place_id": place_id, "role_code": role, "post_key": post_key},
+        )
+        term_public = ids.office_term(post_public, str(election.year))
+        term_id = self.ledger.entity(term_public, "office_term", STATE)
+        self.ledger.identity(
+            "office_term",
+            term_id,
+            {
+                "state_code": STATE,
+                "post_id": post_id,
+                "person_id": person_id,
+                "term_key": str(election.year),
+            },
+        )
+        start = member.term_start or election.result_on
+        refs = self._claims(
+            term_id,
+            STATE,
+            {
+                "start_on": member.term_start.isoformat() if member.term_start else None,
+                "portfolio.en": member.portfolio,
+            },
+            start,
+            member.roster_cite,
+            place_id,
+        )
+        self.ledger.upsert_current(
+            "office_term_current",
+            term_id,
+            term_public,
+            STATE,
+            {
+                "post_id": post_id,
+                "person_id": person_id,
+                "place_id": place_id,
+                "party_id": party[0] if party else None,
+                "start_on": member.term_start,
+                "legislature_term_id": self.legislature(election),
+                "portfolio": {"en": member.portfolio},
+            },
+            {"start_on": refs.get("start_on"), "portfolio": refs.get("portfolio.en")},
         )
 
     def _portraits(self) -> None:

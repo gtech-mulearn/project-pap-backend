@@ -11,14 +11,17 @@ from __future__ import annotations
 
 from typing import Any
 
-from django.contrib.postgres.search import TrigramSimilarity
+from django.contrib.postgres.search import TrigramSimilarity, TrigramWordSimilarity
 from django.db.models import F, Q
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce, Greatest
 
-from pap.api.common.constants import SEARCH_KINDS
+from pap.api.common.constants import LEVEL_ORDER, SEARCH_KINDS
+from pap.api.people.holdings import Holding, current_holding_rows
+from pap.api.people.serializers import party_value, photo_url
 from pap.api.records.helpers import LABELLED
-from pap.db.models import SourceRecord
+from pap.db.models import PersonCurrent, SourceRecord
+from pap.util import names
 from pap.util.response import bad_request
 
 MIN_LENGTH = 2
@@ -55,11 +58,20 @@ def _matches_of_kind(q: str, text: str, kind: str, limit: int) -> list[dict[str,
         match |= Q(**{f"sim_{tag}__gt": MIN_SIMILARITY})
         rows = rows.annotate(**{f"text_{tag}": value})
         match |= Q(**{f"text_{tag}__icontains": text})
+    if kind == "person":
+        # Name typed any way: "vd sadishan", "v.d. satheesan", "vdsatheesan" all fold to the
+        # stored key (pap/util/names.py) and match by trigram word similarity.
+        for number, key in enumerate(names.query_keys(text)):
+            rows = rows.annotate(**{f"key_{number}": TrigramWordSimilarity(key, "search_key")})
+            scores.append(f"key_{number}")
+            match |= Q(search_key__trigram_word_similar=key)
     found = (
         rows.filter(match)
         .annotate(score=Greatest(*scores))
         .order_by("-score", "text_en", "public_id")[:limit]
     )
+    rows_found = list(found)
+    roles = _roles_of(rows_found) if kind == "person" else {}
     return [
         {
             "id": row.public_id,
@@ -68,10 +80,45 @@ def _matches_of_kind(q: str, text: str, kind: str, limit: int) -> list[dict[str,
             "name": row.label,
             "slug": _slug(kind, row),
             "url": row.original_url if kind == "source" else None,  # the real link
+            "photo": photo_url(row) if kind == "person" else None,
+            "roles": roles.get(row.entity_id, []) if kind == "person" else None,
             "score": row.score,
         }
-        for row in found
+        for row in rows_found
     ]
+
+
+def _role_of(holding: Holding) -> dict[str, Any]:
+    return {
+        "role": holding.role_code,
+        "level": holding.level_code,
+        "place": {
+            "id": holding.place.public_id,
+            "type": holding.place.place_type_code,
+            "name": holding.place.name,
+        },
+        "party": party_value(holding.party),
+        "portfolio": holding.portfolio,
+        "start_on": holding.start_on,
+    }
+
+
+def _roles_of(people: list[PersonCurrent]) -> dict[Any, list[dict[str, Any]]]:
+    """Every office a person holds now (MLA and Chief Minister, say), one query for all."""
+    held: dict[Any, list[Holding]] = {}
+    for row in current_holding_rows().filter(person_id__in=[p.entity_id for p in people]):
+        held.setdefault(row.person_id, []).append(Holding(row))
+    order = {level: number for number, level in enumerate(LEVEL_ORDER)}
+    return {
+        person: [
+            _role_of(h)
+            for h in sorted(
+                holdings,
+                key=lambda h: (order.get(h.level_code, len(order)), h.role_code, h.place.public_id),
+            )
+        ]
+        for person, holdings in held.items()
+    }
 
 
 def _slug(kind: str, row: Any) -> str | None:

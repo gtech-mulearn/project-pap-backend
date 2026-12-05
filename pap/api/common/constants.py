@@ -1,11 +1,22 @@
 """Fixed vocabularies of the public API."""
 
 # Who holds a post, from the post's role (shown in this order: people alphabetical inside).
-LEVEL_ORDER = ["mp", "mla", "local_body_head", "local_body_deputy", "ward_member", "other"]
+LEVEL_ORDER = [
+    "chief_minister",
+    "minister",
+    "mp",
+    "mla",
+    "local_body_head",
+    "local_body_deputy",
+    "ward_member",
+    "other",
+]
 # The levels shown in the "who represents" strip and the people directory.
 STRIP_LEVELS = ("mp", "mla", "local_body_head", "ward_member")
 
 LEVEL_BY_ROLE = {
+    "chief_minister": "chief_minister",
+    "minister": "minister",
     "mp": "mp",
     "mla": "mla",
     "president": "local_body_head",

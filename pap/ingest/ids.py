@@ -47,8 +47,10 @@ def candidacy(contest_public_id: str, person_public_id: str) -> str:
     return f"pap-candidacy:{contest_public_id.removeprefix('pap-contest:')}#{person_public_id}"
 
 
-def post(place_public_id: str, role_code: str) -> str:
-    return f"pap-post:{place_public_id}#{role_code}"
+def post(place_public_id: str, role_code: str, post_key: str = "") -> str:
+    """A post. post_key tells apart several posts of one role at one place (each minister)."""
+    suffix = f":{post_key}" if post_key else ""
+    return f"pap-post:{place_public_id}#{role_code}{suffix}"
 
 
 def office_term(post_public_id: str, term_key: str) -> str:
