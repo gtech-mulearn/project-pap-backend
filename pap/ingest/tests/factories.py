@@ -312,3 +312,49 @@ def write(path: Path, sheets: dict[str, list[list[Any]]]) -> Path:
             sheet.append(row)
     workbook.save(path)
     return path
+
+
+BYE_TITLE = "CEO Kerala, Kerala Assembly by-election 2022 (AC 83 Thrikkakara), Statistical Report"
+BYE_SOURCE = f"{BYE_TITLE}, sec. VIII"
+
+
+def bye_election_rows() -> dict[str, list[list[Any]]]:
+    """A by-election workbook (AC 83, 2022): a winner, a runner-up and NOTA."""
+    header = [
+        "Election type", "Year", "PC no.", "Lok Sabha constituency", "AC no.",
+        "Assembly constituency", "Candidate", "Name in Malayalam", "Party", "Symbol",
+        "Gender", "Age", "Category", "EVM votes", "Postal votes", "Total votes", "Result",
+        "Education", "Occupation", "Total assets (₹)", "Liabilities (₹)",
+        "Pending criminal cases", "Source",
+    ]  # fmt: skip
+
+    def row(
+        name: str, ml: str | None, party: str, age: int | None, votes: int, won: bool
+    ) -> list[Any]:
+        return [
+            "Assembly by-election", 2022, 12, "Ernakulam", 83, "Thrikkakara", name, ml, party,
+            None, None, age, None, votes - 1, 1, votes, "Won" if won else None, None, None,
+            None, None, None, BYE_SOURCE,
+        ]  # fmt: skip
+
+    return {
+        "mp and mla": [["Office Type", "Represenative Name", "Role / Portfolio", "Seat no."]],
+        "elections": [
+            header,
+            ["Kerala Assembly by-election 2022 (AC 83 Thrikkakara): poll 31 May 2022"],
+            row("BYE WINNER", "ബൈ വിന്നർ", "AAA", 56, 700, True),
+            row("BYE SECOND", None, "BBB", 43, 300, False),
+            row("NOTA", None, "NOTA", None, 11, False),
+        ],
+        "Sources": [
+            ["Document", "Publisher", "Covers", "Link", "Used for", "Notes"],
+            [
+                BYE_TITLE,
+                "Chief Electoral Officer, Kerala",
+                "Votes per candidate",
+                "https://www.ceo.kerala.gov.in",
+                "Candidates",
+                "",
+            ],
+        ],
+    }

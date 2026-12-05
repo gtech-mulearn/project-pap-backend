@@ -69,6 +69,16 @@ class ElectionRef:
     result_on: date
     body_code: str
     term_label: str | None
+    # A by-election fills one vacant seat inside a sitting legislature term: bye_seat is that
+    # seat, term_year the year key of the legislature term it belongs to (the general
+    # election that formed it), so the winner's office links to that term, not a new one.
+    bye_seat: int | None = None
+    term_year: int | None = None
+
+    @property
+    def type_code(self) -> str:
+        """Stored election type: ac_general, pc_general or ac_bye (the seat is in the ID)."""
+        return "ac_bye" if self.bye_seat else self.kind.replace("-", "_")
 
 
 ELECTIONS: dict[str, ElectionRef] = {
@@ -99,6 +109,21 @@ ELECTIONS: dict[str, ElectionRef] = {
             date(2021, 5, 2),
             "state_assembly",
             "15th Kerala Legislative Assembly",
+        ),
+        ElectionRef(
+            "assembly-bye-2022-ac83",
+            "eci",
+            "kl",
+            "2022-05",
+            "ac-bye-83",
+            "ac",
+            2022,
+            "Kerala Assembly by-election 2022 (AC 83 Thrikkakara)",
+            date(2022, 6, 3),
+            "state_assembly",
+            "15th Kerala Legislative Assembly",
+            bye_seat=83,
+            term_year=2021,
         ),
         ElectionRef(
             "lok-sabha-2024",
@@ -345,6 +370,10 @@ _CITE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"ECI Statistical Report, Kerala Assembly 2021"), "eci-stat-ac-2021"),
     (re.compile(r"ECI Statistical Report,? (?:\d+,? )?.*Lok Sabha 2024"), "eci-stat-pc-2024"),
     (re.compile(r"ECI Statistical Report, Lok Sabha 2019"), "eci-stat-pc-2019"),
+    (
+        re.compile(r"CEO Kerala, Kerala Assembly by-election (\d{4}) \(AC (\d+) "),
+        "ceo-stat-bye-{0}-ac{1}",
+    ),
     (re.compile(r"ECI Statistical Report 33.*18th Lok Sabha 2024"), "eci-stat-pc-2024"),
 ]
 
@@ -415,6 +444,9 @@ def _officials_sources(batch: Batch, rows: list[tuple[int, list[Any]]]) -> None:
 
 
 def _section_election(label: str) -> str | None:
+    bye = re.match(r"Kerala Assembly by-election (\d{4}).*?AC (\d+)", label)
+    if bye:
+        return f"assembly-bye-{bye.group(1)}-ac{bye.group(2)}"
     match = re.match(r"(Kerala Assembly|Lok Sabha) election (\d{4})", label)
     if not match:
         return None
@@ -468,10 +500,16 @@ def _read_candidates(batch: Batch, rows: list[tuple[int, list[Any]]]) -> None:
     won_per_contest: dict[tuple[str, int], int] = defaultdict(int)
     for number, cells in rows[1:]:
         first = cells[0]
-        if first not in ("Assembly", "Lok Sabha"):
+        if first not in ("Assembly", "Assembly by-election", "Lok Sabha"):
             section = _section_election(str(first)) or section
             continue
-        key = _election_key(f"{first} {_get(cells, header, 'Year')}")
+        key: str | None
+        if first == "Assembly by-election":
+            bye_seat, _ = text.whole_number(_get(cells, header, "AC no."), minimum=1)
+            bye_key = f"assembly-bye-{_get(cells, header, 'Year')}-ac{bye_seat}"
+            key = bye_key if bye_key in ELECTIONS else None
+        else:
+            key = _election_key(f"{first} {_get(cells, header, 'Year')}")
         if key is None or key != section:
             batch.error(sheet, number, "election type and year do not match a known election")
             continue

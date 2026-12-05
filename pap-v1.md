@@ -2339,7 +2339,7 @@ Person names match however they are typed: `v d satheesan`, `vd sadishan`, `v.d.
 `vdsatheesan` all find V. D. Satheesan (initials are joined and common spelling variants are folded).
 A person result also carries `photo` (portrait link or `null`) and `roles`: every office the person
 holds now, for example `mla` and `chief_minister`, each with `role`, `level`, `place`, `party`,
-`portfolio` and `start_on`, in a fixed order (chief minister, minister, MP, MLA, local body, ward).
+`portfolio` and `start_on` (`place` is `{id, type, name, number}`: the constituency or ward number, `null` for the state), in a fixed order (chief minister, minister, MP, MLA, local body, ward).
 Other kinds have `photo: null` and `roles: null`.
 
 ```bash
