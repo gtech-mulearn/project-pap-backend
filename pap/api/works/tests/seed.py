@@ -243,10 +243,14 @@ class Seed:
     def manifesto(self, key: str = "m1") -> Item:
         party = self.entity("pap-party:in/aaa", "party", "in")
         self.ledger.identity("party", party.id, {"state_code": "in"})
-        self.current(
+        # A party is a national record: its projection carries the registry's state_code "in".
+        self.ledger.upsert_current(
             "party_current",
-            party,
+            party.id,
+            party.public_id,
+            "in",
             {"name": {"en": "AAA"}, "short_name": {"en": "AAA"}, "slug": "aaa"},
+            {},
         )
         election = self.entity("pap-election:test/kl/2026-04/ac-general", "election")
         manifesto = self.entity(f"pap-manifesto:test/{key}", "manifesto")
