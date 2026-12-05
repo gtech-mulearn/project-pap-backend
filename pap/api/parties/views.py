@@ -2,6 +2,7 @@
 
 GET /parties          every party (alphabetical) with its seats (?place= narrows the scope)
 GET /parties/{id}     one party: seats and current MPs, MLAs and local body heads
+                      (?place= ?year= ?tenure= ?election_type= narrow the representatives)
 """
 
 from __future__ import annotations

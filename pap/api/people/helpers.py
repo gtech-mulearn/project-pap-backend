@@ -9,6 +9,7 @@ from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
 
 from pap.api.common.constants import LEVEL_BY_ROLE, STRIP_LEVELS
+from pap.api.common.filters import PeopleFilters, filter_terms
 from pap.api.elections.helpers import CandidateRow, ContestRow, contest_results, contest_rows
 from pap.api.people.holdings import (
     Holding,
@@ -48,11 +49,20 @@ def office_rows_of(person: PersonCurrent) -> list[Holding]:
 
 
 def directory_rows(
-    level: str | None, party: str | None, place: str | None
+    level: str | None,
+    party: str | None,
+    place: str | None,
+    filters: PeopleFilters | None = None,
 ) -> QuerySet[OfficeTermCurrent]:
     """The people in office now (MP, MLA, head of a local body, ward member), in the
-    directory's order: level, then local body (or place) name, ward number, person name."""
-    rows = current_holding_rows().filter(post__post__role_code__in=roles_of(STRIP_LEVELS))
+    directory's order: level, then local body (or place) name, ward number, person name.
+
+    With a year or tenure in `filters` it lists everyone who held office in that period
+    (past terms too, newest term first within a person); `place` there is the shared one."""
+    f = filters or PeopleFilters(place=place)
+    place = place or f.place
+    base = holding_rows() if f.wants_history else current_holding_rows()
+    rows = filter_terms(base, f).filter(post__post__role_code__in=roles_of(STRIP_LEVELS))
     if level:
         rows = rows.filter(post__post__role_code__in=roles_of((level,)))
     if party == "independent":
@@ -69,6 +79,7 @@ def directory_rows(
         ),
         "place__place_current__ward_number",
         KeyTextTransform("en", "person__person_current__name"),
+        F("legislature_term__legislature_term__term_key").desc(nulls_last=True),
         "entity_id",
     )
 

@@ -8,15 +8,17 @@ from uuid import UUID
 from django.db.models import F, QuerySet
 from django.db.models.fields.json import KeyTextTransform
 
+from pap.api.common.filters import PeopleFilters, filter_terms
 from pap.api.people.helpers import roles_of
 from pap.api.people.holdings import (
     Holding,
     current_holding_rows,
+    holding_rows,
     holdings,
     level_rank,
     representation_by_party,
 )
-from pap.api.places.helpers import descendant_ids
+from pap.api.places.helpers import descendant_ids, get_place
 from pap.db.models import PartyCurrent, PlaceCurrent
 from pap.util.response import not_found
 
@@ -63,16 +65,26 @@ def seats_in_lok_sabha_seats(party: PartyCurrent) -> dict[str, int]:
     return out
 
 
-def current_holders(party: PartyCurrent) -> list[Holding]:
-    """Current MPs, MLAs and local body heads of a party: level order, then name."""
+def current_holders(party: PartyCurrent, filters: PeopleFilters | None = None) -> list[Holding]:
+    """Current MPs, MLAs and local body heads of a party: level order, then name.
+
+    With a year or tenure in `filters`, everyone of the party who held office then."""
+    f = filters or PeopleFilters()
+    base = holding_rows() if f.wants_history else current_holding_rows()
     rows = (
-        current_holding_rows()
+        filter_terms(base, f)
         .filter(
             party__party_current__public_id=party.public_id,
             post__post__role_code__in=roles_of(PARTY_HOLDER_LEVELS),
         )
         .order_by(
-            level_rank(), KeyTextTransform("en", "person__person_current__name"), F("entity_id")
+            level_rank(),
+            KeyTextTransform("en", "person__person_current__name"),
+            F("legislature_term__legislature_term__term_key").desc(nulls_last=True),
+            F("entity_id"),
         )
     )
+    if f.place:
+        place_ids = descendant_ids(get_place(f.place))
+        rows = rows.filter(place_id__in=place_ids)
     return holdings(rows)

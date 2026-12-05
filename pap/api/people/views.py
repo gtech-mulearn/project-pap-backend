@@ -1,6 +1,7 @@
 """People endpoints (Django REST framework generic views and mixins).
 
-GET /people                the directory of people in office (?level= ?party= ?place=)
+GET /people                the directory of people in office (?level= ?party= ?place=
+                           ?year= ?tenure= ?election_type=; year/tenure list past terms too)
 GET /people/{id}           one person: offices held and elections stood in
 """
 
@@ -11,6 +12,7 @@ from typing import Any
 from django.db.models import QuerySet
 from rest_framework import generics
 
+from pap.api.common.filters import parse_filters
 from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
 from pap.api.people import helpers
 from pap.api.people.holdings import holdings
@@ -23,7 +25,9 @@ class PersonListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
 
     def get_queryset(self) -> QuerySet[OfficeTermCurrent]:
         params = self.request.query_params
-        return helpers.directory_rows(params.get("level"), params.get("party"), params.get("place"))
+        return helpers.directory_rows(
+            params.get("level"), params.get("party"), None, parse_filters(params)
+        )
 
     def paginate_queryset(self, queryset: QuerySet[OfficeTermCurrent]) -> list[Any] | None:
         page = super().paginate_queryset(queryset)

@@ -176,6 +176,29 @@ score. (Search's `score` only says how close a name is to what was typed.)
 "As it was on that date" is **not built yet**. Any endpoint that cannot answer it returns `501` if
 you send `on`.
 
+### People filters: `?place=&year=&tenure=&election_type=`
+The endpoints that list people, representatives, parties' holders, elections and contests share these
+filters (each endpoint's section says which it takes).
+
+| Param | Meaning |
+|---|---|
+| `place` | A place ID; includes the places inside it. |
+| `year` | Four digits, for example `2022`: everyone who held office at any point in that year. |
+| `tenure` | `first-last`, for example `2025-2030`: everyone whose term overlaps those years. |
+| `election_type` | `assembly`, `lok_sabha` or `local_body`. |
+
+- Without `year` or `tenure` a list shows **current holders only**, as before. With either, it also
+  lists **past terms**; each row says which term (`term`, `is_current`).
+- Send `year` or `tenure`, not both. A bad value (`year=22`, `tenure=2030-2025`, an unknown
+  `election_type`) is a `400`.
+- A term's years come from its term key: a council key is a range (`2025-2030`); an assembly or Lok
+  Sabha key is the election year and the term runs five years from it (`2021` is 2021 to 2026), so in
+  2026 both the 2021 and 2026 assemblies match. End dates are not stored yet.
+- For `elections` and `contests`, `year` and `tenure` match the election year (inside the range).
+  An election's `type` keeps the ECI kind (`ac_general`, `pc_general`); `election_type=assembly`
+  matches every `ac_…` type and `lok_sabha` every `pc_…` type.
+  `local_body` elections are not loaded yet, so that type returns nothing there.
+
 ### Caching
 Every successful `GET` has `Cache-Control: public, max-age=60, stale-while-revalidate=300` and an
 `ETag`. Send the ETag back in `If-None-Match` and you get `304` with no body when nothing changed.
@@ -562,7 +585,9 @@ Response `200`:
 
 ### `GET /api/v1/places/{id}/representatives`
 Who represents the place now. Optional `level` = `all` (default) or a comma list of `mp`, `mla`,
-`local_body_head`, `ward_member`.
+`local_body_head`, `ward_member`. Also takes `year`, `tenure` and `election_type` (see "People
+filters"): with a year or tenure it lists who held those posts then, past terms too, and each row
+has `term`, `is_current` and `end_on`.
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/places/ocd-division/country:in/state:kl/delimitation:2008/ac:77/representatives"
@@ -905,7 +930,9 @@ show a person (terms of a seat, contest results) do not carry `photo` yet.
 
 ### `GET /api/v1/people`
 The directory of people in office. Optional: `level` (`mp`, `mla`, `local_body_head`, `ward_member`),
-`party` (a party ID, or `independent`), `place` (a place ID; includes places inside it). Paged. Ordered by level, then name.
+`party` (a party ID, or `independent`), `place` (a place ID; includes places inside it), and the
+shared `year`, `tenure` and `election_type` (see "People filters"; `year`/`tenure` add past terms).
+Paged. Ordered by level, then name (newest term first for the same person).
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/people?level=mla&limit=2"
@@ -1179,7 +1206,8 @@ Response `200`:
 
 ### `GET /api/v1/parties/{id}`
 One party: its seats and its current MPs, MLAs and local body heads. The party ID contains a `/`
-(`pap-party:in/inc`); put it in the path as it is.
+(`pap-party:in/inc`); put it in the path as it is. `place`, `year`, `tenure` and `election_type`
+narrow `representatives` (see "People filters"); `seats` stay as they are today.
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/parties/pap-party:in/inc"
@@ -1286,7 +1314,7 @@ Response `200`:
 ## 9. Elections and contests
 
 ### `GET /api/v1/elections`
-The elections we hold results for.
+The elections we hold results for. Optional: `election_type`, `year`, `tenure` (see "People filters").
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/elections"
@@ -1437,7 +1465,7 @@ Response `200`:
 
 ### `GET /api/v1/contests`
 Contests. Optional: `election` (an election ID), `place` (a place ID), `year` (four digits; anything
-else is a `400`).
+else is a `400`), `tenure` and `election_type` (see "People filters").
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/contests?place=ocd-division/country:in/state:kl/delimitation:2008/ac:77&limit=1"
