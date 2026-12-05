@@ -395,7 +395,7 @@ class Importer:
             {
                 "state_code": election.state_code,
                 "authority_code": election.authority,
-                "election_type_code": election.kind.replace("-", "_"),
+                "election_type_code": election.type_code,
             },
         )
         self.ledger.upsert_current(
@@ -406,7 +406,7 @@ class Importer:
             {
                 "name": {"en": election.name_en},
                 "authority_code": election.authority,
-                "election_type_code": election.kind.replace("-", "_"),
+                "election_type_code": election.type_code,
                 "election_year": election.year,
                 "count_on": election.result_on,
             },
@@ -419,7 +419,8 @@ class Importer:
             return None
         body_state = "in" if election.body_code == "lok_sabha" else STATE
         body_place = ids.state(body_state)
-        public_id = ids.legislature_term(body_place, election.body_code, str(election.year))
+        term_key = str(election.term_year or election.year)
+        public_id = ids.legislature_term(body_place, election.body_code, term_key)
         entity_id = self.ledger.entity(public_id, "legislature_term", body_state)
         self.ledger.identity(
             "legislature_term",
@@ -428,7 +429,7 @@ class Importer:
                 "state_code": body_state,
                 "body_code": election.body_code,
                 "body_place_id": self._state_id(body_state),
-                "term_key": str(election.year),
+                "term_key": term_key,
             },
         )
         return entity_id
@@ -610,7 +611,7 @@ class Importer:
             {
                 "person_id": person_public,
                 "party_id": party[1] if party else "independent",
-                "start_kind_code": "elected",
+                "start_kind_code": "by_election" if election.bye_seat else "elected",
             },
             election.result_on,
             c.votes_cite,
@@ -621,7 +622,7 @@ class Importer:
             "person_id": person_id,
             "place_id": seat_id,
             "party_id": party[0] if party else None,
-            "start_kind_code": "elected",
+            "start_kind_code": "by_election" if election.bye_seat else "elected",
             "legislature_term_id": self.legislature(election),
         }
         if member is not None:
