@@ -5,14 +5,15 @@ natural key, and a claim is appended only when the field has no value yet or the
 differs from the latest one (the old claim is superseded, never changed).
 
 Claim hash (version pap-claim-hash-v1): SHA-256 of the canonical JSON (sorted keys, no
-spaces, UTF-8) of the object in `_hash_payload`, which includes the predecessor's hash.
-The P4 chain verifier must use the same definition.
+spaces, UTF-8) of the object built in `claim_hash`, which includes the predecessor's hash.
+`check_chain` and `verify_chain` recompute it with the same function.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -30,6 +31,106 @@ HASH_VERSION = "pap-claim-hash-v1"
 
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+
+
+def claim_hash(
+    *,
+    claim_id: Any,
+    state_code: str,
+    entity_id: Any,
+    field_key: str,
+    value: Any,
+    valid_from: Any,
+    valid_to: Any,
+    source_record_id: Any,
+    source_locator: Any,
+    source_kind_code: str,
+    supersedes_claim_id: Any,
+    schema_version: str,
+    publishable: bool,
+    chain_seq: int,
+    prev_hash: bytes | None,
+) -> bytes:
+    """SHA-256 of one claim's canonical fields. Written at append time and recomputed by
+    check_chain, so both must use this one function."""
+    payload = {
+        "v": HASH_VERSION,
+        "id": str(claim_id),
+        "state_code": state_code,
+        "entity_id": str(entity_id),
+        "field_key": field_key,
+        "value": value,
+        "valid_from": valid_from.isoformat(),
+        "valid_to": valid_to.isoformat() if valid_to else None,
+        "source_record_id": str(source_record_id),
+        "source_locator": source_locator,
+        "source_kind_code": source_kind_code,
+        "supersedes_claim_id": str(supersedes_claim_id) if supersedes_claim_id else None,
+        "schema_version": schema_version,
+        "publishable": publishable,
+        "chain_seq": chain_seq,
+        "prev_hash": prev_hash.hex() if prev_hash else None,
+    }
+    return hashlib.sha256(_canonical(payload).encode()).digest()
+
+
+def check_chain(rows: Iterable[Mapping[str, Any]]) -> list[str]:
+    """Problems found in claims ordered by (state_code, entity_id, field_key, chain_seq).
+
+    The database checks that prev_hash equals the predecessor's stored hash; it cannot
+    recompute a hash. This does: a claim whose stored hash is not the hash of its own fields
+    (a buggy writer, or an edit made around the append-only trigger) is reported."""
+    problems: list[str] = []
+    previous: Mapping[str, Any] | None = None
+    for row in rows:
+        label = f"claim {row['id']} ({row['field_key']} #{row['chain_seq']})"
+        same_chain = previous is not None and (
+            previous["state_code"],
+            previous["entity_id"],
+            previous["field_key"],
+        ) == (row["state_code"], row["entity_id"], row["field_key"])
+        expected_prev = bytes(previous["hash"]) if same_chain and previous else None
+        stored_prev = bytes(row["prev_hash"]) if row["prev_hash"] else None
+        if stored_prev != expected_prev:
+            problems.append(f"{label}: prev_hash does not match the previous claim's hash")
+        if bytes(row["hash"]) != claim_hash(
+            claim_id=row["id"],
+            state_code=row["state_code"],
+            entity_id=row["entity_id"],
+            field_key=row["field_key"],
+            value=row["value"],
+            valid_from=row["valid_from"],
+            valid_to=row["valid_to"],
+            source_record_id=row["source_record_id"],
+            source_locator=row["source_locator"],
+            source_kind_code=row["source_kind_code"],
+            supersedes_claim_id=row["supersedes_claim_id"],
+            schema_version=row["schema_version"],
+            publishable=row["publishable"],
+            chain_seq=row["chain_seq"],
+            prev_hash=stored_prev,
+        ):
+            problems.append(f"{label}: stored hash is not the hash of its fields")
+        previous = row
+    return problems
+
+
+CHAIN_COLUMNS = (
+    "id, state_code, entity_id, field_key, value, valid_from, valid_to, source_record_id, "
+    "source_locator, source_kind_code, supersedes_claim_id, schema_version, publishable, "
+    "chain_seq, prev_hash, hash"
+)
+
+
+def verify_chain(cursor: CursorWrapper) -> list[str]:
+    """Check every claim in the ledger (run as a role that can read hash and prev_hash)."""
+    # CHAIN_COLUMNS is a constant list of column names, no outside text.
+    cursor.execute(
+        f"SELECT {CHAIN_COLUMNS} FROM claim "  # noqa: S608
+        "ORDER BY state_code, entity_id, field_key, chain_seq"
+    )
+    names = [column.name for column in cursor.description or []]
+    return check_chain(dict(zip(names, row, strict=True)) for row in cursor.fetchall())
 
 
 @dataclass(frozen=True)
@@ -284,25 +385,23 @@ class Ledger:
         ).hexdigest()
         claim_row = self.fetch_required("SELECT pap_uuidv7()")
         claim_id = claim_row[0]
-        payload = {
-            "v": HASH_VERSION,
-            "id": str(claim_id),
-            "state_code": state_code,
-            "entity_id": str(entity_id),
-            "field_key": field_key,
-            "value": value,
-            "valid_from": valid_from.isoformat(),
-            "valid_to": None,
-            "source_record_id": str(source.id),
-            "source_locator": locator,
-            "source_kind_code": source.kind,
-            "supersedes_claim_id": str(supersedes) if supersedes else None,
-            "schema_version": SCHEMA_VERSION,
-            "publishable": True,
-            "chain_seq": chain_seq,
-            "prev_hash": prev_hash.hex() if prev_hash else None,
-        }
-        digest = hashlib.sha256(_canonical(payload).encode()).digest()
+        digest = claim_hash(
+            claim_id=claim_id,
+            state_code=state_code,
+            entity_id=entity_id,
+            field_key=field_key,
+            value=value,
+            valid_from=valid_from,
+            valid_to=None,
+            source_record_id=source.id,
+            source_locator=locator,
+            source_kind_code=source.kind,
+            supersedes_claim_id=supersedes,
+            schema_version=SCHEMA_VERSION,
+            publishable=True,
+            chain_seq=chain_seq,
+            prev_hash=prev_hash,
+        )
         self.cursor.execute(
             "INSERT INTO claim (id, state_code, entity_id, scope_place_id, field_key, value, "
             "valid_from, source_record_id, source_locator, source_kind_code, "
