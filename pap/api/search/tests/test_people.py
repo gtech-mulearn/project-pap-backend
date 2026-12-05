@@ -85,6 +85,8 @@ def test_result_lists_every_current_role(loaded: None, client: Client) -> None:
     assert [r["role"] for r in person["roles"]] == ["chief_minister", "mla"]
     assert roles["chief_minister"]["place"]["type"] == "state"
     assert roles["mla"]["place"]["type"] == "assembly_constituency"
+    assert roles["mla"]["place"]["number"] == 77
+    assert roles["chief_minister"]["place"]["number"] is None
     assert roles["chief_minister"]["portfolio"]["en"] == PORTFOLIO
 
 

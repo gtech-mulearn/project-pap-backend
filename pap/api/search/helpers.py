@@ -18,7 +18,7 @@ from django.db.models.functions import Coalesce, Greatest
 
 from pap.api.common.constants import LEVEL_ORDER, SEARCH_KINDS
 from pap.api.people.holdings import Holding, current_holding_rows
-from pap.api.people.serializers import party_value, photo_url
+from pap.api.people.serializers import party_value, photo_url, place_number
 from pap.api.records.helpers import LABELLED
 from pap.db.models import PersonCurrent, SourceRecord
 from pap.util import names
@@ -98,6 +98,7 @@ def _role_of(holding: Holding) -> dict[str, Any]:
             "id": holding.place.public_id,
             "type": holding.place.place_type_code,
             "name": holding.place.name,
+            "number": place_number(holding.place),
         },
         "party": party_value(holding.party),
         "portfolio": holding.portfolio,
