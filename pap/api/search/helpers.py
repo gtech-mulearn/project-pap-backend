@@ -20,17 +20,11 @@ from pap.api.common.constants import LEVEL_ORDER, SEARCH_KINDS
 from pap.api.people.holdings import Holding, current_holding_rows
 from pap.api.people.serializers import party_value, photo_url, place_number
 from pap.api.records.helpers import LABELLED
+from pap.api.search.constants import MIN_KEY_SIMILARITY, MIN_LENGTH, MIN_SIMILARITY
 from pap.db.models import PersonCurrent, SourceRecord
+from pap.shared.constants import LANGUAGES
 from pap.util import names
 from pap.util.response import bad_request
-
-MIN_LENGTH = 2
-MIN_SIMILARITY = 0.3
-# Folded-name match: how much of the typed key must be found inside the stored key.
-MIN_KEY_SIMILARITY = 0.6
-# Languages whose names are searched (the two required ones; others are not stored yet).
-LANGUAGE_TAGS = ("en", "ml")
-KIND_ORDER = ("place", "person", "promise", "work", "party", "election", "source")
 
 
 def check_query(q: str, kind: str | None) -> str:
@@ -52,7 +46,7 @@ def _matches_of_kind(q: str, text: str, kind: str, limit: int) -> list[dict[str,
     rows = rows.annotate(label=label)
     scores = []
     match = Q()
-    for tag in LANGUAGE_TAGS:
+    for tag in LANGUAGES:
         value = KeyTextTransform(tag, "label")
         similarity = TrigramSimilarity(value, q)
         rows = rows.annotate(**{f"sim_{tag}": similarity})
@@ -132,7 +126,7 @@ def _slug(kind: str, row: Any) -> str | None:
 
 def search(q: str, kind: str | None, limit: int) -> list[dict[str, Any]]:
     text = check_query(q, kind)
-    kinds = [k for k in KIND_ORDER if not kind or k == kind]
+    kinds = [k for k in SEARCH_KINDS if not kind or k == kind]
     results: list[dict[str, Any]] = []
     for each in kinds:
         results += _matches_of_kind(q, text, each, limit)

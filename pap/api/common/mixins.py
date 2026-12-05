@@ -14,12 +14,9 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from pap.api.common.facts import Facts
-from pap.util.response import (
-    CACHE_CONTROL,
-    LANGUAGES,
-    bad_request,
-    not_implemented,
-)
+from pap.shared.constants import DEFAULT_LANGUAGE, LANGUAGES
+from pap.util.constants import CACHE_CONTROL
+from pap.util.response import bad_request, not_implemented
 
 
 class ApiViewMixin:
@@ -36,7 +33,7 @@ class ApiViewMixin:
     cache_reads = True
 
     def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
-        if request.query_params.get("lang", "en") not in LANGUAGES:
+        if request.query_params.get("lang", DEFAULT_LANGUAGE) not in LANGUAGES:
             raise bad_request(f"lang must be one of: {', '.join(LANGUAGES)}")
         self.facts = Facts()
         super().initial(request, *args, **kwargs)  # type: ignore[misc]

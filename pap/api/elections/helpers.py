@@ -23,8 +23,10 @@ from uuid import UUID
 
 from django.db.models import QuerySet
 
+from pap.api.common.constants import ELECTION_CODE_PREFIX
 from pap.api.common.facts import published_facts
-from pap.api.common.filters import ELECTION_CODE_PREFIX, PeopleFilters
+from pap.api.common.filters import PeopleFilters
+from pap.api.elections.constants import CENT
 from pap.db.models import (
     Candidacy,
     Contest,
@@ -33,9 +35,7 @@ from pap.db.models import (
     PersonCurrent,
     PlaceCurrent,
 )
-
-INDEPENDENT = "independent"
-CENT = Decimal("0.01")
+from pap.shared.constants import INDEPENDENT
 
 # ---------------------------------------------------------------- plain calculations
 

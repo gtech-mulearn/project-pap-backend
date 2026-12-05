@@ -29,7 +29,16 @@ from uuid import UUID
 
 from django.db.models import Exists, OuterRef, QuerySet, Subquery
 
+from pap.api.common.constants import (
+    STATUS_COMPLETED,
+    STATUS_DROPPED,
+    STATUS_IN_PROGRESS,
+    STATUS_MODIFIED,
+    STATUS_NO_RECORD,
+    STATUS_STALLED,
+)
 from pap.api.common.facts import published_facts
+from pap.api.promises.constants import MOVING
 from pap.api.works.helpers import work_statuses
 from pap.db.models import (
     Entity,
@@ -43,8 +52,6 @@ from pap.db.models import (
     SourceRecord,
     Topic,
 )
-
-MOVING = ("in_progress", "completed", "modified")
 
 # ---------------------------------------------------------------- plain rule
 
@@ -62,18 +69,18 @@ def promise_status(evidence: Sequence[Evidence]) -> str:
     kinds = {e.kind for e in evidence}
     work_states = [e.work_status for e in evidence if e.work_status is not None]
     if "cancellation" in kinds:
-        return "dropped"
+        return STATUS_DROPPED
     if "completion_report" in kinds or (
-        work_states and all(state == "completed" for state in work_states)
+        work_states and all(state == STATUS_COMPLETED for state in work_states)
     ):
-        return "completed"
-    if "modified" in work_states or "revised_order" in kinds:
-        return "modified"
-    if "stalled" in work_states:
-        return "stalled"
-    if any(e.kind is not None or e.work_status not in (None, "no_record") for e in evidence):
-        return "in_progress"
-    return "no_record"
+        return STATUS_COMPLETED
+    if STATUS_MODIFIED in work_states or "revised_order" in kinds:
+        return STATUS_MODIFIED
+    if STATUS_STALLED in work_states:
+        return STATUS_STALLED
+    if any(e.kind is not None or e.work_status not in (None, STATUS_NO_RECORD) for e in evidence):
+        return STATUS_IN_PROGRESS
+    return STATUS_NO_RECORD
 
 
 # ---------------------------------------------------------------- reading the records

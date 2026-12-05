@@ -28,6 +28,7 @@ from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 
+from pap.api.common.constants import PLATFORM, VERIFIED_EVENT
 from pap.db.models import Claim, ClaimEvent, SourceCurrent, SourceRecord
 
 
@@ -53,10 +54,6 @@ def interim_note() -> str:
     with `verified_by` naming this note. Unset it and every "?" returns. Nothing is stored.
     """
     return str(getattr(settings, "INTERIM_VERIFIED_NOTE", "") or "")
-
-
-PLATFORM = "platform"
-VERIFIED_EVENT = "verified"
 
 
 def verified_claim_ids(claim_ids: Iterable[Any]) -> set[str]:

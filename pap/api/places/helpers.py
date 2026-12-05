@@ -17,9 +17,8 @@ from uuid import UUID
 from django.db.models import QuerySet
 
 from pap.db.models import PlaceCurrent, PlaceOverlap
+from pap.shared.constants import PLACE_LOCAL_BODY
 from pap.util.response import not_found
-
-PLACE_TYPES = ("lok_sabha_constituency", "assembly_constituency", "local_body", "ward")
 
 
 def place_rows() -> QuerySet[PlaceCurrent]:
@@ -37,7 +36,7 @@ def get_place(public_id: str) -> PlaceCurrent:
 
 def body_id_of(place: PlaceCurrent) -> UUID | None:
     """The local body a place belongs to: itself, or the body of a ward."""
-    if place.place_type_code == "local_body":
+    if place.place_type_code == PLACE_LOCAL_BODY:
         return place.entity_id
     if place.place_type_code == "ward":
         return place.local_body_id
@@ -130,8 +129,8 @@ def descendant_ids(scope: PlaceCurrent) -> set[UUID]:
                 entity_id__in=list(mapped_ids)
             ).values_list("entity_id", "place_type_code")
         }
-        body_ids = {i for i, t in types.items() if t == "local_body"}
-    if scope.place_type_code == "local_body":
+        body_ids = {i for i, t in types.items() if t == PLACE_LOCAL_BODY}
+    if scope.place_type_code == PLACE_LOCAL_BODY:
         body_ids = {scope.entity_id}
     ids |= body_ids
     if body_ids:
@@ -163,7 +162,7 @@ def scope_counts(scope: PlaceCurrent) -> dict[str, Any]:
     ids = descendant_ids(scope)
     bodies = list(
         PlaceCurrent.objects.filter(
-            entity_id__in=ids - {scope.entity_id}, place_type_code="local_body"
+            entity_id__in=ids - {scope.entity_id}, place_type_code=PLACE_LOCAL_BODY
         )
         .order_by()
         .values_list("local_body_type_code", flat=True)

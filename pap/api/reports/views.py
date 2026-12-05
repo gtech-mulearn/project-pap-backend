@@ -17,7 +17,8 @@ from pap.api.common.mixins import ApiViewMixin
 from pap.api.reports import helpers
 from pap.api.reports.serializers import ReportReceiptSerializer, ReportSerializer
 from pap.api.reports.throttles import ReportRateThrottle
-from pap.util.response import NO_STORE, bad_request
+from pap.util.constants import NO_STORE
+from pap.util.response import bad_request
 
 
 class ReportCreateView(ApiViewMixin, generics.CreateAPIView):

@@ -14,6 +14,7 @@ from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
 from pap.api.funds import serializers as s
 from pap.api.funds.helpers import fund_positions, loans_of, place_debt
 from pap.api.places.helpers import get_place
+from pap.shared.constants import PLACE_LOCAL_BODY
 from pap.util.response import bad_request
 
 
@@ -31,7 +32,7 @@ class FundsView(NoHistoryMixin, ApiViewMixin, generics.RetrieveAPIView):
                 year = int(params["fy"][:4])
             except ValueError as exc:
                 raise bad_request("fy must look like 2025 or 2025-26") from exc
-        is_body = place.place_type_code == "local_body"
+        is_body = place.place_type_code == PLACE_LOCAL_BODY
         return s.FundsPage(
             place=place,
             positions=fund_positions(place, year),

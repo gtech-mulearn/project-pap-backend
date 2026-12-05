@@ -18,35 +18,22 @@ are not used. The parsing is plain functions so it can be tested without a datab
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from django.db.models import QuerySet
 
+from pap.api.common.constants import (
+    BODY_BY_TYPE,
+    ELECTION_CODE_PREFIX,
+    ELECTION_TYPES,
+    MAX_PLACES,
+    TENURE_RE,
+    TERM_YEARS,
+    YEAR_RE,
+)
 from pap.db.models import ElectionCurrent, LegislatureTerm, OfficeTermCurrent
 from pap.util.response import bad_request
-
-TERM_YEARS = 5
-MAX_PLACES = 20
-YEAR_RE = re.compile(r"^\d{4}$")
-TENURE_RE = re.compile(r"^(\d{4})-(\d{4})$")
-
-# election_type -> LegislatureTerm.body_code (office terms)
-BODY_BY_TYPE = {
-    "assembly": "state_assembly",
-    "lok_sabha": "lok_sabha",
-    "local_body": "local_council",
-}
-# election_type -> prefix of ElectionCurrent.election_type_code, which keeps the ECI kind
-# (ac-general -> ac_general, pc-general -> pc_general; a bye-election would be ac_bye...).
-# No local body elections are loaded yet; "sec_" is the State Election Commission's.
-ELECTION_CODE_PREFIX = {
-    "assembly": "ac_",
-    "lok_sabha": "pc_",
-    "local_body": "sec_",
-}
-ELECTION_TYPES = tuple(BODY_BY_TYPE)
 
 
 @dataclass(frozen=True)

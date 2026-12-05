@@ -16,7 +16,7 @@
 
 ## Python
 - Python 3.12, fully typed (`mypy --strict`), formatted and linted by ruff (line length 100).
-- App layout: `pap/db/` holds the ORM models (managed = False, one file per topic). Each API topic is a folder `pap/api/<topic>/` with `urls.py`, `views.py` (DRF class-based generic views + mixins), `serializers.py`, `helpers.py` (ORM reads, status and total rules) and `tests/`. Shared mixins, paging and facts are in `pap/api/common/`. Writes go through services (`tasks.py`, importer), never straight from a view. See `pap/api/README.md`.
+- App layout: `pap/db/` holds the ORM models (managed = False, one file per topic). Each API topic is a folder `pap/api/<topic>/` with `urls.py`, `views.py` (DRF class-based generic views + mixins), `serializers.py`, `helpers.py` (ORM reads, status and total rules) and `tests/`. Shared mixins, paging and facts are in `pap/api/common/`. Constants: each module keeps its own in a `constants.py` next to its code (for example `pap/api/works/constants.py`, `pap/ingest/constants.py`). A constant used by two or more modules goes in `pap/shared/constants.py` (languages, versions, place types, role codes, source kinds, public ID prefixes). Never define the same value in two files, and never import another module's `constants.py` for a value that is really shared. Writes go through services (`tasks.py`, importer), never straight from a view. See `pap/api/README.md`.
 - No migrations folders and no SQL inside apps: all SQL lives in `database/`.
 - Parameterised SQL only. Never build SQL from user input; use `psycopg.sql.Identifier` for names.
 - Settings and secrets come from env vars via `config/settings/base.py:env()`. Never hard-code secrets.

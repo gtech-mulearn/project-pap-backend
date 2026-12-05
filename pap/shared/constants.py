@@ -1,0 +1,61 @@
+"""Constants shared across the project.
+
+A constant used by one module lives in that module's own `constants.py`. When a second
+module needs it, move it here. Values are part of the public contract: change them only
+with an ADR (IDs) or an API version bump (vocabularies).
+"""
+
+# ---------------------------------------------------------------- languages (rule 8)
+# BCP 47 tags of the two required languages. Others (hi, ta) come with later state packs.
+LANGUAGES = ("en", "ml")
+DEFAULT_LANGUAGE = "en"
+
+# ---------------------------------------------------------------- versions
+API_SCHEMA_VERSION = "1.0.0"
+LEDGER_SCHEMA_VERSION = "1.0.0"
+
+# ---------------------------------------------------------------- place types
+PLACE_LOK_SABHA = "lok_sabha_constituency"
+PLACE_ASSEMBLY = "assembly_constituency"
+PLACE_LOCAL_BODY = "local_body"
+PLACE_WARD = "ward"
+PLACE_TYPES = (PLACE_LOK_SABHA, PLACE_ASSEMBLY, PLACE_LOCAL_BODY, PLACE_WARD)
+
+# Election types in the API filters; the local body type shares the place type's spelling.
+ELECTION_ASSEMBLY = "assembly"
+ELECTION_LOK_SABHA = "lok_sabha"
+
+# ---------------------------------------------------------------- posts and levels
+ROLE_MP = "mp"
+ROLE_MLA = "mla"
+ROLE_WARD_MEMBER = "ward_member"
+ROLE_COUNCILLOR = "councillor"
+LEVEL_MP = ROLE_MP
+LEVEL_MLA = ROLE_MLA
+LEVEL_LOCAL_BODY_HEAD = "local_body_head"
+LEVEL_WARD_MEMBER = ROLE_WARD_MEMBER
+# Roles that mean "a member of a ward" (a municipality calls them councillors).
+WARD_ROLES = (ROLE_WARD_MEMBER, ROLE_COUNCILLOR)
+
+# ---------------------------------------------------------------- candidates and parties
+INDEPENDENT = "independent"
+
+# ---------------------------------------------------------------- source kinds
+SOURCE_KIND_OFFICIAL_DOCUMENT = "official_document"
+SOURCE_KIND_COMMUNITY_DATA = "community_data"
+
+# ---------------------------------------------------------------- public ID prefixes
+# IDs are permanent (see pap/ingest/ids.py): never change these values.
+PREFIX_COUNTRY = "ocd-division/country:in"
+PREFIX_PERSON = "pap-person:"
+PREFIX_PARTY = "pap-party:"
+PREFIX_ELECTION = "pap-election:"
+PREFIX_CONTEST = "pap-contest:"
+PREFIX_CANDIDACY = "pap-candidacy:"
+PREFIX_POST = "pap-post:"
+PREFIX_TERM = "pap-term:"
+PREFIX_LEGISLATURE = "pap-legislature:"
+PREFIX_OVERLAP = "pap-overlap:"
+PREFIX_SOURCE_HASH = "pap-src:sha256:"
+PREFIX_SOURCE_LINK = "pap-src:link:"
+PREFIX_IMAGE = "pap-image:"

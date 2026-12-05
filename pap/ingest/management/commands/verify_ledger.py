@@ -15,9 +15,8 @@ from typing import Any
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 
+from pap.ingest.constants import MAX_LISTED_PROBLEMS
 from pap.ingest.ledger import verify_chain
-
-MAX_LISTED = 50
 
 
 class Command(BaseCommand):
@@ -29,9 +28,9 @@ class Command(BaseCommand):
             cursor.execute("SELECT count(*) FROM claim")
             total = cursor.fetchone()
         if problems:
-            for line in problems[:MAX_LISTED]:
+            for line in problems[:MAX_LISTED_PROBLEMS]:
                 self.stderr.write(f"  {line}")
-            if len(problems) > MAX_LISTED:
-                self.stderr.write(f"  ... and {len(problems) - MAX_LISTED} more")
+            if len(problems) > MAX_LISTED_PROBLEMS:
+                self.stderr.write(f"  ... and {len(problems) - MAX_LISTED_PROBLEMS} more")
             raise CommandError(f"{len(problems)} problem(s) in the ledger")
         self.stdout.write(f"ledger ok: {total[0] if total else 0} claims checked")

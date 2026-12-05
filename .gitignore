@@ -15,6 +15,8 @@ db.sqlite3
 .pytest_cache/
 .coverage
 htmlcov/
+.local/
+.cache/
 
 # Django / Celery
 staticfiles/

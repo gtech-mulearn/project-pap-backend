@@ -9,6 +9,7 @@ from django.db.models import F, QuerySet
 from django.db.models.fields.json import KeyTextTransform
 
 from pap.api.common.filters import PeopleFilters, filter_terms
+from pap.api.parties.constants import PARTY_HOLDER_LEVELS
 from pap.api.people.helpers import roles_of
 from pap.api.people.holdings import (
     Holding,
@@ -21,8 +22,6 @@ from pap.api.people.holdings import (
 from pap.api.places.helpers import descendant_ids, descendant_ids_of_all
 from pap.db.models import PartyCurrent, PlaceCurrent
 from pap.util.response import not_found
-
-PARTY_HOLDER_LEVELS = ("mp", "mla", "local_body_head")
 
 
 def get_party(public_id: str) -> PartyCurrent:

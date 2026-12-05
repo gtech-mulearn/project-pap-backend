@@ -6,8 +6,8 @@ import pytest
 from django.http import QueryDict
 from rest_framework.exceptions import APIException
 
+from pap.api.common.constants import MAX_PLACES
 from pap.api.common.filters import (
-    MAX_PLACES,
     PeopleFilters,
     keys_overlapping,
     parse_filters,

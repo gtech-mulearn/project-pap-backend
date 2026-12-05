@@ -10,7 +10,12 @@ from collections import Counter
 from typing import Any
 from uuid import UUID
 
-from pap.api.common.constants import LEVEL_BY_ROLE, STRIP_LEVELS
+from pap.api.common.constants import (
+    COVERAGE_AVAILABLE,
+    COVERAGE_NOT_ADDED,
+    LEVEL_BY_ROLE,
+    STRIP_LEVELS,
+)
 from pap.api.people.holdings import current_holding_rows, representation_by_party
 from pap.api.places.helpers import descendant_ids, get_place
 from pap.api.promises.helpers import promises_by_topic_status
@@ -69,8 +74,8 @@ def overview(place_id: str) -> dict[str, Any]:
         "works_by_status": works,
         "promises_by_topic": promises,
         "coverage": {
-            "works": "available" if works else "not_added_yet",
-            "promises": "available" if promises else "not_added_yet",
-            "funds": "not_added_yet",
+            "works": COVERAGE_AVAILABLE if works else COVERAGE_NOT_ADDED,
+            "promises": COVERAGE_AVAILABLE if promises else COVERAGE_NOT_ADDED,
+            "funds": COVERAGE_NOT_ADDED,
         },
     }

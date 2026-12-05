@@ -20,15 +20,24 @@ from typing import Any
 from uuid import UUID
 
 from pap.ingest import ids, photos, text
+from pap.ingest.constants import (
+    AC_DELIMITATION,
+    AC_TO_PC,
+    AGE_TOLERANCE,
+    ASSEMBLY_SEATS,
+    BODY_POSTS,
+    COUNCIL_TERM,
+    LOK_SABHA_SEATS,
+    PC_DELIMITATION,
+    REFERENCE_DIR,
+    STATE,
+    WARD_DELIMITATION,
+    WARD_POSTS,
+)
 from pap.ingest.ledger import Ledger, SourceRow
 from pap.ingest.photos import PhotoFile, find_photo
 from pap.ingest.workbooks import (
-    AC_TO_PC,
-    ASSEMBLY_SEATS,
-    BODY_POSTS,
     ELECTIONS,
-    LOK_SABHA_SEATS,
-    WARD_POSTS,
     Batch,
     Candidate,
     Cite,
@@ -37,16 +46,19 @@ from pap.ingest.workbooks import (
     SourceDef,
     local_body_reference,
 )
+from pap.shared.constants import (
+    INDEPENDENT,
+    PLACE_ASSEMBLY,
+    PLACE_LOCAL_BODY,
+    PLACE_LOK_SABHA,
+    ROLE_COUNCILLOR,
+    ROLE_MLA,
+    ROLE_MP,
+    ROLE_WARD_MEMBER,
+    SOURCE_KIND_COMMUNITY_DATA,
+    SOURCE_KIND_OFFICIAL_DOCUMENT,
+)
 from pap.util import names
-
-STATE = "kl"
-PC_DELIMITATION = 2008
-AC_DELIMITATION = 2008
-WARD_DELIMITATION = 2025
-COUNCIL_TERM = "2025-2030"
-# Years of slack when comparing a candidate's age at two elections (ages are rounded).
-AGE_TOLERANCE = 2
-PILOT_PC = 12
 
 Refs = dict[str, Any]
 
@@ -151,9 +163,7 @@ class Importer:
             public_id,
             STATE,
             {
-                "place_type_code": "assembly_constituency"
-                if seat_type == "ac"
-                else "lok_sabha_constituency",
+                "place_type_code": PLACE_ASSEMBLY if seat_type == "ac" else PLACE_LOK_SABHA,
                 "name": {"en": name},
                 "slug": text.slugify(name),
                 "eci_number": number,
@@ -189,7 +199,7 @@ class Importer:
             public_id,
             STATE,
             {
-                "place_type_code": "local_body",
+                "place_type_code": PLACE_LOCAL_BODY,
                 "name": {"en": body.name_en},
                 "slug": text.slugify(body.name_en.removesuffix(" Grama Panchayat")),
                 "lgd_code": body.lgd_code,
@@ -526,7 +536,7 @@ class Importer:
                     STATE,
                     {
                         "name_on_ballot": c.name,
-                        "party_id": party[1] if party else "independent",
+                        "party_id": party[1] if party else INDEPENDENT,
                         "symbol.en": c.symbol,
                         "age_at_election": c.age,
                         "category": text.code(c.category) if c.category else None,
@@ -580,7 +590,7 @@ class Importer:
     ) -> None:
         seat_public = ids.constituency(STATE, election.seat_type, AC_DELIMITATION, number)
         seat_id = self.ledger.entity(seat_public, "constituency", STATE)
-        role = "mla" if election.seat_type == "ac" else "mp"
+        role = ROLE_MLA if election.seat_type == "ac" else ROLE_MP
         post_public = ids.post(seat_public, role)
         post_id = self.ledger.entity(post_public, "post", STATE)
         self.ledger.identity(
@@ -610,7 +620,7 @@ class Importer:
             STATE,
             {
                 "person_id": person_public,
-                "party_id": party[1] if party else "independent",
+                "party_id": party[1] if party else INDEPENDENT,
                 "start_kind_code": "by_election" if election.bye_seat else "elected",
             },
             election.result_on,
@@ -798,7 +808,9 @@ class Importer:
             )
             self.person_projection(person_id, person_public)
             party = self.party(m.party, m.cite, self.today)
-            ward_role = "councillor" if m.body.type_code in ("mty", "mcorp") else "ward_member"
+            ward_role = (
+                ROLE_COUNCILLOR if m.body.type_code in ("mty", "mcorp") else ROLE_WARD_MEMBER
+            )
             self._term(
                 ward_id,
                 ward_public,
@@ -867,7 +879,7 @@ class Importer:
             STATE,
             {
                 "person_id": person_public,
-                "party_id": party[1] if party else "independent",
+                "party_id": party[1] if party else INDEPENDENT,
                 "start_kind_code": "elected",
                 **extra,
             },
@@ -902,14 +914,14 @@ def _lgd_source(body: LocalBodyRef) -> SourceDef:
         "Government of India (SECC report)" if official else "Wikidata",
         url,
         "reference_listing",
-        source_kind_code="official_document" if official else "community_data",
+        source_kind_code=(
+            SOURCE_KIND_OFFICIAL_DOCUMENT if official else SOURCE_KIND_COMMUNITY_DATA
+        ),
     )
 
 
 def local_body_reference_row(name: str) -> dict[str, str]:
     import csv
-
-    from pap.ingest.workbooks import REFERENCE_DIR
 
     with (REFERENCE_DIR / "kl_ernakulam_local_bodies.csv").open(encoding="utf-8") as handle:
         for row in csv.DictReader(handle):

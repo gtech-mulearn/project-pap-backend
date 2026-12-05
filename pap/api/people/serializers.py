@@ -85,7 +85,6 @@ class RepresentativeSerializer(serializers.Serializer):  # type: ignore[type-arg
     start_on = serializers.SerializerMethodField()
     end_on = serializers.ReadOnlyField()
     portfolio = serializers.SerializerMethodField()
-    office_term_id = serializers.SerializerMethodField()
 
     def get_person(self, obj: Holding) -> dict[str, Any]:
         return person_ref(obj.person)
@@ -106,9 +105,6 @@ class RepresentativeSerializer(serializers.Serializer):  # type: ignore[type-arg
 
     def get_portfolio(self, obj: Holding) -> Any:
         return self.context["facts"](obj.portfolio, obj.fact_refs.get("portfolio"))
-
-    def get_office_term_id(self, obj: Holding) -> None:
-        return None
 
 
 class DirectoryHoldingSerializer(HoldingSerializer):
@@ -212,11 +208,7 @@ class PersonDetailSerializer(serializers.Serializer):  # type: ignore[type-arg]
         return []
 
     def get_coverage(self, obj: PersonCurrent) -> dict[str, str]:
-        return {
-            "affidavits": "not_added_yet",
-            "promises": "not_added_yet",
-            "works": "not_added_yet",
-        }
+        return helpers.person_coverage(obj)
 
     def get_updated_at(self, obj: PersonCurrent) -> Any:
         return last_changed_at(obj.entity_id)

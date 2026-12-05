@@ -20,11 +20,11 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from pap.util.response import NO_STORE, unavailable
+from pap.common.constants import HEARTBEAT_KEY
+from pap.util.constants import NO_STORE
+from pap.util.response import unavailable
 
 logger = logging.getLogger(__name__)
-
-HEARTBEAT_KEY = "pap:heartbeat:beat"
 
 
 def redis_client() -> redis.Redis:

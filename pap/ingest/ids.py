@@ -6,7 +6,23 @@ UUIDv7 minted by the importer after matching; other records use a pap-<kind>: pr
 
 from __future__ import annotations
 
-COUNTRY = "ocd-division/country:in"
+from pap.shared.constants import (
+    PREFIX_CANDIDACY,
+    PREFIX_CONTEST,
+    PREFIX_COUNTRY,
+    PREFIX_ELECTION,
+    PREFIX_IMAGE,
+    PREFIX_LEGISLATURE,
+    PREFIX_OVERLAP,
+    PREFIX_PARTY,
+    PREFIX_PERSON,
+    PREFIX_POST,
+    PREFIX_SOURCE_HASH,
+    PREFIX_SOURCE_LINK,
+    PREFIX_TERM,
+)
+
+COUNTRY = PREFIX_COUNTRY
 
 
 def state(state_code: str) -> str:
@@ -27,52 +43,52 @@ def ward(body_public_id: str, delimitation: int, number: int) -> str:
 
 
 def person(uuid: str) -> str:
-    return f"pap-person:{uuid}"
+    return f"{PREFIX_PERSON}{uuid}"
 
 
 def party(code: str) -> str:
-    return f"pap-party:in/{code}"
+    return f"{PREFIX_PARTY}in/{code}"
 
 
 def election(authority: str, state_code: str, poll_month: str, kind: str) -> str:
     """pap-election:eci/kl/2026-04/ac-general"""
-    return f"pap-election:{authority}/{state_code}/{poll_month}/{kind}"
+    return f"{PREFIX_ELECTION}{authority}/{state_code}/{poll_month}/{kind}"
 
 
 def contest(election_public_id: str, seat_public_id: str) -> str:
-    return f"pap-contest:{election_public_id.removeprefix('pap-election:')}#{seat_public_id}"
+    return f"{PREFIX_CONTEST}{election_public_id.removeprefix(PREFIX_ELECTION)}#{seat_public_id}"
 
 
 def candidacy(contest_public_id: str, person_public_id: str) -> str:
-    return f"pap-candidacy:{contest_public_id.removeprefix('pap-contest:')}#{person_public_id}"
+    return f"{PREFIX_CANDIDACY}{contest_public_id.removeprefix(PREFIX_CONTEST)}#{person_public_id}"
 
 
 def post(place_public_id: str, role_code: str, post_key: str = "") -> str:
     """A post. post_key tells apart several posts of one role at one place (each minister)."""
     suffix = f":{post_key}" if post_key else ""
-    return f"pap-post:{place_public_id}#{role_code}{suffix}"
+    return f"{PREFIX_POST}{place_public_id}#{role_code}{suffix}"
 
 
 def office_term(post_public_id: str, term_key: str) -> str:
-    return f"pap-term:{post_public_id.removeprefix('pap-post:')}@{term_key}"
+    return f"{PREFIX_TERM}{post_public_id.removeprefix(PREFIX_POST)}@{term_key}"
 
 
 def legislature_term(body_place_public_id: str, body_code: str, term_key: str) -> str:
-    return f"pap-legislature:{body_place_public_id}#{body_code}@{term_key}"
+    return f"{PREFIX_LEGISLATURE}{body_place_public_id}#{body_code}@{term_key}"
 
 
 def overlap(place_public_id: str, seat_public_id: str) -> str:
-    return f"pap-overlap:{place_public_id}@{seat_public_id}"
+    return f"{PREFIX_OVERLAP}{place_public_id}@{seat_public_id}"
 
 
 def source(sha256_hex: str) -> str:
-    return f"pap-src:sha256:{sha256_hex}"
+    return f"{PREFIX_SOURCE_HASH}{sha256_hex}"
 
 
 def link_source(link_key_hex: str) -> str:
     """A source known only by its link (alter 0010)."""
-    return f"pap-src:link:{link_key_hex}"
+    return f"{PREFIX_SOURCE_LINK}{link_key_hex}"
 
 
 def image(subject_public_id: str, role_code: str, image_key: str) -> str:
-    return f"pap-image:{subject_public_id}#{role_code}:{image_key}"
+    return f"{PREFIX_IMAGE}{subject_public_id}#{role_code}:{image_key}"

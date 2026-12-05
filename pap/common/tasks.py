@@ -6,9 +6,8 @@ import time
 
 from celery import shared_task
 
-from pap.common.health import HEARTBEAT_KEY, redis_client
-
-HEARTBEAT_TTL_SECONDS = 600
+from pap.common.constants import HEARTBEAT_KEY, HEARTBEAT_TTL_SECONDS
+from pap.common.health import redis_client
 
 
 @shared_task(name="pap.common.tasks.heartbeat", ignore_result=True)

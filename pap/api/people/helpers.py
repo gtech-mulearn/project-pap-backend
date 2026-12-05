@@ -8,7 +8,12 @@ from django.db.models import F, QuerySet
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
 
-from pap.api.common.constants import LEVEL_BY_ROLE, STRIP_LEVELS
+from pap.api.common.constants import (
+    COVERAGE_AVAILABLE,
+    COVERAGE_NOT_ADDED,
+    LEVEL_BY_ROLE,
+    STRIP_LEVELS,
+)
 from pap.api.common.filters import PeopleFilters, filter_terms
 from pap.api.elections.helpers import CandidateRow, ContestRow, contest_results, contest_rows
 from pap.api.people.holdings import (
@@ -19,7 +24,15 @@ from pap.api.people.holdings import (
     level_rank,
 )
 from pap.api.places.helpers import descendant_ids_of_all
-from pap.db.models import Candidacy, OfficeTermCurrent, PersonCurrent
+from pap.db.models import (
+    Candidacy,
+    Manifesto,
+    OfficeTermCurrent,
+    PersonCurrent,
+    PromiseCurrent,
+    WorkCurrent,
+)
+from pap.shared.constants import INDEPENDENT
 from pap.util.response import not_found
 
 
@@ -65,7 +78,7 @@ def directory_rows(
     rows = filter_terms(base, f).filter(post__post__role_code__in=roles_of(STRIP_LEVELS))
     if level:
         rows = rows.filter(post__post__role_code__in=roles_of((level,)))
-    if party == "independent":
+    if party == INDEPENDENT:
         rows = rows.filter(party__party_current__isnull=True)
     elif party:
         rows = rows.filter(party__party_current__public_id=party)
@@ -90,6 +103,23 @@ class PersonElection:
 
     contest: ContestRow
     candidate: CandidateRow
+
+
+def person_coverage(person: PersonCurrent) -> dict[str, str]:
+    """Which kinds of record exist for the person yet, read from the tables when asked.
+
+    Works are those the person proposed; promises are those in a manifesto the person issued.
+    There is no affidavit table yet, so affidavits stay "not added yet".
+    """
+    has_works = WorkCurrent.objects.filter(proposed_by_person_id=person.entity_id).exists()
+    has_promises = PromiseCurrent.objects.filter(
+        manifesto_id__in=Manifesto.objects.filter(issuer_id=person.entity_id).values("id")
+    ).exists()
+    return {
+        "affidavits": COVERAGE_NOT_ADDED,
+        "promises": COVERAGE_AVAILABLE if has_promises else COVERAGE_NOT_ADDED,
+        "works": COVERAGE_AVAILABLE if has_works else COVERAGE_NOT_ADDED,
+    }
 
 
 def elections_of(person: PersonCurrent) -> list[PersonElection]:

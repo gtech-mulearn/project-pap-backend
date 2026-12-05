@@ -23,10 +23,8 @@ from django.db.backends.utils import CursorWrapper
 from psycopg import sql
 
 from pap.ingest import ids
+from pap.ingest.constants import CHAIN_COLUMNS, HASH_VERSION, SCHEMA_VERSION
 from pap.ingest.workbooks import SourceDef
-
-SCHEMA_VERSION = "1.0.0"
-HASH_VERSION = "pap-claim-hash-v1"
 
 
 def _canonical(value: Any) -> str:
@@ -113,13 +111,6 @@ def check_chain(rows: Iterable[Mapping[str, Any]]) -> list[str]:
             problems.append(f"{label}: stored hash is not the hash of its fields")
         previous = row
     return problems
-
-
-CHAIN_COLUMNS = (
-    "id, state_code, entity_id, field_key, value, valid_from, valid_to, source_record_id, "
-    "source_locator, source_kind_code, supersedes_claim_id, schema_version, publishable, "
-    "chain_seq, prev_hash, hash"
-)
 
 
 def verify_chain(cursor: CursorWrapper) -> list[str]:

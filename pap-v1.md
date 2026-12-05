@@ -504,7 +504,6 @@ Response `200`:
           "type": "lok_sabha_constituency"
         },
         "level": "mp",
-        "office_term_id": null,
         "party": {
           "claim_id": "01a23f71-390a-77ef-9317-027579527573",
           "source": "1ee42c856add",
@@ -609,7 +608,6 @@ Response `200`:
         "type": "lok_sabha_constituency"
       },
       "level": "mp",
-      "office_term_id": null,
       "party": {
         "claim_id": "01a23f71-390a-77ef-9317-027579527573",
         "source": "1ee42c856add",
@@ -660,7 +658,6 @@ Response `200`:
         "type": "assembly_constituency"
       },
       "level": "mla",
-      "office_term_id": null,
       "party": {
         "claim_id": "01a23f71-38d2-7964-89e2-3b5def6b412f",
         "source": "1ecd2e7efb23",
@@ -1010,7 +1007,9 @@ Response `200`:
 ### `GET /api/v1/people/{id}`
 One person: offices held (current and past), elections stood in, and the check state. Affidavit data
 appears only as declared in the affidavit; criminal cases are shown only as declared, with
-"A pending case is not a conviction."
+"A pending case is not a conviction." `coverage.works` is `available` when the person proposed a work,
+`coverage.promises` when a manifesto the person issued has promises, and `not_added_yet` otherwise.
+`coverage.affidavits` is `not_added_yet` until affidavits are loaded.
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/people/pap-person:01a23f71-374f-75db-a559-e767e7787fcf"

@@ -27,7 +27,7 @@ from django.db.models import (
 )
 from django.db.models.functions import Rank
 
-from pap.api.common.constants import LEVEL_BY_ROLE, level_of
+from pap.api.common.constants import LEVEL_BY_ROLE, STRIP_LEVEL_RANK, STRIP_LEVELS, level_of
 from pap.db.models import OfficeTermCurrent, PartyCurrent, PersonCurrent, PlaceCurrent
 
 
@@ -105,12 +105,11 @@ def current_holding_rows() -> QuerySet[OfficeTermCurrent]:
 
 def level_rank() -> Case:
     """SQL ordering of the levels shown in the directory: MP, MLA, head, ward member."""
-    order = {"mp": 0, "mla": 1, "local_body_head": 2, "ward_member": 3}
     return Case(
         *[
-            When(post__post__role_code=role, then=Value(order[level]))
+            When(post__post__role_code=role, then=Value(STRIP_LEVEL_RANK[level]))
             for role, level in LEVEL_BY_ROLE.items()
-            if level in order
+            if level in STRIP_LEVEL_RANK
         ],
         default=Value(9),
         output_field=IntegerField(),
@@ -132,6 +131,6 @@ def representation_by_party(scope_place_ids: Iterable[UUID]) -> Counter[tuple[st
     counts: Counter[tuple[str, UUID | None]] = Counter()
     for item in grouped:
         level = level_of(item["post__post__role_code"])
-        if level in ("mp", "mla", "local_body_head", "ward_member"):
+        if level in STRIP_LEVELS:
             counts[(level, item["party_id"])] += item["seats"]
     return counts

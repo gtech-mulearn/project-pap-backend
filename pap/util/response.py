@@ -40,12 +40,10 @@ from rest_framework import exceptions as drf_exceptions
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 
-logger = logging.getLogger(__name__)
+from pap.shared.constants import API_SCHEMA_VERSION, DEFAULT_LANGUAGE, LANGUAGES
+from pap.util.constants import NO_STORE
 
-SCHEMA_VERSION = "1.0.0"
-LANGUAGES = ("en", "ml")
-CACHE_CONTROL = "public, max-age=60, stale-while-revalidate=300"
-NO_STORE = "no-store"
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------- errors
@@ -127,8 +125,8 @@ def json_default(value: Any) -> Any:
 
 
 def _lang(request: Any) -> str:
-    lang = request.GET.get("lang", "en")
-    return str(lang) if lang in LANGUAGES else "en"
+    lang = request.GET.get("lang", DEFAULT_LANGUAGE)
+    return str(lang) if lang in LANGUAGES else DEFAULT_LANGUAGE
 
 
 def build_body(
@@ -144,7 +142,7 @@ def build_body(
     if isinstance(data, list):
         meta.setdefault("total", len(data))
     body = {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": API_SCHEMA_VERSION,
         "as_of": timezone.localdate().isoformat(),
         "status": status,
         "has_error": error is not None,

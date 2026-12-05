@@ -16,12 +16,11 @@ from typing import Any
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import connection, transaction
 
+from pap.ingest.constants import MAX_LISTED_PROBLEMS
 from pap.ingest.importer import Importer
 from pap.ingest.ledger import Ledger
 from pap.ingest.photos import PhotoFile, read_photos
 from pap.ingest.workbooks import read_workbook
-
-MAX_LISTED_ERRORS = 50
 
 
 class Command(BaseCommand):
@@ -58,9 +57,9 @@ class Command(BaseCommand):
                 raise CommandError(f"{path}: file not found")
             batch = read_workbook(path)
             if batch.errors:
-                for line in batch.errors[:MAX_LISTED_ERRORS]:
+                for line in batch.errors[:MAX_LISTED_PROBLEMS]:
                     self.stderr.write(f"  {line}")
-                more = len(batch.errors) - MAX_LISTED_ERRORS
+                more = len(batch.errors) - MAX_LISTED_PROBLEMS
                 if more > 0:
                     self.stderr.write(f"  ... and {more} more")
                 raise CommandError(

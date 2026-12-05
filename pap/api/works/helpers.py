@@ -35,8 +35,24 @@ from uuid import UUID
 from django.db.models import QuerySet
 from django.utils import timezone
 
+from pap.api.common.constants import (
+    STATUS_COMPLETED,
+    STATUS_DROPPED,
+    STATUS_IN_PROGRESS,
+    STATUS_MODIFIED,
+    STATUS_NO_RECORD,
+    STATUS_STALLED,
+)
 from pap.api.common.facts import published_facts
 from pap.api.elections.helpers import as_int
+from pap.api.works.constants import (
+    COMPLETION_EVENTS,
+    RELEASE_EVENTS,
+    SANCTION_EVENTS,
+    SPEND_EVENTS,
+    STALL_MONTHS,
+    TENTH,
+)
 from pap.db.models import (
     FundSchemeCurrent,
     MoneyEvent,
@@ -45,13 +61,6 @@ from pap.db.models import (
     WorkCurrent,
     WorkPlace,
 )
-
-STALL_MONTHS = 12
-SANCTION_EVENTS = ("administrative_sanction", "technical_sanction", "revised_order")
-RELEASE_EVENTS = ("release",)
-SPEND_EVENTS = ("running_bill", "final_bill", "other_payment")
-COMPLETION_EVENTS = ("completion_certificate", "utilisation_certificate")
-TENTH = Decimal("0.1")
 
 # ---------------------------------------------------------------- plain rules
 
@@ -92,19 +101,19 @@ def work_status(due_on: date | None, events: Sequence[EventRow], today: date) ->
     """The status of a work from its official events (see the module note)."""
     kinds = {e.event_type_code for e in events}
     if "cancellation" in kinds:
-        return "dropped"
+        return STATUS_DROPPED
     if kinds & set(COMPLETION_EVENTS):
-        return "completed"
+        return STATUS_COMPLETED
     cutoff = months_before(today, STALL_MONTHS)
     dated = [e.event_on for e in events if e.event_on is not None]
     quiet = not dated or max(dated) < cutoff
     if "stop_order" in kinds or (due_on is not None and due_on < cutoff and quiet):
-        return "stalled"
+        return STATUS_STALLED
     if "revised_order" in kinds:
-        return "modified"
+        return STATUS_MODIFIED
     if events:
-        return "in_progress"
-    return "no_record"
+        return STATUS_IN_PROGRESS
+    return STATUS_NO_RECORD
 
 
 def _latest(events: Iterable[EventRow], nulls_first: bool) -> list[EventRow]:
@@ -326,7 +335,7 @@ def scope_work_summary(place_ids: Iterable[UUID]) -> dict[str, Any]:
     rows = work_rows(list(works_in(place_ids).exclude(is_multi_seat=True)))
     return {
         "work_count": len(rows),
-        "completed_work_count": sum(1 for r in rows if r.status == "completed"),
+        "completed_work_count": sum(1 for r in rows if r.status == STATUS_COMPLETED),
         "sanctioned_paise": sum_known(r.sanctioned_paise for r in rows),
         "released_paise": sum_known(r.released_paise for r in rows),
         "spent_paise": sum_known(r.spent_paise for r in rows),

@@ -29,9 +29,8 @@ from pap.api.places.browse import child_ids
 from pap.api.places.helpers import get_place, place_rows
 from pap.api.places.representatives import representatives_of
 from pap.db.models import LegislatureTerm, PlaceCurrent
+from pap.shared.constants import PLACE_LOCAL_BODY, ROLE_MLA, ROLE_MP, WARD_ROLES
 from pap.util.response import bad_request
-
-WARD_ROLES = ("ward_member", "councillor")
 
 
 class PlaceListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
@@ -80,7 +79,7 @@ class PlaceWardsView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
 
     def get_queryset(self) -> list[Any]:
         body = get_place(self.kwargs["public_id"])
-        if body.place_type_code != "local_body":
+        if body.place_type_code != PLACE_LOCAL_BODY:
             raise bad_request("wards are listed for a local body")
         wards = list(
             PlaceCurrent.objects.filter(
@@ -111,7 +110,7 @@ class PlaceTermsView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
     def get_serializer_class(self) -> Any:
         return (
             s.BodyTermSerializer
-            if self._place().place_type_code == "local_body"
+            if self._place().place_type_code == PLACE_LOCAL_BODY
             else s.TermSerializer
         )
 
@@ -122,7 +121,7 @@ class PlaceTermsView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
 
     def get_queryset(self) -> list[Any]:
         place = self._place()
-        if place.place_type_code == "local_body":
+        if place.place_type_code == PLACE_LOCAL_BODY:
             ward_ids = PlaceCurrent.objects.filter(
                 local_body_id=place.entity_id, place_type_code="ward"
             ).values("entity_id")
@@ -133,7 +132,9 @@ class PlaceTermsView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
             }
             return [SimpleNamespace(term_key=k) for k in sorted(keys, reverse=True)]
         rows = holdings(
-            holding_rows().filter(place_id=place.entity_id, post__post__role_code__in=("mla", "mp"))
+            holding_rows().filter(
+                place_id=place.entity_id, post__post__role_code__in=(ROLE_MLA, ROLE_MP)
+            )
         )
         return sorted(
             rows,

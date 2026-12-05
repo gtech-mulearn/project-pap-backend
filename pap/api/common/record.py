@@ -8,7 +8,8 @@ from uuid import UUID
 
 from django.db.models import Count, Max
 
-from pap.api.common.facts import VERIFIED_EVENT, published_facts
+from pap.api.common.constants import VERIFIED_EVENT
+from pap.api.common.facts import published_facts
 from pap.db.models import Claim, ClaimEvent
 
 

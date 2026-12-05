@@ -21,35 +21,19 @@ from django.db.models import IntegerField, Max
 from django.db.models.functions import Cast, Substr
 from django.utils import timezone
 
+from pap.api.reports.constants import (
+    FIELDS,
+    INTAKE_SERVICE_KEY,
+    ISSUE_KINDS,
+    MAX_DESCRIPTION,
+    MAX_URL,
+    REPORT_DB_ALIAS,
+)
 from pap.db.models import Entity, Report, ServiceAccount
 from pap.ingest.text import personal_data_error
+from pap.shared.constants import LANGUAGES
 from pap.util.response import bad_request, unavailable
 
-# The report table is written through its own database role (report_intake) in production.
-# Point this at that database alias when it exists; every write below uses it.
-REPORT_DB_ALIAS = "default"
-INTAKE_SERVICE_KEY = "report_intake"
-
-ISSUE_KINDS = {
-    "number_wrong": "correction",
-    "wrong_person_or_party": "correction",
-    "out_of_date": "correction",
-    "record_missing": "missing_source",
-    "translation": "correction",
-    "other": "correction",
-}
-FIELDS = (
-    "page_path",
-    "issue_kind",
-    "description",
-    "suggested_url",
-    "target_id",
-    "submission_key",
-    "lang",
-)
-MAX_DESCRIPTION = 2000
-MAX_URL = 500
-LANGUAGE_TAGS = ("en", "ml")
 _PATH = re.compile(r"^/[^?#\s]{0,300}$")
 _PATH_HELP = "page_path must be a site path such as /en/kl/ac/2008/77"
 # "RPT-2026-" is 9 characters, so the running number starts at the 10th.
@@ -80,7 +64,7 @@ def clean_description(value: Any) -> str:
 
 
 def clean_lang(value: Any) -> str:
-    if value not in LANGUAGE_TAGS:
+    if value not in LANGUAGES:
         raise bad_request("lang must be en or ml")
     return str(value)
 

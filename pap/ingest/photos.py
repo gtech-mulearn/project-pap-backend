@@ -14,13 +14,8 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-MAX_PHOTO_BYTES = 5 * 1024 * 1024
-MEDIA_TYPES = {
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".png": "image/png",
-    ".webp": "image/webp",
-}
+from pap.ingest.constants import MAX_PHOTO_BYTES, MEDIA_TYPES
+
 _TITLES = re.compile(r"^(shri|smt|adv|dr|prof)\b\.?\s*")
 
 

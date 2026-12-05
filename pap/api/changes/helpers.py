@@ -13,10 +13,9 @@ from uuid import UUID
 
 from django.db.models import QuerySet
 
+from pap.api.changes.constants import SINCE_LENGTH
 from pap.db.models import Claim, SourceCurrent, SourceRecord
 from pap.util.response import bad_request
-
-SINCE_LENGTH = len("YYYY-MM-DD")
 
 
 @dataclass(frozen=True)

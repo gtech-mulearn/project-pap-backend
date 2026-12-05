@@ -8,10 +8,8 @@ from django.http import HttpRequest
 from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
 
+from pap.api.common.constants import DEFAULT_LIMIT, MAX_LIMIT
 from pap.util.response import bad_request, ok, page_links
-
-DEFAULT_LIMIT = 50
-MAX_LIMIT = 100
 
 
 class ApiPagination(LimitOffsetPagination):

@@ -5,6 +5,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from pap.db.models import PlaceCurrent, PlaceOverlap
+from pap.shared.constants import PLACE_LOCAL_BODY
 
 
 def child_ids(parent: PlaceCurrent) -> set[UUID]:
@@ -22,7 +23,7 @@ def child_ids(parent: PlaceCurrent) -> set[UUID]:
                 "place_id", flat=True
             )
         )
-    if parent.place_type_code == "local_body":
+    if parent.place_type_code == PLACE_LOCAL_BODY:
         ids |= set(
             PlaceCurrent.objects.filter(
                 local_body_id=parent.entity_id, place_type_code="ward"

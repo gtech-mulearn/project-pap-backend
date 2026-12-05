@@ -11,10 +11,8 @@ from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 
+from pap.common.constants import MAX_HEARTBEAT_AGE_SECONDS
 from pap.common.health import heartbeat_age_seconds
-
-# beat schedules the heartbeat every 30 s; allow a few misses before calling it unhealthy.
-MAX_HEARTBEAT_AGE_SECONDS = 120
 
 
 class Command(BaseCommand):

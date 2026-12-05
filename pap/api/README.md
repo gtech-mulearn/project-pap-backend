@@ -9,6 +9,7 @@ pap/
   util/response.py     the one response shape, the renderer and the error handler
   api/
     common/            shared mixins, pagination, facts, serializer fields, constants
+    <topic>/constants.py   constants of that topic only; cross-project ones are in pap/shared/constants.py
     <topic>/           places, people, parties, elections, promises, works, funds,
                        records, search, changes, overview, reports
       urls.py          the topic's routes (included from pap/api/urls.py)
