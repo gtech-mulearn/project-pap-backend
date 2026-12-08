@@ -36,6 +36,9 @@ jobs:
           DEV_SERVER_SSH_PORT: ${{ secrets.DEV_SERVER_SSH_PORT || '22' }}
           DEV_SERVER_SSH_KEY: ${{ secrets.DEV_SERVER_SSH_KEY }}
           DEV_SERVER_KNOWN_HOSTS: ${{ secrets.DEV_SERVER_KNOWN_HOSTS }}
+          # Short-lived, read-only token (permissions: contents: read). It is sent to the VM
+          # over the SSH connection's stdin for the git fetch, so the VM needs no GitHub key.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           : "${DEV_SERVER_HOST:?Set the dev-server host}"
@@ -49,13 +52,14 @@ jobs:
           printf '%s\n' "$DEV_SERVER_SSH_KEY" > "$ssh_dir/key"
           printf '%s\n' "$DEV_SERVER_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
 
-          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 \
-            -o "UserKnownHostsFile=$ssh_dir/known_hosts" -i "$ssh_dir/key" \
-            -p "$DEV_SERVER_SSH_PORT" -- "$DEV_SERVER_USER@$DEV_SERVER_HOST" \
-            bash -s -- "$GITHUB_SHA" <<'REMOTE'
+          # The first line sent on stdin sets the token, the rest is the script. The token
+          # never appears in a command line on the VM (git reads it from its environment).
+          {
+          printf "GH_TOKEN='%s'\n" "$GH_TOKEN"
+          cat <<'REMOTE'
           set -euo pipefail
           target=$1
+          repo_slug=$2
           repo="$HOME/project-pap-backend"
           env_file="$HOME/.config/pap/dev-server.env"
           state_dir="$HOME/.local/share/pap/dev-server"
@@ -63,8 +67,20 @@ jobs:
           exec 9> "$state_dir/deploy.lock"
           flock 9
 
+          # git over HTTPS with the short-lived workflow token; the stored origin URL has no secret
+          gh_git() {
+            GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+              git "$@"
+          }
+
+          if [[ ! -d "$repo/.git" ]]; then
+            echo "First deploy: cloning $repo_slug into $repo"
+            gh_git clone --no-checkout "https://github.com/$repo_slug.git" "$repo"
+          fi
+
           cd "$repo"
-          git fetch --prune origin
+          gh_git fetch --prune origin
           if [[ "$(git rev-parse origin/dev-server)" != "$target" ]]; then
             echo 'Skipping this release because dev-server has advanced.'
             exit 0
@@ -85,3 +101,8 @@ jobs:
           fi
           exit 1
           REMOTE
+          } | ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 \
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts" -i "$ssh_dir/key" \
+            -p "$DEV_SERVER_SSH_PORT" -- "$DEV_SERVER_USER@$DEV_SERVER_HOST" \
+            bash -s -- "$GITHUB_SHA" "$GITHUB_REPOSITORY"
