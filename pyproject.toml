@@ -1,0 +1,87 @@
+[project]
+name = "pap-backend"
+version = "0.1.0"
+description = "Political Accountability Platform: database, public API and data pipeline"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "django~=5.2.0",
+    "djangorestframework~=3.16",
+    "psycopg[binary]~=3.2",
+    "celery[redis]~=5.5",
+    "redis>=5,<7",
+    "structlog>=24.4",
+    "gunicorn~=23.0",
+    "openpyxl~=3.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest~=8.3",
+    "pytest-django~=4.10",
+    "ruff>=0.9",
+    "mypy~=1.15",
+    "django-stubs[compatible-mypy]~=5.2.0",
+    "celery-types>=0.23",
+    "pre-commit~=4.1",
+]
+
+[tool.uv]
+package = false
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F",   # pycodestyle, pyflakes
+    "I",             # isort
+    "B",             # bugbear
+    "UP",            # pyupgrade
+    "S",             # bandit (security)
+    "DJ",            # django
+    "SIM", "C4", "RUF", "PTH", "T20",
+]
+ignore = ["RUF012"]  # mutable class attrs: Django Meta/DRF idioms
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S106"]
+"**/tests/**" = ["S101", "S106"]
+"pap/db/**" = ["DJ001", "DJ008"]  # mirrors existing nullable text columns; read-only models never print
+"database/tools/**" = ["T201", "S603", "S607", "S608"]  # CLI tools print; run pg_dump/psql; build SQL from file names
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["mypy_django_plugin.main"]
+exclude = ["^\\.venv/"]
+
+[[tool.mypy.overrides]]
+module = ["tests.*", "*.tests.*"]
+disallow_untyped_defs = false
+disallow_untyped_calls = false
+
+# djangorestframework ships no type information: its classes are Any to mypy.
+[[tool.mypy.overrides]]
+module = ["rest_framework", "rest_framework.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["pap.api.*", "pap.common.*", "pap.util.*"]
+disallow_subclassing_any = false
+warn_unused_ignores = false
+
+[tool.django-stubs]
+django_settings_module = "config.settings.test"
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings.test"
+testpaths = ["tests", "pap"]
+addopts = "-ra --strict-markers"
+markers = [
+    "db: needs the PostgreSQL test database built from database/",
+]

@@ -1,0 +1,87 @@
+name: Deploy dev-server
+
+# The VM keeps a clone of this repo (same pattern as mulearnbackend). After CI passes,
+# this job SSHes in, checks out the pushed commit and runs start.sh, which builds the
+# image on the VM and starts it. If the new commit fails its health checks, the VM goes
+# back to the last commit that started healthy.
+
+on:
+  push:
+    branches: [dev-server]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+    with:
+      skip-image-build: true
+
+  deploy:
+    name: Build and start on the dev VM
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: dev-server
+    concurrency:
+      group: deploy-dev-server
+      cancel-in-progress: false
+    steps:
+      - name: Pull, build and start the release
+        env:
+          DEV_SERVER_HOST: ${{ secrets.DEV_SERVER_HOST }}
+          DEV_SERVER_USER: ${{ secrets.DEV_SERVER_USER }}
+          DEV_SERVER_SSH_PORT: ${{ secrets.DEV_SERVER_SSH_PORT || '22' }}
+          DEV_SERVER_SSH_KEY: ${{ secrets.DEV_SERVER_SSH_KEY }}
+          DEV_SERVER_KNOWN_HOSTS: ${{ secrets.DEV_SERVER_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${DEV_SERVER_HOST:?Set the dev-server host}"
+          : "${DEV_SERVER_USER:?Set the dev-server SSH user}"
+          : "${DEV_SERVER_SSH_KEY:?Set the dev-server SSH private key}"
+          : "${DEV_SERVER_KNOWN_HOSTS:?Set the verified dev-server SSH host key}"
+
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$DEV_SERVER_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$DEV_SERVER_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 \
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts" -i "$ssh_dir/key" \
+            -p "$DEV_SERVER_SSH_PORT" -- "$DEV_SERVER_USER@$DEV_SERVER_HOST" \
+            bash -s -- "$GITHUB_SHA" <<'REMOTE'
+          set -euo pipefail
+          target=$1
+          repo="$HOME/project-pap-backend"
+          env_file="$HOME/.config/pap/dev-server.env"
+          state_dir="$HOME/.local/share/pap/dev-server"
+          mkdir -p "$state_dir"
+          exec 9> "$state_dir/deploy.lock"
+          flock 9
+
+          cd "$repo"
+          git fetch --prune origin
+          if [[ "$(git rev-parse origin/dev-server)" != "$target" ]]; then
+            echo 'Skipping this release because dev-server has advanced.'
+            exit 0
+          fi
+
+          git checkout --force --detach "$target"
+          if bash start.sh "$env_file"; then
+            printf '%s\n' "$target" > "$state_dir/current"
+            echo "Deployed $target"
+            exit 0
+          fi
+
+          if [[ -f "$state_dir/current" ]]; then
+            previous=$(cat "$state_dir/current")
+            echo "The rollout failed. Restoring $previous." >&2
+            git checkout --force --detach "$previous"
+            bash start.sh "$env_file" || echo 'The previous release also failed its checks.' >&2
+          fi
+          exit 1
+          REMOTE

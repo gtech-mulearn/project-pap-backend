@@ -1,0 +1,80 @@
+"""Work endpoints (Django REST framework generic views and mixins).
+
+GET /works         works (?place= ?status= ?fund= ?fy= ?category=), with the total sanctioned
+GET /works/{id}    one work with its paper trail and places
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from django.db.models import Q, QuerySet
+from django.db.models.fields.json import KeyTextTransform
+from rest_framework import generics
+from rest_framework.request import Request
+from rest_framework.response import Response
+
+from pap.api.common.constants import STATUS_CODES
+from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
+from pap.api.common.pagination import read_paging
+from pap.api.places.helpers import descendant_ids, get_place
+from pap.api.works import serializers as s
+from pap.api.works.helpers import WorkRow, sum_known, work_rows, works_in
+from pap.db.models import FundSchemeCurrent, WorkCurrent
+from pap.util.response import bad_request, not_found
+
+
+def work_queryset(params: Any) -> QuerySet[WorkCurrent]:
+    """Works matching the filters that the database can apply (the status is worked out later)."""
+    rows = WorkCurrent.objects.all()
+    place = params.get("place") or params.get("local_body")
+    if place:
+        rows = works_in(descendant_ids(get_place(place)))
+    if params.get("status") and params["status"] not in STATUS_CODES:
+        raise bad_request(f"status must be one of {', '.join(STATUS_CODES)}")
+    if params.get("fund"):
+        schemes = FundSchemeCurrent.objects.filter(
+            Q(public_id=params["fund"]) | Q(fund_group_code=params["fund"])
+        ).values("entity_id")
+        rows = rows.filter(scheme_id__in=schemes)
+    if params.get("fy"):
+        try:
+            year = int(params["fy"][:4])
+        except ValueError as exc:
+            raise bad_request("fy must look like 2025 or 2025-26") from exc
+        rows = rows.filter(sanction_financial_year_start=year)
+    if params.get("category"):
+        rows = rows.filter(category_code=params["category"])
+    return rows.order_by(KeyTextTransform("en", "title"), "public_id")
+
+
+class WorkListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
+    serializer_class = s.WorkSerializer
+    totals: dict[str, Any]
+
+    def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
+        super().initial(request, *args, **kwargs)
+        read_paging(request)  # a wrong limit or offset is answered before anything else
+
+    def get_queryset(self) -> list[WorkRow]:
+        params = self.request.query_params
+        rows = work_rows(list(work_queryset(params)))
+        if params.get("status"):
+            rows = [r for r in rows if r.status == params["status"]]
+        self.totals = {"sanctioned_paise": sum_known(r.sanctioned_paise for r in rows)}
+        return rows
+
+    def get_paginated_response(self, data: Any) -> Response:
+        response: Response = super().get_paginated_response(data)
+        response.data["meta"]["totals"] = self.totals
+        return response
+
+
+class WorkDetailView(ApiViewMixin, generics.RetrieveAPIView):
+    serializer_class = s.WorkDetailSerializer
+
+    def get_object(self) -> WorkRow:
+        work = WorkCurrent.objects.filter(public_id=self.kwargs["work_id"]).first()
+        if work is None:
+            raise not_found("work")
+        return work_rows([work])[0]

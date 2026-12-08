@@ -1,0 +1,132 @@
+"""Cell checks and normalisation shared by every workbook sheet.
+
+Each check returns an error message (str) or None, so the reader can collect every problem
+in the file before deciding to reject it.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from datetime import date, datetime
+from typing import Any
+
+# Malayalam block U+0D00..U+0D7F, plus the joiners used inside Malayalam words.
+_MALAYALAM = re.compile(r"[ഀ-ൿ]")
+_LATIN = re.compile(r"[A-Za-z]")
+# Indian mobile numbers (optionally +91 / 0 prefixed) and email addresses: never stored.
+_PHONE = re.compile(r"(?<![\d/])(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?![\d/])")
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_HONORIFIC = re.compile(r"^(?:shri|smt|sri|kum|dr|adv)(?:\.\s*|\s+)", re.IGNORECASE)
+
+
+def clean(value: Any) -> Any:
+    """Strip text and turn empty strings into None. Other types pass through."""
+    if isinstance(value, str):
+        value = unicodedata.normalize("NFC", value).strip()
+        return value or None
+    return value
+
+
+def personal_data_error(value: Any) -> str | None:
+    if not isinstance(value, str) or value.startswith(("http://", "https://")):
+        return None
+    if _EMAIL.search(value):
+        return "contains an email address; personal contact details are never stored"
+    if _PHONE.search(value):
+        return "contains a phone number; personal contact details are never stored"
+    return None
+
+
+def malayalam_error(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if _LATIN.search(value):
+        return f"Malayalam column contains Latin letters: {value!r}"
+    if not _MALAYALAM.search(value):
+        return f"Malayalam column has no Malayalam text: {value!r}"
+    return None
+
+
+def whole_number(value: Any, *, minimum: int = 0) -> tuple[int | None, str | None]:
+    """Whole numbers only: 3500000, never '35 lakh' or 35.5."""
+    if value is None:
+        return None, None
+    if isinstance(value, bool):
+        return None, f"expected a whole number, got {value!r}"
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, float):
+        if not value.is_integer():
+            return None, f"expected a whole number, got {value!r}"
+        number = int(value)
+    elif isinstance(value, str) and re.fullmatch(r"\d+", value.replace(",", "")):
+        number = int(value.replace(",", ""))
+    else:
+        return None, f"expected a whole number in figures (e.g. 3500000), got {value!r}"
+    if number < minimum:
+        return None, f"must be at least {minimum}, got {number}"
+    return number, None
+
+
+def as_date(value: Any) -> tuple[date | None, str | None]:
+    if value is None:
+        return None, None
+    if isinstance(value, datetime):
+        return value.date(), None
+    if isinstance(value, date):
+        return value, None
+    if isinstance(value, str):
+        for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y"):
+            try:
+                return datetime.strptime(value, fmt).date(), None
+            except ValueError:
+                continue
+    return None, f"expected a date (DD-MM-YYYY), got {value!r}"
+
+
+def person_name(value: str) -> str:
+    """Name as written, without a leading courtesy title (Shri, Smt., Adv., Dr.)."""
+    previous = None
+    while previous != value:
+        previous = value
+        value = _HONORIFIC.sub("", value).strip()
+    return value
+
+
+def government_role(portfolio: str | None) -> str | None:
+    """'chief_minister' or 'minister' when the roster's role text names a government office."""
+    key = normalise_key(portfolio or "")
+    if key.startswith("chief minister"):
+        return "chief_minister"
+    if key.startswith(("minister ", "minister of ", "minister for ")) or key == "minister":
+        return "minister"
+    return None
+
+
+def normalise_key(value: str) -> str:
+    """Lowercase ASCII-ish key for matching names and labels (not for display)."""
+    folded = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", " ", folded.lower()).strip()
+
+
+def slugify(value: str) -> str:
+    return normalise_key(value).replace(" ", "-") or "item"
+
+
+def code(value: str) -> str:
+    """Vocabulary code: 'CPI(M)' -> 'cpi_m', 'Ward Member' -> 'ward_member'."""
+    result = normalise_key(value).replace(" ", "_")
+    if not result or not result[0].isalpha():
+        result = "x_" + result
+    return result
+
+
+def page_locator(citation: str | None) -> dict[str, Any]:
+    """Pages cited in a reference such as 'Form 20 AC 77 p. 10' or 'pp. 1 and 11-12'."""
+    if not citation:
+        return {}
+    match = re.search(r"pp?\.\s*([\d\s,and-]+)", citation)
+    if not match:
+        return {"citation": citation}
+    return {"pages": match.group(1).strip(" ,"), "citation": citation}

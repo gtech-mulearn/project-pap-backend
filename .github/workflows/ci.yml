@@ -1,0 +1,152 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [dev, staging, production]
+  workflow_call:
+    inputs:
+      skip-image-build:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.13.10"
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  lint:
+    name: Lint and types
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Requirements match the lockfile
+        run: |
+          uv export --locked --no-dev --no-emit-project --no-header --no-annotate --no-hashes \
+            --format requirements-txt --output-file /tmp/pap-requirements.txt
+          diff -u requirements.txt /tmp/pap-requirements.txt
+      - name: Validate Compose and the startup script
+        env:
+          DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+          POSTGRES_HOST: postgres.example.test
+          POSTGRES_DB: pap
+          POSTGRES_USER: pap_read
+          POSTGRES_CA_FILE: /tmp/pap-postgres-ca.pem
+        run: |
+          DJANGO_SECRET_KEY=$(openssl rand -hex 32)
+          POSTGRES_PASSWORD=$(openssl rand -hex 32)
+          export DJANGO_SECRET_KEY POSTGRES_PASSWORD
+          bash -n start.sh
+          docker compose config --quiet
+          docker compose -f compose.dev-server.yaml config --quiet
+      - name: ruff check
+        run: uv run ruff check .
+      - name: ruff format
+        run: uv run ruff format --check .
+      - name: mypy
+        run: uv run mypy .
+
+  database-and-tests:
+    name: Schema checks and tests
+    runs-on: ubuntu-24.04
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-retries 20
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.test
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: pap
+      POSTGRES_DB: pap_from_alters
+      POSTGRES_TEST_DB: pap_from_alters
+      REDIS_URL: redis://localhost:6379/0
+      PGHOST: localhost
+      PGUSER: pap
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start disposable PostGIS
+        run: |
+          POSTGRES_PASSWORD=$(openssl rand -hex 32)
+          export POSTGRES_PASSWORD
+          printf '::add-mask::%s\n' "$POSTGRES_PASSWORD"
+          docker compose up --detach --wait --wait-timeout 120 db
+          printf 'POSTGRES_PASSWORD=%s\nPGPASSWORD=%s\n' \
+            "$POSTGRES_PASSWORD" "$POSTGRES_PASSWORD" >> "$GITHUB_ENV"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - run: uv sync --locked
+      - name: PostgreSQL 16 client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client-16
+          echo "PAP_PG_DUMP=/usr/lib/postgresql/16/bin/pg_dump" >> "$GITHUB_ENV"
+
+      - name: Build DB A from the alters
+        run: uv run python database/tools/apply.py --dbname pap_from_alters --create-db
+
+      - name: Re-running apply is a no-op
+        run: uv run python database/tools/apply.py --dbname pap_from_alters
+
+      - name: Snapshots match DB A
+        run: uv run python database/tools/snapshot.py --dbname pap_from_alters --check
+
+      - name: Restore both snapshots and check schema and history
+        run: |
+          for environment in dev prod; do
+            database="pap_from_${environment}_snapshot"
+            createdb --template=template0 "$database"
+            /usr/lib/postgresql/16/bin/psql -X -1 -v ON_ERROR_STOP=1 -q \
+              -d "$database" -f "database/${environment}.sql"
+            uv run python database/tools/snapshot.py --dbname "$database" --check
+            pending=$(uv run python database/tools/apply.py --dbname "$database" --dry-run)
+            echo "$pending"
+            [[ "$pending" == "0 pending alter(s), "* ]]
+          done
+
+      - name: Models match the database
+        run: uv run python database/tools/check_models.py
+
+      - name: Seed the service accounts, roles and states the tests need
+        run: |
+          /usr/lib/postgresql/16/bin/psql -X -v ON_ERROR_STOP=1 -q \
+            -d pap_from_alters -f database/seeds/bootstrap.sql
+
+      - name: Unit tests
+        run: uv run pytest
+
+      - name: Every rollback works, in reverse, back to an empty DB
+        run: uv run python database/tools/rollback.py --dbname pap_from_alters --all --assert-clean
+
+  image:
+    name: Docker image builds
+    if: ${{ !inputs.skip-image-build }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: pap-backend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

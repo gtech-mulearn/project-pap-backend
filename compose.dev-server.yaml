@@ -1,0 +1,98 @@
+# Hosted dev server. The VM keeps a clone of the repo; start.sh builds the image
+# from the checked-out commit and starts it. PostgreSQL runs natively on the VM
+# and the API reaches it over TLS at host.docker.internal (the Docker host).
+x-app: &app
+  image: pap-backend:dev-server
+  restart: unless-stopped
+
+x-app-environment: &app-environment
+  DJANGO_SETTINGS_MODULE: config.settings.prod
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?Set DJANGO_ALLOWED_HOSTS}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+x-celery: &celery
+  <<: *app
+  pull_policy: never
+  environment:
+    <<: *app-environment
+    PAP_PROCESS: celery
+    REDIS_URL: redis://redis:6379/0
+  networks: [queue]
+
+services:
+  web:
+    <<: *app
+    build:
+      context: .
+    pull_policy: build
+    environment:
+      <<: *app-environment
+      POSTGRES_HOST: ${POSTGRES_HOST:?Set the PostgreSQL host}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      POSTGRES_DB: ${POSTGRES_DB:?Set the dev-server database name}
+      POSTGRES_USER: ${POSTGRES_USER:?Set the read-only database role}
+      POSTGRES_PASSWORD:
+      POSTGRES_SSLROOTCERT: /run/pap/postgres-ca.pem
+      # Interim: say who checked the data offline, so values show as verified. Empty = the "?".
+      PAP_INTERIM_VERIFIED_NOTE: ${PAP_INTERIM_VERIFIED_NOTE:-}
+      # Public media site for portraits (empty = no portrait links in the API).
+      PAP_MEDIA_BASE_URL: ${PAP_MEDIA_BASE_URL:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${WEB_HOST_PORT:-8000}:8000"
+    volumes:
+      - type: bind
+        source: ${POSTGRES_CA_FILE:?Set the absolute path to the PostgreSQL CA bundle}
+        target: /run/pap/postgres-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "manage.py", "healthcheck", "web"]
+      interval: 15s
+      timeout: 10s
+      start_period: 20s
+      retries: 5
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    networks: [queue]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    <<: *celery
+    command: ["celery", "-A", "config", "worker", "--loglevel=INFO", "--queues=default", "--concurrency=2"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A config inspect ping --destination celery@$$HOSTNAME --timeout 5"]
+      interval: 30s
+      timeout: 20s
+      start_period: 30s
+      retries: 3
+
+  beat:
+    <<: *celery
+    command: ["celery", "-A", "config", "beat", "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule"]
+    depends_on:
+      worker:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "manage.py", "healthcheck", "beat"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+
+networks:
+  queue: {}

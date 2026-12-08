@@ -1,0 +1,152 @@
+"""Shared settings. Everything secret or environment-specific comes from the environment.
+
+Environment modules (dev, test, staging, prod) import from here and override.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
+
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+
+
+def env(name: str, default: str | None = None) -> str:
+    """Read a required env var; fail loudly at start-up if it is missing."""
+    value = os.environ.get(name, default)
+    if value is None:
+        raise ImproperlyConfigured(f"Environment variable {name} is not set")
+    return value
+
+
+def env_bool(name: str, default: bool = False) -> bool:
+    return env(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def env_list(name: str, default: str = "") -> list[str]:
+    return [item.strip() for item in env(name, default).split(",") if item.strip()]
+
+
+# ------------------------------------------------------------------ core
+SECRET_KEY = env("DJANGO_SECRET_KEY")
+DEBUG = False
+ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
+
+# Interim statement that the data was checked offline (see pap/api/common/facts.py). Empty
+# means every value without a platform confirmation shows the "?". Never set it in production
+# unless the project lead has put the same statement in writing.
+INTERIM_VERIFIED_NOTE = env("PAP_INTERIM_VERIFIED_NOTE", "")
+# Public site that serves the portrait files (person_current.photo_file is the file name).
+# Empty means no portrait links are returned.
+MEDIA_BASE_URL = env("PAP_MEDIA_BASE_URL", "").rstrip("/")
+
+PAP_APPS = [
+    "pap.common",
+    "pap.db",
+    "pap.ingest",
+    "pap.api",
+]
+
+INSTALLED_APPS = [
+    "rest_framework",
+    *PAP_APPS,
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+# A refused cross-site POST answers in the standard JSON shape, not Django's HTML page.
+CSRF_FAILURE_VIEW = "pap.util.response.handle_csrf_failure"
+
+ROOT_URLCONF = "config.urls"
+WSGI_APPLICATION = "config.wsgi.application"
+ASGI_APPLICATION = "config.asgi.application"
+
+# ------------------------------------------------------------------ database
+# PostgreSQL is an EXTERNAL database: the schema lives in database/ as SQL scripts.
+# Django never creates or alters tables, so migrations are switched off for every app.
+# Hosted Celery runs the P0 heartbeat with Redis access alone.
+DATABASES = {}
+if env("PAP_PROCESS", "web") != "celery":
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "HOST": env("POSTGRES_HOST", "localhost"),
+            "PORT": env("POSTGRES_PORT", "5432"),
+            "NAME": env("POSTGRES_DB", "pap"),
+            "USER": env("POSTGRES_USER", "pap"),
+            "PASSWORD": env("POSTGRES_PASSWORD"),
+            "CONN_MAX_AGE": 60,
+            "CONN_HEALTH_CHECKS": True,
+            "OPTIONS": {"application_name": "pap", "connect_timeout": 3},
+        }
+    }
+
+
+class DisableMigrations(dict[str, None]):
+    """Answer `None` (no migrations module) for every app label."""
+
+    def __contains__(self, item: object) -> bool:
+        return True
+
+    def __getitem__(self, item: str) -> None:
+        return None
+
+
+MIGRATION_MODULES = DisableMigrations()
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# ------------------------------------------------------------------ i18n
+# Text content is stored as {bcp47: text} maps (rule 8).
+LANGUAGE_CODE = "en"
+LANGUAGES = [("en", "English"), ("ml", "Malayalam")]
+TIME_ZONE = "Asia/Kolkata"
+USE_I18N = True
+USE_TZ = True
+
+# ------------------------------------------------------------------ REST framework
+# The public API is read-only and keyless (doc 6).
+REST_FRAMEWORK = {
+    # Every reply (data, errors, health probes) has the same eight keys: pap/util/response.py.
+    "DEFAULT_RENDERER_CLASSES": ["pap.util.response.ApiRenderer"],
+    "EXCEPTION_HANDLER": "pap.util.response.api_exception_handler",
+    "DEFAULT_PAGINATION_CLASS": "pap.api.common.pagination.ApiPagination",
+    "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
+    "DEFAULT_AUTHENTICATION_CLASSES": [],
+    "UNAUTHENTICATED_USER": None,
+    "DEFAULT_THROTTLE_RATES": {"reports": "10/hour"},
+    "TEST_REQUEST_DEFAULT_FORMAT": "json",
+}
+
+# ------------------------------------------------------------------ Redis / Celery
+REDIS_URL = env("REDIS_URL", "redis://localhost:6379/0")
+CELERY_BROKER_URL = env("CELERY_BROKER_URL", REDIS_URL)
+CELERY_RESULT_BACKEND = None  # tasks record their outcomes in the DB, not in Celery
+CELERY_TASK_ACKS_LATE = True  # flows are idempotent, so a re-delivered task is safe
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_TASK_DEFAULT_QUEUE = "default"
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_BEAT_SCHEDULE = {
+    # Proves the beat -> broker -> worker path end to end; read by `manage.py healthcheck beat`.
+    "pap-heartbeat": {"task": "pap.common.tasks.heartbeat", "schedule": 30.0},
+}
+
+# ------------------------------------------------------------------ logging (structured JSON)
+LOG_LEVEL = env("LOG_LEVEL", "INFO")
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "json": {"()": "pap.common.logging.json_formatter"},
+    },
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "json"}},
+    "root": {"handlers": ["console"], "level": LOG_LEVEL},
+    "loggers": {"django.db.backends": {"level": "WARNING"}},
+}

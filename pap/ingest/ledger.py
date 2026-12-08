@@ -1,0 +1,464 @@
+"""Idempotent writes: registry rows, identity rows, source records, claims, projections.
+
+Every method is safe to call again with the same input: identity rows are found by their
+natural key, and a claim is appended only when the field has no value yet or the value
+differs from the latest one (the old claim is superseded, never changed).
+
+Claim hash (version pap-claim-hash-v1): SHA-256 of the canonical JSON (sorted keys, no
+spaces, UTF-8) of the object built in `claim_hash`, which includes the predecessor's hash.
+`check_chain` and `verify_chain` recompute it with the same function.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+from uuid import UUID
+
+from django.db.backends.utils import CursorWrapper
+from psycopg import sql
+
+from pap.ingest import ids
+from pap.ingest.constants import CHAIN_COLUMNS, HASH_VERSION, SCHEMA_VERSION
+from pap.ingest.workbooks import SourceDef
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+
+
+def claim_hash(
+    *,
+    claim_id: Any,
+    state_code: str,
+    entity_id: Any,
+    field_key: str,
+    value: Any,
+    valid_from: Any,
+    valid_to: Any,
+    source_record_id: Any,
+    source_locator: Any,
+    source_kind_code: str,
+    supersedes_claim_id: Any,
+    schema_version: str,
+    publishable: bool,
+    chain_seq: int,
+    prev_hash: bytes | None,
+) -> bytes:
+    """SHA-256 of one claim's canonical fields. Written at append time and recomputed by
+    check_chain, so both must use this one function."""
+    payload = {
+        "v": HASH_VERSION,
+        "id": str(claim_id),
+        "state_code": state_code,
+        "entity_id": str(entity_id),
+        "field_key": field_key,
+        "value": value,
+        "valid_from": valid_from.isoformat(),
+        "valid_to": valid_to.isoformat() if valid_to else None,
+        "source_record_id": str(source_record_id),
+        "source_locator": source_locator,
+        "source_kind_code": source_kind_code,
+        "supersedes_claim_id": str(supersedes_claim_id) if supersedes_claim_id else None,
+        "schema_version": schema_version,
+        "publishable": publishable,
+        "chain_seq": chain_seq,
+        "prev_hash": prev_hash.hex() if prev_hash else None,
+    }
+    return hashlib.sha256(_canonical(payload).encode()).digest()
+
+
+def check_chain(rows: Iterable[Mapping[str, Any]]) -> list[str]:
+    """Problems found in claims ordered by (state_code, entity_id, field_key, chain_seq).
+
+    The database checks that prev_hash equals the predecessor's stored hash; it cannot
+    recompute a hash. This does: a claim whose stored hash is not the hash of its own fields
+    (a buggy writer, or an edit made around the append-only trigger) is reported."""
+    problems: list[str] = []
+    previous: Mapping[str, Any] | None = None
+    for row in rows:
+        label = f"claim {row['id']} ({row['field_key']} #{row['chain_seq']})"
+        same_chain = previous is not None and (
+            previous["state_code"],
+            previous["entity_id"],
+            previous["field_key"],
+        ) == (row["state_code"], row["entity_id"], row["field_key"])
+        expected_prev = bytes(previous["hash"]) if same_chain and previous else None
+        stored_prev = bytes(row["prev_hash"]) if row["prev_hash"] else None
+        if stored_prev != expected_prev:
+            problems.append(f"{label}: prev_hash does not match the previous claim's hash")
+        if bytes(row["hash"]) != claim_hash(
+            claim_id=row["id"],
+            state_code=row["state_code"],
+            entity_id=row["entity_id"],
+            field_key=row["field_key"],
+            value=row["value"],
+            valid_from=row["valid_from"],
+            valid_to=row["valid_to"],
+            source_record_id=row["source_record_id"],
+            source_locator=row["source_locator"],
+            source_kind_code=row["source_kind_code"],
+            supersedes_claim_id=row["supersedes_claim_id"],
+            schema_version=row["schema_version"],
+            publishable=row["publishable"],
+            chain_seq=row["chain_seq"],
+            prev_hash=stored_prev,
+        ):
+            problems.append(f"{label}: stored hash is not the hash of its fields")
+        previous = row
+    return problems
+
+
+def verify_chain(cursor: CursorWrapper) -> list[str]:
+    """Check every claim in the ledger (run as a role that can read hash and prev_hash)."""
+    # CHAIN_COLUMNS is a constant list of column names, no outside text.
+    cursor.execute(
+        f"SELECT {CHAIN_COLUMNS} FROM claim "  # noqa: S608
+        "ORDER BY state_code, entity_id, field_key, chain_seq"
+    )
+    names = [column.name for column in cursor.description or []]
+    return check_chain(dict(zip(names, row, strict=True)) for row in cursor.fetchall())
+
+
+@dataclass(frozen=True)
+class SourceRow:
+    id: UUID
+    state_code: str
+    hash12: str
+    kind: str
+
+
+class Ledger:
+    def __init__(self, cursor: CursorWrapper, raw_connection: Any) -> None:
+        self.cursor = cursor
+        self.raw = raw_connection
+        self.entity_cache: dict[str, UUID] = {}
+        self.stats: dict[str, int] = {}
+
+    # ------------------------------------------------------------ helpers
+
+    def _count(self, key: str) -> None:
+        self.stats[key] = self.stats.get(key, 0) + 1
+
+    def _sql(self, query: sql.Composable) -> str:
+        return query.as_string(self.raw)
+
+    def fetchone(self, query: str, params: tuple[Any, ...] = ()) -> tuple[Any, ...] | None:
+        self.cursor.execute(query, params)
+        row = self.cursor.fetchone()
+        return tuple(row) if row is not None else None
+
+    def fetch_required(self, query: str, params: tuple[Any, ...] = ()) -> tuple[Any, ...]:
+        row = self.fetchone(query, params)
+        if row is None:
+            raise RuntimeError(f"expected a row from: {query}")
+        return row
+
+    def act_as(self, service_key: str) -> None:
+        row = self.fetchone('SELECT id FROM "user" WHERE service_key = %s', (service_key,))
+        if row is None:
+            raise RuntimeError(f"service account {service_key!r} missing: run bootstrap.sql")
+        self.cursor.execute("SELECT set_config('pap.user_id', %s, true)", (str(row[0]),))
+
+    # ------------------------------------------------------------ registry and identity
+
+    def entity(self, public_id: str, entity_type: str, state_code: str) -> UUID:
+        cached = self.entity_cache.get(public_id)
+        if cached:
+            return cached
+        row = self.fetchone(
+            "SELECT id, entity_type_code, state_code FROM entity WHERE public_id = %s",
+            (public_id,),
+        )
+        if row is None:
+            row = self.fetch_required(
+                "INSERT INTO entity (public_id, entity_type_code, state_code) "
+                "VALUES (%s, %s, %s) RETURNING id, entity_type_code, state_code",
+                (public_id, entity_type, state_code),
+            )
+            self._count(f"new {entity_type}")
+        if row[1] != entity_type or row[2] != state_code:
+            raise RuntimeError(f"{public_id} is registered as {row[1]}/{row[2]}")
+        self.entity_cache[public_id] = row[0]
+        return UUID(str(row[0]))
+
+    def identity(self, table: str, entity_id: UUID, values: dict[str, Any]) -> None:
+        """Insert the identity row for entity_id if it is not there yet."""
+        columns = ["id", *values]
+        query = sql.SQL(
+            "INSERT INTO {table} ({columns}) VALUES ({params}) ON CONFLICT (id) DO NOTHING"
+        ).format(
+            table=sql.Identifier(table),
+            columns=sql.SQL(", ").join(map(sql.Identifier, columns)),
+            params=sql.SQL(", ").join(sql.Placeholder() * len(columns)),
+        )
+        self.cursor.execute(self._sql(query), (entity_id, *values.values()))
+
+    def external_id(
+        self, entity_id: UUID, state_code: str, system: str, key: str, scope: str = ""
+    ) -> None:
+        self.cursor.execute(
+            "INSERT INTO external_id (state_code, entity_id, system_code, scope_key, "
+            "external_key) VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            (state_code, entity_id, system, scope, key),
+        )
+
+    def find_external(self, state_code: str, system: str, key: str, scope: str = "") -> UUID | None:
+        row = self.fetchone(
+            "SELECT entity_id FROM external_id WHERE state_code = %s AND system_code = %s "
+            "AND scope_key = %s AND external_key = %s",
+            (state_code, system, scope, key),
+        )
+        return UUID(str(row[0])) if row else None
+
+    def find_external_everywhere(self, state_code: str, system: str, key: str) -> list[UUID]:
+        """Every distinct entity holding this key in any scope (empty, one, or several)."""
+        self.cursor.execute(
+            "SELECT DISTINCT entity_id FROM external_id "
+            "WHERE state_code = %s AND system_code = %s AND external_key = %s",
+            (state_code, system, key),
+        )
+        return [UUID(str(row[0])) for row in self.cursor.fetchall()]
+
+    def mint_person(self, state_code: str) -> tuple[UUID, str]:
+        row = self.fetch_required("SELECT pap_uuidv7()")
+        public_id = ids.person(str(row[0]))
+        entity_id = self.entity(public_id, "person", state_code)
+        self.identity("person", entity_id, {"state_code": state_code})
+        return entity_id, public_id
+
+    # ------------------------------------------------------------ sources
+
+    def source(self, definition: SourceDef, state_code: str) -> SourceRow:
+        link_key = hashlib.sha256(f"{definition.url}#{definition.title}".encode()).digest()
+        public_id = ids.link_source(link_key.hex())
+        entity_id = self.entity(public_id, "source_record", state_code)
+        self.cursor.execute(
+            "INSERT INTO source_record (id, state_code, link_key, record_type_code, title, "
+            "issuer_name, official_reference, document_on, original_url, licence_code, "
+            "publishable, collected_at, acquired_via_code) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'not_recorded', true, now(), "
+            "'link_cited') ON CONFLICT (id, state_code) DO NOTHING",
+            (
+                entity_id,
+                state_code,
+                link_key,
+                definition.record_type_code,
+                _canonical({"en": definition.title}),
+                _canonical({"en": definition.publisher}),
+                definition.official_reference,
+                definition.document_on,
+                definition.url,
+            ),
+        )
+        hash12 = link_key.hex()[:12]
+        self.upsert_current(
+            "source_current",
+            entity_id,
+            public_id,
+            state_code,
+            {
+                "hash12": hash12,
+                "record_type_code": definition.record_type_code,
+                "title": {"en": definition.title},
+                "issuer_name": {"en": definition.publisher},
+                "official_reference": definition.official_reference,
+                "document_on": definition.document_on,
+                "original_url": definition.url,
+                "licence_code": "not_recorded",
+                "language_tags": [],
+                "is_archived": False,
+                "has_searchable_text": False,
+            },
+            {},
+        )
+        self.cursor.execute(
+            "UPDATE source_current c SET collected_at = r.collected_at FROM source_record r "
+            "WHERE c.entity_id = %s AND r.id = c.entity_id AND c.collected_at IS DISTINCT FROM "
+            "r.collected_at",
+            (entity_id,),
+        )
+        return SourceRow(entity_id, state_code, hash12, definition.source_kind_code)
+
+    def photo_source(self, photo: Any, title: str, state_code: str) -> UUID:
+        """A stored image file as a source record: licence unknown, not publishable."""
+        public_id = ids.source(photo.sha256)
+        entity_id = self.entity(public_id, "source_record", state_code)
+        self.cursor.execute(
+            "INSERT INTO source_record (id, state_code, sha256, archive_key, media_type, "
+            "size_bytes, record_type_code, title, licence_code, publishable, collected_at, "
+            "acquired_via_code) VALUES (%s, %s, %s, %s, %s, %s, 'photo', %s, 'unknown', "
+            "false, now(), 'collector_file') ON CONFLICT (id, state_code) DO NOTHING",
+            (
+                entity_id,
+                state_code,
+                bytes.fromhex(photo.sha256),
+                photo.archive_key,
+                photo.media_type,
+                photo.size_bytes,
+                _canonical({"en": title}),
+            ),
+        )
+        return entity_id
+
+    def set_person_photo(self, person_id: UUID, state_code: str, archive_key: str) -> None:
+        """Publish the portrait's media file name on the person (dev server, alter 0014)."""
+        self.cursor.execute(
+            "UPDATE person_current SET photo_file = %s WHERE entity_id = %s AND state_code = %s "
+            "AND photo_file IS DISTINCT FROM %s",
+            (archive_key, person_id, state_code, archive_key),
+        )
+
+    def entity_image(
+        self,
+        subject_id: UUID,
+        subject_public_id: str,
+        source_id: UUID,
+        state_code: str,
+        role_code: str,
+        image_key: str = "primary",
+    ) -> UUID:
+        public_id = ids.image(subject_public_id, role_code, image_key)
+        image_id = self.entity(public_id, "entity_image", state_code)
+        self.cursor.execute(
+            "INSERT INTO entity_image (id, state_code, subject_id, source_record_id, "
+            "image_role_code, image_key) VALUES (%s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (id) DO NOTHING",
+            (image_id, state_code, subject_id, source_id, role_code, image_key),
+        )
+        return image_id
+
+    # ------------------------------------------------------------ claims
+
+    def claim(
+        self,
+        entity_id: UUID,
+        state_code: str,
+        field_key: str,
+        value: Any,
+        valid_from: date,
+        source: SourceRow,
+        locator: dict[str, Any],
+        scope_place_id: UUID | None = None,
+    ) -> dict[str, Any]:
+        """Append a claim unless the latest one for this field already holds this value.
+
+        Returns the fact reference stored in the projection's fact_refs.
+        """
+        # Same value from the same source already recorded: nothing new to say. (Comparing
+        # with every earlier claim, not only the latest, keeps re-runs from flip-flopping
+        # when two documents spell a value differently.)
+        same = self.fetchone(
+            "SELECT id FROM claim WHERE state_code = %s AND entity_id = %s AND field_key = %s "
+            "AND source_record_id = %s AND value = %s::jsonb ORDER BY chain_seq DESC LIMIT 1",
+            (state_code, entity_id, field_key, source.id, _canonical(value)),
+        )
+        if same is not None:
+            self._count("claims unchanged")
+            return {"claim": str(same[0]), "source": source.hash12}
+        latest = self.fetchone(
+            "SELECT id, value, chain_seq, hash FROM claim "
+            "WHERE state_code = %s AND entity_id = %s AND field_key = %s "
+            "ORDER BY chain_seq DESC LIMIT 1",
+            (state_code, entity_id, field_key),
+        )
+
+        chain_seq = 1 if latest is None else int(latest[2]) + 1
+        prev_hash = None if latest is None else bytes(latest[3])
+        supersedes = None if latest is None else latest[0]
+        reason = None if latest is None else {"en": "A newer source record gives a new value."}
+        append_key = hashlib.sha256(
+            _canonical([str(entity_id), field_key, chain_seq, value, str(source.id)]).encode()
+        ).hexdigest()
+        claim_row = self.fetch_required("SELECT pap_uuidv7()")
+        claim_id = claim_row[0]
+        digest = claim_hash(
+            claim_id=claim_id,
+            state_code=state_code,
+            entity_id=entity_id,
+            field_key=field_key,
+            value=value,
+            valid_from=valid_from,
+            valid_to=None,
+            source_record_id=source.id,
+            source_locator=locator,
+            source_kind_code=source.kind,
+            supersedes_claim_id=supersedes,
+            schema_version=SCHEMA_VERSION,
+            publishable=True,
+            chain_seq=chain_seq,
+            prev_hash=prev_hash,
+        )
+        self.cursor.execute(
+            "INSERT INTO claim (id, state_code, entity_id, scope_place_id, field_key, value, "
+            "valid_from, source_record_id, source_locator, source_kind_code, "
+            "supersedes_claim_id, supersession_reason, schema_version, publishable, "
+            "append_key, chain_seq, prev_hash, hash) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s, %s)",
+            (
+                claim_id,
+                state_code,
+                entity_id,
+                scope_place_id,
+                field_key,
+                _canonical(value),
+                valid_from,
+                source.id,
+                _canonical(locator),
+                source.kind,
+                supersedes,
+                _canonical(reason) if reason else None,
+                SCHEMA_VERSION,
+                append_key,
+                chain_seq,
+                prev_hash,
+                digest,
+            ),
+        )
+        self._count("claims added")
+        return {"claim": str(claim_id), "source": source.hash12}
+
+    # ------------------------------------------------------------ projections
+
+    def upsert_current(
+        self,
+        table: str,
+        entity_id: UUID,
+        public_id: str,
+        state_code: str,
+        columns: dict[str, Any],
+        fact_refs: dict[str, Any],
+    ) -> None:
+        """Write the published projection row; fact_refs are merged with earlier ones."""
+        values = {k: _canonical(v) if isinstance(v, dict) else v for k, v in columns.items()}
+        names = ["state_code", "entity_id", "public_id", "as_of_date", "fact_refs", *values]
+        update = [sql.SQL("{c} = EXCLUDED.{c}").format(c=sql.Identifier(c)) for c in values]
+        update.append(
+            sql.SQL(
+                "as_of_date = EXCLUDED.as_of_date, fact_refs = {t}.fact_refs || EXCLUDED.fact_refs"
+            ).format(t=sql.Identifier(table))
+        )
+        query = sql.SQL(
+            "INSERT INTO {table} ({columns}) VALUES ({params}) "
+            "ON CONFLICT (entity_id, state_code) DO UPDATE SET {update}"
+        ).format(
+            table=sql.Identifier(table),
+            columns=sql.SQL(", ").join(map(sql.Identifier, names)),
+            params=sql.SQL(", ").join(sql.Placeholder() * len(names)),
+            update=sql.SQL(", ").join(update),
+        )
+        self.cursor.execute(
+            self._sql(query),
+            (
+                state_code,
+                entity_id,
+                public_id,
+                date.today(),
+                _canonical(fact_refs),
+                *values.values(),
+            ),
+        )
