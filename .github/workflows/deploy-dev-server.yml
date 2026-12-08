@@ -31,9 +31,9 @@ jobs:
     steps:
       - name: Pull, build and start the release
         env:
-          DEV_SERVER_HOST: ${{ vars.DEV_SERVER_HOST }}
-          DEV_SERVER_USER: ${{ vars.DEV_SERVER_USER }}
-          DEV_SERVER_SSH_PORT: ${{ vars.DEV_SERVER_SSH_PORT || '22' }}
+          DEV_SERVER_HOST: ${{ secrets.DEV_SERVER_HOST }}
+          DEV_SERVER_USER: ${{ secrets.DEV_SERVER_USER }}
+          DEV_SERVER_SSH_PORT: ${{ secrets.DEV_SERVER_SSH_PORT || '22' }}
           DEV_SERVER_SSH_KEY: ${{ secrets.DEV_SERVER_SSH_KEY }}
           DEV_SERVER_KNOWN_HOSTS: ${{ secrets.DEV_SERVER_KNOWN_HOSTS }}
         run: |
