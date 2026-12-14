@@ -27,7 +27,12 @@ from pap.ingest.constants import (
     ASSEMBLY_SEATS,
     BODY_POSTS,
     COUNCIL_TERM,
+    CURRENCY,
+    FUND_STAGE_FIELDS,
     LOK_SABHA_SEATS,
+    MPLADS_NAME,
+    MPLADS_SCHEME_CODE,
+    MPLADS_SHORT_NAME,
     PC_DELIMITATION,
     REFERENCE_DIR,
     STATE,
@@ -100,6 +105,8 @@ class Importer:
             self._officials()
         if self.batch.ward_members:
             self._ward_members()
+        if self.batch.mp_fund:
+            self._mp_fund()
         if self.photos:
             self._portraits()
         self.report.stats = dict(self.ledger.stats)
@@ -767,6 +774,105 @@ class Importer:
             if photo.sha256 not in used:
                 self.report.notes.append(f"photo file {photo.path.name} matched nobody")
 
+    # ------------------------------------------------------------ MP fund (MPLADS)
+
+    def fund_scheme(self, cite: Cite, valid_from: date) -> tuple[UUID, str]:
+        """MPLADS: a union scheme, so its record is national (state_code 'in')."""
+        public_id = ids.fund_scheme("in", MPLADS_SCHEME_CODE)
+        entity_id = self.ledger.entity(public_id, "fund_scheme", "in")
+        self.ledger.identity(
+            "fund_scheme", entity_id, {"state_code": "in", "scheme_code": MPLADS_SCHEME_CODE}
+        )
+        values = {
+            "name.en": MPLADS_NAME,
+            "short_name.en": MPLADS_SHORT_NAME,
+            "fund_group_code": "mp_fund",
+            "government_level_code": "union",
+        }
+        refs = self._claims(entity_id, "in", values, valid_from, cite)
+        self.ledger.upsert_current(
+            "fund_scheme_current",
+            entity_id,
+            public_id,
+            "in",
+            {
+                "scheme_code": MPLADS_SCHEME_CODE,
+                "name": {"en": MPLADS_NAME},
+                "short_name": {"en": MPLADS_SHORT_NAME},
+                "fund_group_code": "mp_fund",
+                "government_level_code": "union",
+            },
+            {
+                "name": refs.get("name.en"),
+                "short_name": refs.get("short_name.en"),
+                "fund_group_code": refs.get("fund_group_code"),
+                "government_level_code": refs.get("government_level_code"),
+            },
+        )
+        return entity_id, public_id
+
+    def _mp_fund(self) -> None:
+        """One fund position per MP: the Lok Sabha seat is the recipient, the statement is the
+        dashboard's tenure-to-date figures on the 'Data as on' day.
+
+        The dashboard figures run from the start of the tenure, not one financial year; the
+        position is filed under the financial year of the 'Data as on' day, and
+        statement_key (esakshi/ls18) names the tenure series they belong to.
+        """
+        rows = self.batch.mp_fund
+        first = min(rows, key=lambda r: r.statement_as_of)
+        scheme_id, scheme_public = self.fund_scheme(first.cite, first.statement_as_of)
+        for r in rows:
+            seat_public = ids.constituency(STATE, "pc", PC_DELIMITATION, r.seat_number)
+            found = self.ledger.fetchone(
+                "SELECT id FROM entity WHERE public_id = %s", (seat_public,)
+            )
+            if found is None:
+                raise RuntimeError(f"Lok Sabha seat PC {r.seat_number} missing: load its results")
+            seat_id = UUID(str(found[0]))
+            year = _financial_year_start(r.statement_as_of)
+            statement_key = f"esakshi/{r.tenure_key}"
+            public_id = ids.fund_position(
+                scheme_public, seat_public, year, r.statement_as_of.isoformat(), statement_key
+            )
+            position_id = self.ledger.entity(public_id, "fund_position", STATE)
+            self.ledger.identity(
+                "fund_position",
+                position_id,
+                {
+                    "state_code": STATE,
+                    "scheme_id": scheme_id,
+                    "recipient_id": seat_id,
+                    "financial_year_start": year,
+                    "statement_as_of": r.statement_as_of,
+                    "statement_key": statement_key,
+                },
+            )
+            refs = self._claims(
+                position_id,
+                STATE,
+                {"currency_code": CURRENCY, **r.values},
+                r.statement_as_of,
+                r.cite,
+                seat_id,
+            )
+            self.ledger.upsert_current(
+                "fund_position_current",
+                position_id,
+                public_id,
+                STATE,
+                {
+                    "scheme_id": scheme_id,
+                    "recipient_id": seat_id,
+                    "financial_year_start": year,
+                    "statement_as_of": r.statement_as_of,
+                    "statement_key": statement_key,
+                    "currency_code": CURRENCY,
+                    **{f: r.values.get(f) for f in FUND_STAGE_FIELDS},
+                },
+                {f: refs[f] for f in ("currency_code", *FUND_STAGE_FIELDS) if f in refs},
+            )
+
     # ------------------------------------------------------------ ward members
 
     def _ward_members(self) -> None:
@@ -902,6 +1008,11 @@ class Importer:
             },
             {"person": refs.get("person_id"), "party": refs.get("party_id")},
         )
+
+
+def _financial_year_start(day: date) -> int:
+    """Indian financial year (April to March): 4 Dec 2026 -> 2026, 1 Mar 2027 -> 2026."""
+    return day.year if day.month >= 4 else day.year - 1
 
 
 def _lgd_source(body: LocalBodyRef) -> SourceDef:

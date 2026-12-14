@@ -11,12 +11,14 @@ from pap.shared.constants import (
     PREFIX_CONTEST,
     PREFIX_COUNTRY,
     PREFIX_ELECTION,
+    PREFIX_FUND_POSITION,
     PREFIX_IMAGE,
     PREFIX_LEGISLATURE,
     PREFIX_OVERLAP,
     PREFIX_PARTY,
     PREFIX_PERSON,
     PREFIX_POST,
+    PREFIX_SCHEME,
     PREFIX_SOURCE_HASH,
     PREFIX_SOURCE_LINK,
     PREFIX_TERM,
@@ -92,3 +94,23 @@ def link_source(link_key_hex: str) -> str:
 
 def image(subject_public_id: str, role_code: str, image_key: str) -> str:
     return f"{PREFIX_IMAGE}{subject_public_id}#{role_code}:{image_key}"
+
+
+def fund_scheme(state_code: str, scheme_code: str) -> str:
+    """pap-scheme:in/mplads (a national scheme is routed to 'in')."""
+    return f"{PREFIX_SCHEME}{state_code}/{scheme_code}"
+
+
+def fund_position(
+    scheme_public_id: str,
+    recipient_public_id: str,
+    financial_year_start: int,
+    statement_as_of: str,
+    statement_key: str,
+) -> str:
+    """One statement: pap-fundposition:in/mplads#<recipient>@2026/2026-12-04/esakshi/ls18"""
+    scheme = scheme_public_id.removeprefix(PREFIX_SCHEME)
+    return (
+        f"{PREFIX_FUND_POSITION}{scheme}#{recipient_public_id}"
+        f"@{financial_year_start}/{statement_as_of}/{statement_key}"
+    )

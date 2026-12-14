@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 # Malayalam block U+0D00..U+0D7F, plus the joiners used inside Malayalam words.
@@ -67,6 +68,21 @@ def whole_number(value: Any, *, minimum: int = 0) -> tuple[int | None, str | Non
     if number < minimum:
         return None, f"must be at least {minimum}, got {number}"
     return number, None
+
+
+def paise(value: Any) -> tuple[int | None, str | None]:
+    """A rupee amount in figures (164674770.11 or '1,64,674.50') as whole paise.
+
+    Never '16.47 crore' or '35 lakh'; at most two decimals; never negative.
+    """
+    if value is None:
+        return None, None
+    if isinstance(value, bool):
+        return None, f"expected a rupee amount in figures, got {value!r}"
+    raw = str(value).replace(",", "") if isinstance(value, str) else repr(value)
+    if not re.fullmatch(r"\d+(?:\.\d{1,2})?", raw):
+        return None, f"expected a rupee amount in figures (e.g. 164674770.11), got {value!r}"
+    return int(Decimal(raw) * 100), None
 
 
 def as_date(value: Any) -> tuple[date | None, str | None]:
