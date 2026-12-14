@@ -75,6 +75,15 @@ def positions(sorted_votes: Sequence[int | None]) -> list[int]:
     return out
 
 
+def candidate_votes(facts: dict[str, Any]) -> int | None:
+    """A candidate's votes: the total as printed, else EVM + postal (worked out, not stored)."""
+    stated = as_int(facts.get("votes_total"))
+    if stated is not None:
+        return stated
+    evm, postal = as_int(facts.get("votes_evm")), as_int(facts.get("votes_postal"))
+    return evm + postal if evm is not None and postal is not None else None
+
+
 def votes_total(votes: Sequence[int | None]) -> int | None:
     """Sum of the known counts; None when no candidate has one."""
     known = [v for v in votes if v is not None]
@@ -221,7 +230,7 @@ def contest_results(contests: Sequence[Contest], with_candidates: bool) -> list[
         refs = own.refs if own else {}
         cds = by_contest.get(contest.id_id, [])
         cd_facts = [found[cd.id_id].facts for cd in cds]
-        votes = [as_int(f.get("votes_total")) for f in cd_facts]
+        votes = [candidate_votes(f) for f in cd_facts]
         declared = [f.get("result") == "won" for f in cd_facts]
         nota = as_int(facts.get("nota_votes"))
         electors = as_int(facts.get("electors"))

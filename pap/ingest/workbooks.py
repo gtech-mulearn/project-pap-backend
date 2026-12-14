@@ -185,6 +185,11 @@ class SourceDef:
     document_on: date | None = None
     official_reference: str | None = None
     source_kind_code: str = SOURCE_KIND_OFFICIAL_DOCUMENT
+    # False for a "link only" source: we may cite it but not republish what it says.
+    publishable: bool = True
+    acquired_via_code: str = "link_cited"
+    licence_code: str = "not_recorded"
+    note: str | None = None
 
 
 @dataclass(frozen=True)
