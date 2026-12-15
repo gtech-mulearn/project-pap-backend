@@ -24,10 +24,14 @@ class _Rows:
         return self.found
 
 
-def _stub(monkeypatch: pytest.MonkeyPatch, works: bool, promises: bool) -> None:
+def _stub(
+    monkeypatch: pytest.MonkeyPatch, works: bool, promises: bool, affidavits: bool = False
+) -> None:
     monkeypatch.setattr(helpers, "WorkCurrent", SimpleNamespace(objects=_Rows(works)))
     monkeypatch.setattr(helpers, "PromiseCurrent", SimpleNamespace(objects=_Rows(promises)))
     monkeypatch.setattr(helpers, "Manifesto", SimpleNamespace(objects=_Rows(promises)))
+    monkeypatch.setattr(helpers, "Candidacy", SimpleNamespace(objects=_Rows(affidavits)))
+    monkeypatch.setattr(helpers, "AffidavitCurrent", SimpleNamespace(objects=_Rows(affidavits)))
 
 
 PERSON: Any = SimpleNamespace(entity_id="p1")
@@ -47,4 +51,9 @@ def test_linked_works_and_promises_are_available(monkeypatch: pytest.MonkeyPatch
     coverage = helpers.person_coverage(PERSON)
     assert coverage["works"] == "available"
     assert coverage["promises"] == "available"
-    assert coverage["affidavits"] == "not_added_yet"  # no affidavit table yet
+    assert coverage["affidavits"] == "not_added_yet"
+
+
+def test_a_filed_affidavit_is_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    _stub(monkeypatch, works=False, promises=False, affidavits=True)
+    assert helpers.person_coverage(PERSON)["affidavits"] == "available"

@@ -178,6 +178,7 @@ class PersonDetailSerializer(serializers.Serializer):  # type: ignore[type-arg]
     offices = serializers.SerializerMethodField()
     elections = serializers.SerializerMethodField()
     affidavits = serializers.SerializerMethodField()
+    declaration = serializers.SerializerMethodField()
     coverage = serializers.SerializerMethodField()
     updated_at = serializers.SerializerMethodField()
     check = serializers.SerializerMethodField()
@@ -203,9 +204,28 @@ class PersonDetailSerializer(serializers.Serializer):  # type: ignore[type-arg]
             helpers.elections_of(obj), many=True, context=self.context
         ).data
 
-    def get_affidavits(self, obj: PersonCurrent) -> list[Any]:
-        # Affidavits (Form 26) are not loaded yet; the site shows "not added yet".
-        return []
+    def _declarations(self, obj: PersonCurrent) -> list[Any]:
+        from pap.api.declarations.helpers import affidavits_of, declarations
+
+        if not hasattr(self, "_declaration_rows"):
+            self._declaration_rows = declarations(list(affidavits_of(obj)), with_lines=False)
+        return self._declaration_rows
+
+    def get_affidavits(self, obj: PersonCurrent) -> Any:
+        """The person's affidavits (Form 26), newest filing first."""
+        from pap.api.declarations.serializers import DeclarationSummarySerializer
+
+        return DeclarationSummarySerializer(
+            self._declarations(obj), many=True, context=self.context
+        ).data
+
+    def get_declaration(self, obj: PersonCurrent) -> Any:
+        """The latest affidavit: the profile card ("Education · Assets and liabilities ·
+        Criminal cases · Age · Occupation"). None until one is loaded."""
+        from pap.api.declarations.serializers import DeclarationSummarySerializer
+
+        rows = self._declarations(obj)
+        return DeclarationSummarySerializer(rows[0], context=self.context).data if rows else None
 
     def get_coverage(self, obj: PersonCurrent) -> dict[str, str]:
         return helpers.person_coverage(obj)

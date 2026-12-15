@@ -25,6 +25,7 @@ from pap.api.people.holdings import (
 )
 from pap.api.places.helpers import descendant_ids_of_all
 from pap.db.models import (
+    AffidavitCurrent,
     Candidacy,
     Manifesto,
     OfficeTermCurrent,
@@ -109,14 +110,17 @@ def person_coverage(person: PersonCurrent) -> dict[str, str]:
     """Which kinds of record exist for the person yet, read from the tables when asked.
 
     Works are those the person proposed; promises are those in a manifesto the person issued.
-    There is no affidavit table yet, so affidavits stay "not added yet".
+    Affidavits are those filed for any of the person's candidacies.
     """
     has_works = WorkCurrent.objects.filter(proposed_by_person_id=person.entity_id).exists()
     has_promises = PromiseCurrent.objects.filter(
         manifesto_id__in=Manifesto.objects.filter(issuer_id=person.entity_id).values("id")
     ).exists()
+    has_affidavits = AffidavitCurrent.objects.filter(
+        candidacy_id__in=Candidacy.objects.filter(person_id=person.entity_id).values("id")
+    ).exists()
     return {
-        "affidavits": COVERAGE_NOT_ADDED,
+        "affidavits": COVERAGE_AVAILABLE if has_affidavits else COVERAGE_NOT_ADDED,
         "promises": COVERAGE_AVAILABLE if has_promises else COVERAGE_NOT_ADDED,
         "works": COVERAGE_AVAILABLE if has_works else COVERAGE_NOT_ADDED,
     }

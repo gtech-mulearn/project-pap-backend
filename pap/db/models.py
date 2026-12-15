@@ -10,14 +10,6 @@ from .declarations import (
     AffidavitLiability,
 )
 from .elections import Candidacy, Contest, ElectionCurrent
-from .people import (
-    LegislatureTerm,
-    OfficeTermCurrent,
-    OrganisationCurrent,
-    PartyCurrent,
-    PersonCurrent,
-    Post,
-)
 from .observations import (
     CoverageEntry,
     FieldObservation,
@@ -27,6 +19,14 @@ from .observations import (
     GovernmentClaim,
     LocalBodyDistrict,
     PersonLink,
+)
+from .people import (
+    LegislatureTerm,
+    OfficeTermCurrent,
+    OrganisationCurrent,
+    PartyCurrent,
+    PersonCurrent,
+    Post,
 )
 from .places import PlaceCurrent, PlaceOverlap
 from .promises import EvidenceLink, Manifesto, Promise, PromiseCurrent, PromisePlace, Topic
