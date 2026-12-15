@@ -6,6 +6,10 @@ Seats and local bodies overlap, they do not nest. The browse path is:
 
 so a local body in two Assembly segments has two Assembly ancestors, and a ward belongs to
 its local body, that body's segments and their Lok Sabha seat.
+
+A district holds local bodies through local_body_district (local bodies hang under the
+state; the district is a dated relation). A district's scope is its bodies, their wards and
+the Assembly seats those bodies lie in.
 """
 
 from __future__ import annotations
@@ -16,8 +20,8 @@ from uuid import UUID
 
 from django.db.models import QuerySet
 
-from pap.db.models import PlaceCurrent, PlaceOverlap
-from pap.shared.constants import PLACE_LOCAL_BODY
+from pap.db.models import CoverageEntry, LocalBodyDistrict, PlaceCurrent, PlaceOverlap
+from pap.shared.constants import PLACE_DISTRICT, PLACE_LOCAL_BODY
 from pap.util.response import not_found
 
 
@@ -104,8 +108,41 @@ def ancestor_ids(place: PlaceCurrent) -> set[UUID]:
     return ids
 
 
+def district_body_ids(district_id: UUID) -> set[UUID]:
+    """The local bodies of a district."""
+    return set(
+        LocalBodyDistrict.objects.filter(district_id=district_id).values_list(
+            "local_body_id", flat=True
+        )
+    )
+
+
+def district_of(place: PlaceCurrent) -> PlaceCurrent | None:
+    """The district of a local body or ward (None when no district is linked yet)."""
+    body_id = body_id_of(place)
+    if body_id is None:
+        return None
+    district_ids = LocalBodyDistrict.objects.filter(local_body_id=body_id).values("district_id")
+    return PlaceCurrent.objects.filter(entity_id__in=district_ids).order_by("public_id").first()
+
+
+def _district_descendants(scope: PlaceCurrent) -> set[UUID]:
+    bodies = district_body_ids(scope.entity_id)
+    seats = set(
+        PlaceOverlap.objects.filter(place_id__in=bodies).values_list("assembly_seat_id", flat=True)
+    )
+    wards = set(
+        PlaceCurrent.objects.filter(local_body_id__in=bodies, place_type_code="ward").values_list(
+            "entity_id", flat=True
+        )
+    )
+    return {scope.entity_id} | bodies | seats | wards
+
+
 def descendant_ids(scope: PlaceCurrent) -> set[UUID]:
     """The place itself and every place inside or overlapping it (wards, bodies, seats)."""
+    if scope.place_type_code == PLACE_DISTRICT:
+        return _district_descendants(scope)
     ids = {scope.entity_id}
     seat_ids: set[UUID] = set()
     body_ids: set[UUID] = set()
@@ -172,9 +209,46 @@ def scope_counts(scope: PlaceCurrent) -> dict[str, Any]:
         if code:
             by_type[code] = by_type.get(code, 0) + 1
     wards = PlaceCurrent.objects.filter(entity_id__in=ids, place_type_code="ward").count()
+    seats = PlaceCurrent.objects.filter(
+        entity_id__in=ids - {scope.entity_id}, seat_type_code="ac"
+    ).count()
     return {
+        "assembly_seat_count": seats,
         "local_body_count": len(bodies),
         "ward_count": wards,
         "local_body_counts": by_type,
         "place_ids": ids,
     }
+
+
+def coverage_register(place: PlaceCurrent) -> list[dict[str, Any]]:
+    """What is recorded about each dataset for this place ("Requested by RTI", "Not added
+    yet" ...), from the coverage register. An entry for the place itself wins; otherwise the
+    latest-checked entry of a place that contains it. Datasets in alphabetical order."""
+    ids = ancestor_ids(place)
+    if place.place_type_code == PLACE_DISTRICT:
+        ids = {place.entity_id}
+    rows = list(CoverageEntry.objects.filter(place_id__in=ids))
+    names = dict(
+        PlaceCurrent.objects.filter(entity_id__in={r.place_id for r in rows}).values_list(
+            "entity_id", "public_id"
+        )
+    )
+    best: dict[str, CoverageEntry] = {}
+    for row in rows:
+        held = best.get(row.dataset_code)
+        if held is None or _rank(row, place) > _rank(held, place):
+            best[row.dataset_code] = row
+    return [
+        {
+            "dataset": code,
+            "state": row.coverage_state_code,
+            "last_checked_at": row.last_checked_at,
+            "recorded_for": names.get(row.place_id),
+        }
+        for code, row in sorted(best.items())
+    ]
+
+
+def _rank(row: CoverageEntry, place: PlaceCurrent) -> tuple[bool, Any]:
+    return (row.place_id == place.entity_id, row.last_checked_at)

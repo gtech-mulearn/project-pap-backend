@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
 
 from django.db.models import F, QuerySet
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
 
+from pap.api.common.claims import source_cards
 from pap.api.common.constants import (
     COVERAGE_AVAILABLE,
     COVERAGE_NOT_ADDED,
     LEVEL_BY_ROLE,
     STRIP_LEVELS,
 )
+from pap.api.common.facts import published_facts
 from pap.api.common.filters import PeopleFilters, filter_terms
 from pap.api.elections.helpers import CandidateRow, ContestRow, contest_results, contest_rows
 from pap.api.people.holdings import (
@@ -25,10 +29,13 @@ from pap.api.people.holdings import (
 )
 from pap.api.places.helpers import descendant_ids_of_all
 from pap.db.models import (
+    AffidavitCurrent,
     Candidacy,
+    Claim,
     Manifesto,
     OfficeTermCurrent,
     PersonCurrent,
+    PersonLink,
     PromiseCurrent,
     WorkCurrent,
 )
@@ -109,14 +116,17 @@ def person_coverage(person: PersonCurrent) -> dict[str, str]:
     """Which kinds of record exist for the person yet, read from the tables when asked.
 
     Works are those the person proposed; promises are those in a manifesto the person issued.
-    There is no affidavit table yet, so affidavits stay "not added yet".
+    Affidavits are those filed for any of the person's candidacies.
     """
     has_works = WorkCurrent.objects.filter(proposed_by_person_id=person.entity_id).exists()
     has_promises = PromiseCurrent.objects.filter(
         manifesto_id__in=Manifesto.objects.filter(issuer_id=person.entity_id).values("id")
     ).exists()
+    has_affidavits = AffidavitCurrent.objects.filter(
+        candidacy_id__in=Candidacy.objects.filter(person_id=person.entity_id).values("id")
+    ).exists()
     return {
-        "affidavits": COVERAGE_NOT_ADDED,
+        "affidavits": COVERAGE_AVAILABLE if has_affidavits else COVERAGE_NOT_ADDED,
         "promises": COVERAGE_AVAILABLE if has_promises else COVERAGE_NOT_ADDED,
         "works": COVERAGE_AVAILABLE if has_works else COVERAGE_NOT_ADDED,
     }
@@ -138,3 +148,52 @@ def elections_of(person: PersonCurrent) -> list[PersonElection]:
             if candidate.person_id == person.entity_id:
                 out.append(PersonElection(row, candidate))
     return out
+
+
+@dataclass
+class ProfileLink:
+    kind: str
+    url: str
+    ref: dict[str, Any] | None
+
+
+def profile_links(person: PersonCurrent) -> list[ProfileLink]:
+    """The person's public profile pages that cite a publishable source, by kind then URL.
+    Only web links (http or https) are shown; nothing else about contact is kept."""
+    links = list(PersonLink.objects.filter(person_id=person.entity_id))
+    found = published_facts(link.id_id for link in links)
+    out = []
+    for link in links:
+        own = found.get(link.id_id)
+        url = own.facts.get("url") if own else None
+        if not isinstance(url, str) or not url.lower().startswith(("https://", "http://")):
+            continue
+        out.append(ProfileLink(link.link_kind_code, url, own.refs.get("url") if own else None))
+    out.sort(key=lambda link: (link.kind, link.url))
+    return out
+
+
+def person_sources(person: PersonCurrent) -> list[dict[str, Any]]:
+    """Every publishable document cited by the person's record, offices, candidacies,
+    affidavits and profile links, newest document first."""
+    candidacies = Candidacy.objects.filter(person_id=person.entity_id)
+    ids: list[UUID] = [person.entity_id]
+    ids += OfficeTermCurrent.objects.filter(person_id=person.entity_id).values_list(
+        "entity_id", flat=True
+    )
+    ids += candidacies.values_list("id_id", flat=True)
+    ids += AffidavitCurrent.objects.filter(
+        candidacy_id__in=candidacies.values("id_id")
+    ).values_list("entity_id", flat=True)
+    ids += PersonLink.objects.filter(person_id=person.entity_id).values_list("id_id", flat=True)
+    source_ids = set(
+        Claim.objects.filter(entity_id__in=ids, publishable=True).values_list(
+            "source_record_id", flat=True
+        )
+    )
+    cards = {c["id"]: c for c in source_cards(source_ids=source_ids).values()}
+    return sorted(
+        cards.values(),
+        key=lambda c: (str(c["document_on"] or ""), c["id"] or ""),
+        reverse=True,
+    )

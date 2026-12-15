@@ -30,6 +30,8 @@ from django.db.models.functions import Rank
 from pap.api.common.constants import LEVEL_BY_ROLE, STRIP_LEVEL_RANK, STRIP_LEVELS, level_of
 from pap.db.models import OfficeTermCurrent, PartyCurrent, PersonCurrent, PlaceCurrent
 
+COMMITTEE_ROLE = "standing_committee_"
+
 
 class Holding:
     """One office term with the post, person, party and place it links."""
@@ -39,6 +41,10 @@ class Holding:
         self.public_id: str = row.public_id
         self.fact_refs: dict[str, Any] = row.fact_refs or {}
         self.role_code: str = row.post.post.role_code
+        # The committee code of a standing committee post ("works"); None for other posts.
+        self.committee: str | None = (
+            row.post.post.post_key or None if self.role_code.startswith(COMMITTEE_ROLE) else None
+        )
         self.level_code: str = level_of(self.role_code)
         self.place: PlaceCurrent = row.place.place_current
         self.person: PersonCurrent = row.person.person_current

@@ -50,6 +50,7 @@ class Claim(models.Model):
     valid_from = models.DateField()
     valid_to = models.DateField(null=True)
     source_record = ref(null=False)
+    source_locator = models.JSONField()
     supersedes_claim_id = models.UUIDField(null=True)
     supersession_reason = models.JSONField(null=True)
     publishable = models.BooleanField()

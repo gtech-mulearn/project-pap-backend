@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -86,6 +87,34 @@ if env("PAP_PROCESS", "web") != "celery":
             "OPTIONS": {"application_name": "pap", "connect_timeout": 3},
         }
     }
+
+
+def with_importer(databases: dict[str, Any]) -> dict[str, Any]:
+    """Add the write-capable `importer` alias when its login is set.
+
+    The public API runs as the read-only login and must hold no write credentials (trust
+    zones, doc 2): set POSTGRES_IMPORTER_USER only on the staff process that serves
+    /staff/v1/, never on the public API process."""
+    user = env("POSTGRES_IMPORTER_USER", "")
+    if databases and user:
+        default = databases["default"]
+        databases["importer"] = {
+            **default,
+            "USER": user,
+            "PASSWORD": env("POSTGRES_IMPORTER_PASSWORD"),
+            "CONN_MAX_AGE": 0,
+            "OPTIONS": {**default.get("OPTIONS", {}), "application_name": "pap-importer"},
+        }
+    return databases
+
+
+DATABASES = with_importer(DATABASES)
+
+# Staff upload of the v2 collection template (POST /staff/v1/collection-uploads). Off
+# (503) unless the database alias exists and the token is set (at least 32 characters).
+# The token is a stop-gap until staff sign-in with 2FA is built; keep it in a secret store.
+UPLOAD_DATABASE = env("PAP_UPLOAD_DATABASE", "importer")
+UPLOAD_TOKEN = env("PAP_UPLOAD_TOKEN", "")
 
 
 class DisableMigrations(dict[str, None]):

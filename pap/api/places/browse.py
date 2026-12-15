@@ -4,13 +4,20 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from pap.db.models import PlaceCurrent, PlaceOverlap
-from pap.shared.constants import PLACE_LOCAL_BODY
+from pap.db.models import LocalBodyDistrict, PlaceCurrent, PlaceOverlap
+from pap.shared.constants import PLACE_DISTRICT, PLACE_LOCAL_BODY
 
 
 def child_ids(parent: PlaceCurrent) -> set[UUID]:
-    """Places directly below on the browse path: seat -> Assembly seats -> bodies -> wards."""
+    """Places directly below on the browse path: seat -> Assembly seats -> bodies -> wards,
+    and district -> its local bodies."""
     ids: set[UUID] = set()
+    if parent.place_type_code == PLACE_DISTRICT:
+        ids |= set(
+            LocalBodyDistrict.objects.filter(district_id=parent.entity_id).values_list(
+                "local_body_id", flat=True
+            )
+        )
     if parent.seat_type_code == "pc":
         ids |= set(
             PlaceCurrent.objects.filter(parent_pc_id=parent.entity_id).values_list(

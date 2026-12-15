@@ -17,24 +17,16 @@ Rows with problems are skipped or loaded with a warning, and every problem is li
 
 from __future__ import annotations
 
-import copy
 import json
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
-from django.db import connection, transaction
 
-from pap.ingest.collection import checks
-from pap.ingest.collection.importer import CollectionImporter
-from pap.ingest.collection.reader import Collection, read_collection
-from pap.ingest.ledger import Ledger
+from pap.ingest.collection.reader import Collection
+from pap.ingest.collection.upload import Upload, upload
 from pap.ingest.photos import PhotoFile, read_photos
-
-
-class Rollback(Exception):
-    """Raised to undo a transaction on purpose."""
 
 
 class Command(BaseCommand):
@@ -60,104 +52,33 @@ class Command(BaseCommand):
             if not options["check"] and not options["media_dir"]:
                 raise CommandError("--photos needs --media-dir")
 
-        # ---------------------------------------------------- before: the file
-        found = read_collection(path)
+        result = upload(
+            path, check=options["check"], photo_files=photo_files, media_dir=options["media_dir"]
+        )
+        found = result.found
         self.stdout.write(
             f"{path.name}: template {found.version or '?'}, state {found.state_name or '?'} "
             f"({found.state_code or '?'}), local language {found.language or '?'}"
         )
-        if found.rejected:
+        if options["report"] and not result.rejected:
+            options["report"].write_text(
+                json.dumps(result.report(), ensure_ascii=False, indent=1, default=str),
+                encoding="utf-8",
+            )
+        if result.rejected:
             self._issues(found, options["all"])
             raise CommandError("the file is rejected; nothing was written")
-
-        report: dict[str, Any] = {}
-        try:
-            with transaction.atomic(), connection.cursor() as cursor:
-                ledger = Ledger(cursor, connection.connection)
-                # ---------------------------------------------- before: the database
-                state = found.state_code or ""
-                before = checks.snapshot(cursor, state)
-                cursor.execute(
-                    "SELECT created_at FROM import_batch WHERE batch_key = %s",
-                    (f"pap.collection:{found.sha256}",),
-                )
-                earlier = cursor.fetchone()
-                if earlier:
-                    found.add(
-                        "info",
-                        None,
-                        None,
-                        f"this exact file was loaded on {earlier[0]:%d-%m-%Y %H:%M}; "
-                        "loading it again must add nothing",
-                    )
-                pristine = copy.deepcopy(found)
-                result = CollectionImporter(
-                    ledger, found, photo_files=photo_files, media_dir=options["media_dir"]
-                ).run()
-
-                # ---------------------------------------------- after
-                after = checks.snapshot(cursor, state)
-                new_records = checks.added(before, after)
-                new_duplicates = sorted(after.duplicates - before.duplicates)
-                chain_problems = checks.verify_touched(cursor, result.touched)
-                repeat = self._second_pass(pristine, photo_files, options["media_dir"], state)
-                report = {
-                    "file": path.name,
-                    "sha256": found.sha256,
-                    "state": state,
-                    "loaded": result.loaded,
-                    "skipped": result.skipped,
-                    "added": new_records,
-                    "existing_duplicates": sorted(before.duplicates),
-                    "new_duplicates": new_duplicates,
-                    "chain_problems": chain_problems,
-                    "second_pass_added": repeat,
-                }
-                self._summary(found, result.loaded, new_records)
-                self._after(before, new_duplicates, chain_problems, repeat)
-                self._issues(found, options["all"])
-                failed = new_duplicates or chain_problems or repeat
-                if failed:
-                    raise CommandError(
-                        "the after-upload checks failed (see above); the whole upload is undone"
-                    )
-                if options["check"]:
-                    raise Rollback
-        except Rollback:
+        self._summary(found, result.loaded, result.added)
+        self._after(result)
+        self._issues(found, options["all"])
+        if result.failed:
+            raise CommandError(
+                "the after-upload checks failed (see above); the whole upload is undone"
+            )
+        if result.checked_only:
             self.stdout.write(self.style.WARNING("check only: everything was rolled back"))
-        finally:
-            if options["report"] and report:
-                report["issues"] = [vars(i) for i in found.issues]
-                options["report"].write_text(
-                    json.dumps(report, ensure_ascii=False, indent=1, default=str), encoding="utf-8"
-                )
-        if not options["check"]:
+        else:
             self.stdout.write(self.style.SUCCESS(f"{path.name}: loaded"))
-
-    def _second_pass(
-        self,
-        pristine: Collection,
-        photo_files: dict[str, Any],
-        media_dir: Path | None,
-        state: str,
-    ) -> dict[str, int]:
-        """Write the same file again in a savepoint and roll it back: it must add nothing.
-
-        Measured by counting records and rows in every table the loader writes, so a writer
-        that inserts without the ledger's counters is caught too."""
-        added: dict[str, int] = {}
-        try:
-            with transaction.atomic(), connection.cursor() as cursor:
-                ledger = Ledger(cursor, connection.connection)
-                before = checks.counts(cursor, state)
-                CollectionImporter(
-                    ledger, pristine, photo_files=photo_files, media_dir=media_dir, audit=False
-                ).run()
-                added = checks.grown(before, checks.counts(cursor, state))
-                raise Rollback
-        except Rollback:
-            pass
-        return added
 
     # ---------------------------------------------------- output
 
@@ -181,31 +102,28 @@ class Command(BaseCommand):
         else:
             self.stdout.write("Added to the database: nothing (everything was already there)")
 
-    def _after(
-        self,
-        before: checks.Snapshot,
-        new_duplicates: list[str],
-        chain_problems: list[str],
-        repeat: dict[str, int],
-    ) -> None:
+    def _after(self, result: Upload) -> None:
         self.stdout.write("")
         self.stdout.write("Checks after the upload:")
         mark = {True: self.style.SUCCESS("ok  "), False: self.style.ERROR("FAIL")}
-        self.stdout.write(f"  {mark[not new_duplicates]} no new duplicate records")
-        for line in new_duplicates:
+        self.stdout.write(f"  {mark[not result.new_duplicates]} no new duplicate records")
+        for line in result.new_duplicates:
             self.stdout.write(f"       {line}")
-        self.stdout.write(f"  {mark[not chain_problems]} ledger chain of every touched record")
-        for line in chain_problems[:20]:
+        self.stdout.write(
+            f"  {mark[not result.chain_problems]} ledger chain of every touched record"
+        )
+        for line in result.chain_problems[:20]:
             self.stdout.write(f"       {line}")
+        repeat = result.second_pass_added
         detail = ", ".join(f"{k}: {v}" for k, v in repeat.items())
         self.stdout.write(
             f"  {mark[not repeat]} uploading the same file again adds nothing"
             + (f" (it would add {detail})" if repeat else "")
         )
-        if before.duplicates:
+        if result.existing_duplicates:
             self.stdout.write(
-                f"  note {len(before.duplicates)} possible duplicate(s) were already in the "
-                "database before this upload (see --report)"
+                f"  note {len(result.existing_duplicates)} possible duplicate(s) were already "
+                "in the database before this upload (see --report)"
             )
 
     def _issues(self, found: Collection, show_all: bool) -> None:

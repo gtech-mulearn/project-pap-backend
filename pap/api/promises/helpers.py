@@ -15,6 +15,15 @@ old promise_status view), first match wins:
     in_progress  anything else official is linked;
     no_record    nothing is linked yet ("No official record yet").
 
+Quantified promises ("500 homes"): when the promise has a target and the linked documents
+state a quantity, the documented quantity is the latest cumulative figure (by event date),
+else the sum of the stated figures. Below the target the promise stays in_progress even if
+it would otherwise be completed; reaching the target completes an in_progress promise.
+Without any stated figure the rule above applies unchanged.
+
+The kind of an evidence link is the claim `event_type_code` (the v2 loader); the older
+`evidence_kind_code` is still read for links written before it.
+
 Whether a promise is tracked (design decision D2) is not decided, so none is hidden.
 """
 
@@ -23,7 +32,8 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from decimal import Decimal
+from datetime import date
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
@@ -37,7 +47,7 @@ from pap.api.common.constants import (
     STATUS_NO_RECORD,
     STATUS_STALLED,
 )
-from pap.api.common.facts import published_facts
+from pap.api.common.facts import EntityFacts, published_facts
 from pap.api.promises.constants import MOVING
 from pap.api.works.helpers import work_statuses
 from pap.db.models import (
@@ -58,14 +68,41 @@ from pap.db.models import (
 
 @dataclass(frozen=True)
 class Evidence:
-    """One link of a promise: the status of its work (if any) and the kind of evidence."""
+    """One link of a promise: the status of its work (if any), the kind of evidence, and the
+    quantity the document states (with its date and whether it is a running total)."""
 
     work_status: str | None = None
     kind: str | None = None
+    quantity: Decimal | None = None
+    cumulative: bool = False
+    event_on: date | None = None
 
 
-def promise_status(evidence: Sequence[Evidence]) -> str:
-    """The status of a promise from its evidence links (see the module note)."""
+def documented_quantity(evidence: Sequence[Evidence]) -> Decimal | None:
+    """The quantity delivered so far as the linked documents state it (see the module note)."""
+    stated = [e for e in evidence if e.quantity is not None]
+    if not stated:
+        return None
+    running = [e for e in stated if e.cumulative]
+    if running:
+        latest = max(running, key=lambda e: e.event_on or date.min)
+        return latest.quantity
+    return sum((e.quantity for e in stated if e.quantity is not None), Decimal(0))
+
+
+def promise_status(evidence: Sequence[Evidence], target: Decimal | None = None) -> str:
+    """The status of a promise from its evidence links and its target (see the module note)."""
+    status = _status_from_links(evidence)
+    done = documented_quantity(evidence) if target else None
+    if target and done is not None:
+        if status == STATUS_COMPLETED and done < target:
+            return STATUS_IN_PROGRESS
+        if status == STATUS_IN_PROGRESS and done >= target:
+            return STATUS_COMPLETED
+    return status
+
+
+def _status_from_links(evidence: Sequence[Evidence]) -> str:
     kinds = {e.kind for e in evidence}
     work_states = [e.work_status for e in evidence if e.work_status is not None]
     if "cancellation" in kinds:
@@ -102,6 +139,8 @@ class PromiseRow:
     target_quantity: Decimal | None
     target_unit: str | None
     fact_refs: dict[str, Any]
+    documented_quantity: Decimal | None = None
+    due_on: date | None = None
     topic_code: str | None = None
     work_ids: list[UUID] = field(default_factory=list)
 
@@ -143,10 +182,8 @@ def promise_rows(promises: Sequence[PromiseCurrent]) -> list[PromiseRow]:
     evidence: dict[UUID, list[Evidence]] = defaultdict(list)
     work_ids: dict[UUID, list[UUID]] = defaultdict(list)
     for link in links:
-        found = kinds.get(link.id_id)
-        kind = found.facts.get("evidence_kind_code") if found else None
         state = states.get(link.work_id) if link.work_id else None
-        evidence[link.promise_id].append(Evidence(state, None if kind is None else str(kind)))
+        evidence[link.promise_id].append(link_evidence(kinds.get(link.id_id), state))
         if link.work_id:
             work_ids[link.promise_id].append(link.work_id)
 
@@ -155,7 +192,7 @@ def promise_rows(promises: Sequence[PromiseCurrent]) -> list[PromiseRow]:
     issuer_of = dict(
         Manifesto.objects.filter(id_id__in=manifesto_ids).values_list("id_id", "issuer_id")
     )
-    issuers = _issuer_labels(set(issuer_of.values()))
+    issuers = issuer_labels(set(issuer_of.values()))
     sequence = dict(Promise.objects.filter(id_id__in=ids).values_list("id_id", "sequence_no"))
     topics = {
         t.code: t.label for t in Topic.objects.filter(code__in={p.topic_code for p in promises})
@@ -179,7 +216,9 @@ def promise_rows(promises: Sequence[PromiseCurrent]) -> list[PromiseRow]:
                 issuer={"id": issuer[0], "name": issuer[1]}
                 if issuer
                 else {"id": None, "name": None},
-                status=promise_status(own),
+                status=promise_status(own, p.target_quantity),
+                documented_quantity=documented_quantity(own),
+                due_on=p.due_on,
                 evidence_count=len(own),
                 target_quantity=p.target_quantity,
                 target_unit=p.target_unit_code,
@@ -191,7 +230,38 @@ def promise_rows(promises: Sequence[PromiseCurrent]) -> list[PromiseRow]:
     return out
 
 
-def _issuer_labels(issuer_ids: set[UUID]) -> dict[UUID, tuple[str, Any]]:
+def link_evidence(found: EntityFacts | None, work_status: str | None) -> Evidence:
+    """One evidence link read from its published fields."""
+    facts = found.facts if found else {}
+    kind = facts.get("event_type_code") or facts.get("evidence_kind_code")
+    return Evidence(
+        work_status,
+        None if kind is None else str(kind),
+        _decimal(facts.get("documented_quantity")),
+        facts.get("is_cumulative") is True,
+        _date(facts.get("event_on")),
+    )
+
+
+def _decimal(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return Decimal(str(value))
+    except InvalidOperation:
+        return None
+
+
+def _date(value: Any) -> date | None:
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)) if value else None
+    except ValueError:
+        return None
+
+
+def issuer_labels(issuer_ids: set[UUID]) -> dict[UUID, tuple[str, Any]]:
     """Public ID and name of each manifesto issuer (a party, or a person)."""
     labels: dict[UUID, tuple[str, Any]] = {}
     for party in PartyCurrent.objects.filter(entity_id__in=issuer_ids):
