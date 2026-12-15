@@ -46,6 +46,7 @@ class HoldingSerializer(serializers.Serializer):  # type: ignore[type-arg]
 
     role = serializers.ReadOnlyField(source="role_code")
     level = serializers.ReadOnlyField(source="level_code")
+    committee = serializers.ReadOnlyField()
     term = serializers.ReadOnlyField(source="term_key")
     is_current = serializers.ReadOnlyField()
     place = serializers.SerializerMethodField()
@@ -179,6 +180,8 @@ class PersonDetailSerializer(serializers.Serializer):  # type: ignore[type-arg]
     elections = serializers.SerializerMethodField()
     affidavits = serializers.SerializerMethodField()
     declaration = serializers.SerializerMethodField()
+    links = serializers.SerializerMethodField()
+    sources = serializers.SerializerMethodField()
     coverage = serializers.SerializerMethodField()
     updated_at = serializers.SerializerMethodField()
     check = serializers.SerializerMethodField()
@@ -226,6 +229,18 @@ class PersonDetailSerializer(serializers.Serializer):  # type: ignore[type-arg]
 
         rows = self._declarations(obj)
         return DeclarationSummarySerializer(rows[0], context=self.context).data if rows else None
+
+    def get_links(self, obj: PersonCurrent) -> list[dict[str, Any]]:
+        """Public profile pages (official page, Wikipedia), each a cited fact."""
+        facts = self.context["facts"]
+        return [
+            {"kind": link.kind, "url": facts(link.url, link.ref)}
+            for link in helpers.profile_links(obj)
+        ]
+
+    def get_sources(self, obj: PersonCurrent) -> list[dict[str, Any]]:
+        """Every publishable document the page's facts cite (the Sources tab), newest first."""
+        return helpers.person_sources(obj)
 
     def get_coverage(self, obj: PersonCurrent) -> dict[str, str]:
         return helpers.person_coverage(obj)

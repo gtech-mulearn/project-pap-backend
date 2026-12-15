@@ -44,6 +44,7 @@ class Post(Identity):
     )
     place = ref(null=False)
     role_code = models.TextField()
+    post_key = models.TextField()
 
     class Meta(Identity.Meta):
         db_table = "post"
