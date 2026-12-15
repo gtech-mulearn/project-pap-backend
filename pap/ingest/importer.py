@@ -101,6 +101,12 @@ class Importer:
         self.ledger.act_as("importer")
         for key, definition in self.batch.sources.items():
             self.sources[key] = self.ledger.source(definition, STATE)
+            earlier = self.sources[key].tightened_claims
+            if earlier is not None:
+                self.report.notes.append(
+                    f"source {key} is now link-only; {earlier} earlier claim(s) citing it were "
+                    "stored as publishable and must be superseded before the next release"
+                )
         if self.batch.candidates or self.batch.sitting:
             self._officials()
         if self.batch.ward_members:

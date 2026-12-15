@@ -290,3 +290,173 @@ def test_rejected_file_writes_nothing(tmp_path: Path) -> None:
     with pytest.raises(CommandError, match="rejected"):
         _load(factory.write(tmp_path / "c.xlsx", state=None))
     assert _totals() == before
+
+
+# ---------------------------------------------------------------- review fixes
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_skipped_row_leaves_nothing_behind_for_later_rows(tmp_path: Path) -> None:
+    data = factory.rows()
+    # A second member for the same seat and term: the post is held, so the row is skipped.
+    taken = factory._rep("REP-0003", "mla", None, date(2031, 5, 11), "General election")
+    # The same new name as a minister: must not reuse the person the skipped row made.
+    minister = factory._rep("REP-0004", "Minister", "Minister for Ports", date(2031, 5, 20), None)
+    for row in (taken, minister):
+        row.update(name_en="Someone Else", name_local="മറ്റൊരാൾ")
+    data["Representatives"] += [taken, minister]
+    output = _load(factory.write(tmp_path / "c.xlsx", data), "--all")
+    assert "already held" in output
+    assert "could not be stored" not in output
+    assert _count("SELECT count(*) FROM person_current WHERE name->>'en' = 'Someone Else'") == 1
+    assert (
+        _count(
+            "SELECT count(*) FROM office_term_current WHERE portfolio->>'en' = %s",
+            "Minister for Ports",
+        )
+        == 1
+    )
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_rti_request_with_empty_values_is_not_duplicated(tmp_path: Path) -> None:
+    data = factory.rows()
+    # Topic and office identify the request (the reader skips a row without them); the
+    # other values may be empty and must not make a second request on a re-upload.
+    data["RTI requests"] = [
+        {
+            "row_ref": "RTI-0001",
+            "rti_letter": "T1",
+            "topic": "Works",
+            "office": "Testtown Municipality office",
+            "place": "Testtown Municipality",
+            "filed_on": date(2031, 6, 1),
+            "state": "Sent",
+        }
+    ]
+    path = factory.write(tmp_path / "c.xlsx", data)
+    _load(path)
+    _load(path)
+    assert _count("SELECT count(*) FROM rti_request") == 1
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_corrections_supersede_instead_of_adding_records(tmp_path: Path) -> None:
+    data = factory.rows()
+    data["Works"][0]["order_reference"] = None
+    _load(factory.write(tmp_path / "a.xlsx", data))
+    works, events, manifestos = (
+        _count("SELECT count(*) FROM entity WHERE entity_type_code = %s", kind)
+        for kind in ("work", "money_event", "manifesto")
+    )
+    data["Works"][0]["title_en"] = "Test road to the market, corrected"
+    data["Work money"][1]["amount"] = 1000000
+    data["Manifestos"][0]["title"] = "Test Party Alpha manifesto 2031"
+    _load(factory.write(tmp_path / "b.xlsx", data))
+    data["Works"][0]["order_reference"] = "TST-1/2025"  # the order number found later
+    _load(factory.write(tmp_path / "c.xlsx", data))
+    assert _count("SELECT count(*) FROM entity WHERE entity_type_code = 'work'") == works
+    assert _count("SELECT count(*) FROM entity WHERE entity_type_code = 'money_event'") == events
+    assert _count("SELECT count(*) FROM entity WHERE entity_type_code = 'manifesto'") == manifestos
+    amounts = _value(
+        "SELECT array_agg(value::text ORDER BY chain_seq) FROM claim "
+        "WHERE field_key = 'amount_paise' AND value IN ('200000000', '100000000')"
+    )
+    assert amounts == ["200000000", "100000000"]  # the old amount stays in history
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_ward_number_is_not_matched_across_delimitations(tmp_path: Path) -> None:
+    data = factory.rows()
+    older = dict(data["Wards"][0], row_ref="WARD-0002", delimitation_year=2015, name_en="Old Ward")
+    data["Wards"].append(older)
+    output = _load(factory.write(tmp_path / "c.xlsx", data), "--all")
+    assert "more than one delimitation (2015, 2025)" in output
+    # The work keeps its seat and local body, but no ward: the number is ambiguous.
+    assert _count("SELECT count(*) FROM entity WHERE entity_type_code = 'work_place'") == 2
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_namesake_at_the_same_place_goes_to_the_merge_queue(tmp_path: Path) -> None:
+    data = factory.rows()
+    later = factory._rep("REP-0003", "mla", None, date(2036, 5, 10), None)
+    later.update(name_en="Test Candidate Two", name_local="ടെസ്റ്റ് രണ്ട്", legislature_term_ref=None)
+    data["Representatives"].append(later)
+    output = _load(factory.write(tmp_path / "c.xlsx", data), "--all")
+    assert "sent to the merge queue" in output
+    assert "no new duplicate records" in output
+    assert (
+        _count("SELECT count(*) FROM person_current WHERE name->>'en' = 'Test Candidate Two'") == 2
+    )
+    assert (
+        _count("SELECT count(*) FROM merge_queue_item WHERE 'same_place' = ANY(match_signal_codes)")
+        == 1
+    )
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_link_only_source_stays_link_only(tmp_path: Path) -> None:
+    _load(factory.write(tmp_path / "a.xlsx"))
+    data = factory.rows()
+    data["Sources"][2]["link_only"] = "Yes"
+    output = _load(factory.write(tmp_path / "b.xlsx", data), "--all")
+    assert "now link-only" in output
+    data["Work money"][1]["amount"] = 1000000  # a new claim cited to it
+    _load(factory.write(tmp_path / "c.xlsx", data))
+    assert (
+        _value(
+            "SELECT publishable FROM claim WHERE field_key = 'amount_paise' AND value = '100000000'"
+        )
+        is False
+    )
+    data["Sources"][2]["link_only"] = "No"  # never loosened by a later file
+    _load(factory.write(tmp_path / "d.xlsx", data))
+    assert _count("SELECT count(*) FROM source_record WHERE publishable = false") >= 1
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_loader_bug_stops_the_upload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pap.ingest.collection.importer import CollectionImporter
+
+    def broken(self: CollectionImporter, row: Any) -> None:
+        raise TypeError("a bug")
+
+    monkeypatch.setattr(CollectionImporter, "w_fund_total", broken)
+    before = _totals()
+    with pytest.raises(TypeError):
+        _load(factory.write(tmp_path / "c.xlsx"))
+    assert _totals() == before
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_check_run_copies_no_photo(tmp_path: Path) -> None:
+    photos, media = tmp_path / "photos", tmp_path / "media"
+    photos.mkdir()
+    (photos / "test candidate one.png").write_bytes(b"\x89PNG\r\n\x1a\n fake")
+    data = factory.rows()
+    data["Photos"] = [
+        {
+            "row_ref": "PHOTO-0001",
+            "subject_type": "Person",
+            "subject": "REP-0001",
+            "file_name": "Test Candidate One",
+            "image_role": "Portrait",
+            "credit": "Test Office",
+            "licence": "CC0",
+            "alt_en": "Portrait of Test Candidate One",
+            "alt_local": "ടെസ്റ്റ് ഒന്ന്",
+            "source_ref": "SRC-0002",
+        }
+    ]
+    path = factory.write(tmp_path / "c.xlsx", data)
+    output = _load(path, "--check", "--photos", str(photos), "--media-dir", str(media))
+    assert "Photos" in output and "rolled back" in output
+    assert not media.exists() or not any(media.iterdir())

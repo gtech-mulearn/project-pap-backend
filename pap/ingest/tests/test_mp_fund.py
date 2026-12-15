@@ -30,6 +30,9 @@ POSITION = f"pap-fundposition:in/mplads#{PC12}@2026/2026-12-04/esakshi/ls18"
         (500, (50000, None)),
         ("1,64,674.5", (16467450, None)),
         (None, (None, None)),
+        # A formula's binary noise and an exponent are still exact amounts.
+        (1234.5600000000001, (123456, None)),
+        (1e16, (10**18, None)),
     ],
 )
 def test_paise_is_exact(value: object, expected: tuple[int | None, None]) -> None:
@@ -75,6 +78,15 @@ def test_planted_errors_reject_mp_fund(
     sheets = factories.officials_with_mp_fund(factories.mp_fund_row(**overrides))
     batch = read_workbook(factories.write(tmp_path / "o.xlsx", sheets))
     assert any(message in e for e in batch.errors), batch.errors
+
+
+def test_none_listed_in_a_count_column_is_no_value(tmp_path: Path) -> None:
+    row = factories.mp_fund_row(**{"Works completed (no.)": "None listed"})
+    batch = read_workbook(
+        factories.write(tmp_path / "o.xlsx", factories.officials_with_mp_fund(row))
+    )
+    assert batch.errors == []
+    assert "works_completed_count" not in batch.mp_fund[0].values
 
 
 def test_same_seat_twice_is_rejected(tmp_path: Path) -> None:

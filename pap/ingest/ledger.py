@@ -144,6 +144,8 @@ class SourceRow:
     hash12: str
     kind: str
     publishable: bool = True
+    # Earlier claims that cite this source as publishable, when this load made it link-only.
+    tightened_claims: int | None = None
 
 
 class Ledger:
@@ -273,11 +275,26 @@ class Ledger:
                 definition.note,
             ),
         )
-        # A source recorded earlier keeps its first record; its publishable flag decides.
+        # A source recorded earlier keeps its first record, but the stricter licence flag
+        # always wins (rule 10): once any definition says link-only, the source is link-only
+        # and every new claim cited to it is unpublishable. A flag is never loosened here.
         stored = self.fetch_required(
             "SELECT publishable FROM source_record WHERE id = %s AND state_code = %s",
             (entity_id, state_code),
         )
+        tightened = None
+        if stored[0] and not definition.publishable:
+            self.cursor.execute(
+                "UPDATE source_record SET publishable = false WHERE id = %s AND state_code = %s",
+                (entity_id, state_code),
+            )
+            cited = self.fetch_required(
+                "SELECT count(*) FROM claim WHERE source_record_id = %s AND publishable",
+                (entity_id,),
+            )
+            tightened = int(cited[0])
+            self._count("sources made link-only")
+            stored = (False,)
         hash12 = link_key.hex()[:12]
         self.upsert_current(
             "source_current",
@@ -306,7 +323,12 @@ class Ledger:
             (entity_id,),
         )
         return SourceRow(
-            entity_id, state_code, hash12, definition.source_kind_code, bool(stored[0])
+            entity_id,
+            state_code,
+            hash12,
+            definition.source_kind_code,
+            bool(stored[0]),
+            tightened,
         )
 
     def photo_source(self, photo: Any, title: str, state_code: str) -> UUID:

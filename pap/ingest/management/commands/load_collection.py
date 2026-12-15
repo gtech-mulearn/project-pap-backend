@@ -100,7 +100,7 @@ class Command(BaseCommand):
                 new_records = checks.added(before, after)
                 new_duplicates = sorted(after.duplicates - before.duplicates)
                 chain_problems = checks.verify_touched(cursor, result.touched)
-                repeat = self._second_pass(pristine, photo_files, options["media_dir"])
+                repeat = self._second_pass(pristine, photo_files, options["media_dir"], state)
                 report = {
                     "file": path.name,
                     "sha256": found.sha256,
@@ -135,21 +135,25 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS(f"{path.name}: loaded"))
 
     def _second_pass(
-        self, pristine: Collection, photo_files: dict[str, Any], media_dir: Path | None
+        self,
+        pristine: Collection,
+        photo_files: dict[str, Any],
+        media_dir: Path | None,
+        state: str,
     ) -> dict[str, int]:
-        """Write the same file again in a savepoint and roll it back: it must add nothing."""
+        """Write the same file again in a savepoint and roll it back: it must add nothing.
+
+        Measured by counting records and rows in every table the loader writes, so a writer
+        that inserts without the ledger's counters is caught too."""
         added: dict[str, int] = {}
         try:
             with transaction.atomic(), connection.cursor() as cursor:
                 ledger = Ledger(cursor, connection.connection)
-                result = CollectionImporter(
+                before = checks.counts(cursor, state)
+                CollectionImporter(
                     ledger, pristine, photo_files=photo_files, media_dir=media_dir, audit=False
                 ).run()
-                added = {
-                    k: v
-                    for k, v in result.stats.items()
-                    if v and (k.startswith("new ") or k == "claims added")
-                }
+                added = checks.grown(before, checks.counts(cursor, state))
                 raise Rollback
         except Rollback:
             pass

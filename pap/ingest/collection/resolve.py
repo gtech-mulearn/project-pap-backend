@@ -117,19 +117,42 @@ class Resolver:
             return None
         return Ref(UUID(str(rows[0][0])), rows[0][1], "local_body", rows[0][2] or "")
 
-    def ward(self, body: Ref, number: int, delimitation: int | None = None) -> Ref | None:
+    def ward(
+        self, body: Ref, number: int, delimitation: int | None = None
+    ) -> tuple[Ref | None, str | None]:
+        """A ward by number, or why it cannot be named.
+
+        Ward numbers change between delimitations (the 2025 renumbering), so a number is
+        never matched across them: without a delimitation year it is matched only when the
+        local body has wards under one delimitation alone."""
+        if delimitation is None:
+            years = [
+                r[0]
+                for r in self._rows(
+                    "SELECT DISTINCT delimitation_year FROM place_current "
+                    "WHERE state_code = %s AND place_type_code = 'ward' AND local_body_id = %s "
+                    "ORDER BY 1",
+                    (self.state, body.id),
+                )
+            ]
+            if len(years) > 1:
+                return None, (
+                    f"{body.name} has wards under more than one delimitation "
+                    f"({', '.join(map(str, years))}) and this row names none, so ward {number} "
+                    "is not linked (ward numbers changed between them)"
+                )
         rows = self._rows(
             "SELECT entity_id, public_id, delimitation_year FROM place_current "
             "WHERE state_code = %s AND place_type_code = 'ward' AND local_body_id = %s "
-            "AND ward_number = %s AND (%s::int IS NULL OR delimitation_year = %s::int) "
-            "ORDER BY delimitation_year DESC LIMIT 1",
+            "AND ward_number = %s AND (%s::int IS NULL OR delimitation_year = %s::int)",
             (self.state, body.id, number, delimitation, delimitation),
         )
-        if not rows:
-            return None
-        return Ref(
+        if len(rows) != 1:
+            return None, f"ward {number} of {body.name} is not known yet: add it on the Wards tab"
+        ref = Ref(
             UUID(str(rows[0][0])), rows[0][1], "ward", f"{body.name} ward {number}", rows[0][2]
         )
+        return ref, None
 
     def district(self, label: Any) -> Ref | None:
         rows = [
@@ -155,13 +178,7 @@ class Resolver:
         if body is not None:
             if ward_number is None:
                 return body, None
-            ward = self.ward(body, ward_number)
-            if ward is None:
-                return (
-                    None,
-                    f"ward {ward_number} of {label!r} is not known yet: add it on the Wards tab",
-                )
-            return ward, None
+            return self.ward(body, ward_number)
         if _SEAT_LABEL.match(str(label or "")) and str(label).strip()[:1].isdigit():
             return self.seat(label)
         district = self.district(label)

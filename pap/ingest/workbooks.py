@@ -785,7 +785,10 @@ def _read_mp_fund(batch: Batch, rows: list[tuple[int, list[Any]]]) -> None:
             elif amount is not None:
                 values[field_name] = amount
         for column, field_name in MP_FUND_COUNT_COLUMNS.items():
-            count, problem = text.whole_number(_get(cells, header, column))
+            raw = _get(cells, header, column)
+            if raw == MP_FUND_NONE_LISTED:
+                continue  # the dashboard lists nothing: no value, not zero
+            count, problem = text.whole_number(raw)
             if problem:
                 batch.error(sheet, number, f"{column}: {problem}")
             elif count is not None:

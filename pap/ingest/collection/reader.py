@@ -466,12 +466,13 @@ NATURAL_KEYS: dict[str, Callable[[Row], tuple[Any, ...]]] = {
         _norm(r.get("assembly_seat")),
         _norm(r.get("order_reference") or r.get("title_en")),
     ),
+    # Same identity as the importer's: an order number names one step; without one, each
+    # row is its own step.
     "Work money": lambda r: (
         r.get("project_ref"),
         r.get("event_type"),
         r.get("event_on"),
-        _norm(r.get("order_reference")),
-        r.get("amount"),
+        _norm(r.get("order_reference")) or r.key,
     ),
     "Site checks": lambda r: (r.get("project_ref"), r.get("checked_on")),
     "Fund totals": lambda r: (

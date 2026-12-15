@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from django.db import transaction
+from django.db import DatabaseError, transaction
 
 from pap.ingest import ids, photos, text
 from pap.ingest.collection.constants import (
@@ -70,6 +70,9 @@ class Done:
     entity_id: UUID
     public_id: str
     extra: dict[str, Any] = field(default_factory=dict)
+    # False for rows of private working tables (RTI, coverage): their id is not a record
+    # in the entity registry, so it is neither audited as one nor chain-checked.
+    is_entity: bool = True
 
 
 @dataclass
@@ -107,7 +110,6 @@ class CollectionImporter:
         self.done: dict[tuple[str, str], Done] = {}
         self.result = LoadResult()
         self._sheet_ids: dict[str, UUID] = {}
-        self._name_people: dict[tuple[str, str], tuple[UUID, str]] = {}
 
     # ------------------------------------------------------------ entry point
 
@@ -213,31 +215,49 @@ class CollectionImporter:
         return self.result
 
     def _write(self, tab: str, row: Row, writer: Callable[[Row], Done | None]) -> None:
-        cache = dict(self.ledger.entity_cache)
-        stats = dict(self.ledger.stats)
+        """Write one row in its own savepoint.
+
+        A row the data cannot support (RowSkip) or the database refuses (DatabaseError) is
+        skipped and reported; the rest of the file still loads (owner decision, 14 Dec 2026:
+        report bad rows, do not reject the file). Any other error is a bug in the loader and
+        stops the whole upload, so it is never hidden as a skipped row."""
+        memory = self._memory()
         try:
             with transaction.atomic():
                 done = writer(row)
         except RowSkip as exc:
-            self._skipped(tab, row, str(exc), cache, stats)
+            self._skipped(tab, row, str(exc), memory)
             return
-        except Exception as exc:
+        except DatabaseError as exc:
             message = f"could not be stored: {type(exc).__name__}: {str(exc).splitlines()[0]}"
-            self._skipped(tab, row, message, cache, stats)
+            self._skipped(tab, row, message, memory)
             return
         if done is not None:
             self.done[(tab, row.key)] = done
-            self.result.touched.add(done.entity_id)
+            if done.is_entity:
+                self.result.touched.add(done.entity_id)
         self.result.loaded[tab] = self.result.loaded.get(tab, 0) + 1
         if self.audit:
             self._audit_row(tab, row, done, "loaded")
 
+    def _memory(self) -> tuple[dict[str, Any], ...]:
+        """Copies of every in-memory cache a row can add to, to restore if it is skipped."""
+        return (
+            dict(self.ledger.entity_cache),
+            dict(self.ledger.stats),
+            dict(self.sources),
+            dict(self.source_dates),
+        )
+
     def _skipped(
-        self, tab: str, row: Row, message: str, cache: dict[str, UUID], stats: dict[str, int]
+        self, tab: str, row: Row, message: str, memory: tuple[dict[str, Any], ...]
     ) -> None:
-        # The savepoint rolled the row back: forget IDs and counts it had made.
+        # The savepoint rolled the row back: forget the IDs, counts and sources it had made.
+        cache, stats, sources, source_dates = memory
         self.ledger.entity_cache = cache
         self.ledger.stats = stats
+        self.sources = sources
+        self.source_dates = source_dates
         self.found.skip(row, message)
         self.result.skipped[tab] = self.result.skipped.get(tab, 0) + 1
         if self.audit:
@@ -300,7 +320,7 @@ class CollectionImporter:
                 json.dumps(row.locator),
                 source.id if source else None,
                 self.found.path.name,
-                done.entity_id if done else None,
+                done.entity_id if done and done.is_entity else None,
                 json.dumps(mapped, ensure_ascii=False, default=str),
                 state,
             ),
@@ -449,10 +469,13 @@ class CollectionImporter:
             note=row.get("note"),
         )
         stored = self.ledger.source(definition, self.state)
-        if row.get("link_only") and stored.publishable:
+        if stored.tightened_claims is not None:
             self.warn(
                 row,
-                "already recorded as republishable; a database manager must change it",
+                "this source was recorded as republishable and is now link-only; new claims "
+                f"citing it are unpublishable, but {stored.tightened_claims} earlier claim(s) "
+                "were stored as publishable: an editor must supersede them before the next "
+                "release",
                 "link_only",
             )
         self.sources[row.key] = stored
@@ -807,9 +830,9 @@ class CollectionImporter:
         body = self.local_body(row)
         place = body
         if row.get("ward_number") is not None:
-            ward = self.resolve.ward(body, row.get("ward_number"))
+            ward, problem = self.resolve.ward(body, row.get("ward_number"))
             if ward is None:
-                raise RowSkip(f"ward {row.get('ward_number')} of {body.name} is not known yet")
+                raise RowSkip(problem or "ward not known")
             place = ward
         seat = self.seat(row, "assembly_seat", ("ac",))
         public_id = ids.overlap(place.public_id, seat.public_id)
@@ -1022,15 +1045,11 @@ class CollectionImporter:
         ) or self.ledger.find_external(
             self.state, "eci_result_row", raw_key, scope=contest.public_id
         )
+        # A candidacy row carries no father's name, so it is never matched to a person
+        # recorded elsewhere (CLAUDE.md: name + father's name + age + district, else the merge
+        # queue). The key above only finds this same candidacy again on a re-upload.
         if found is None:
-            earlier = self.ledger.find_external_everywhere(self.state, "eci_result_row", key)
-            if len(earlier) == 1:
-                found = earlier[0]
-        if found is None:
-            found = self._same_name_at_place(name, place.id)
-        if found is None:
-            found_pair = self._mint_or_queue(row, name)
-            found = found_pair[0]
+            found = self._mint_or_queue(row, name, place.id)[0]
         self.ledger.external_id(found, self.state, "eci_result_row", key, scope=contest.public_id)
         return found, self._public(found)
 
@@ -1041,11 +1060,12 @@ class CollectionImporter:
             ]
         )
 
-    def _same_name_at_place(self, name: str, place_id: UUID) -> UUID | None:
-        """A person of this name who contested or held a post at this place already."""
+    def _same_name_at_place(self, name: str, place_id: UUID) -> list[UUID]:
+        """People of this name who contested or held a post at this place already. Only a
+        signal for the merge queue: a name and a place never decide who someone is."""
         people = self.resolve.people_named(name)
         if not people:
-            return None
+            return []
         ids_ = [p[0] for p in people]
         self.ledger.cursor.execute(
             "SELECT DISTINCT person_id FROM ("
@@ -1055,22 +1075,24 @@ class CollectionImporter:
             " WHERE p.place_id = %s AND t.person_id = ANY(%s)) x",
             (place_id, ids_, place_id, ids_),
         )
-        rows = self.ledger.cursor.fetchall()
-        return UUID(str(rows[0][0])) if len(rows) == 1 else None
+        return [UUID(str(r[0])) for r in self.ledger.cursor.fetchall()]
 
-    def _mint_or_queue(self, row: Row, name: str) -> tuple[UUID, str]:
+    def _mint_or_queue(self, row: Row, name: str, place_id: UUID | None) -> tuple[UUID, str]:
         person_id, public_id = self.ledger.mint_person(self.state)
-        same = [p for p in self.resolve.people_named(name) if p[0] != person_id]
+        same = [p[0] for p in self.resolve.people_named(name) if p[0] != person_id]
         if same:
+            here = set(self._same_name_at_place(name, place_id)) if place_id else set()
+            signals = ["same_name", *(["same_place"] if here else [])]
             self.warn(
                 row,
-                f"{name!r} has the same name as {len(same)} person(s) already recorded; kept apart "
-                "and sent to the merge queue",
+                f"{name!r} has the same name as {len(same)} person(s) already recorded"
+                + (" at this place" if here else "")
+                + "; kept apart and sent to the merge queue for an editor",
             )
-            self._queue_merge(row, [person_id, *[p[0] for p in same]])
+            self._queue_merge(row, [person_id, *same], signals)
         return person_id, public_id
 
-    def _queue_merge(self, row: Row, people: list[UUID]) -> None:
+    def _queue_merge(self, row: Row, people: list[UUID], signals: list[str]) -> None:
         if not self.audit or self.result.batch_id is None:
             return
         self._audit_row(row.tab, row, None, "matching")
@@ -1087,7 +1109,7 @@ class CollectionImporter:
             self.ledger.cursor.execute(
                 "INSERT INTO merge_queue_item (import_row_id, candidate_person_ids, "
                 "match_signal_codes, workflow_state_code) VALUES (%s, %s, %s, 'open')",
-                (import_row[0], people, ["same_name"]),
+                (import_row[0], people, signals),
             )
 
     def w_representative(self, row: Row) -> Done:
@@ -1104,13 +1126,12 @@ class CollectionImporter:
         start = row.get("start_on")
         term_key = term.extra["term_key"] if term else str(start.year)
         name = row.get("name_en")
-        person = self._office_person(row, place, post, term_key, start)
-        person_id, person_public = person
         post_key = (
             text.slugify(row.get("portfolio"))[:80]
             if post == "minister" and row.get("portfolio")
             else ""
         )
+        person_id, person_public = self._office_person(row, place, post, post_key, term_key, start)
         if post in STATE_POSTS:
             existing_post = self.ledger.fetchone(
                 "SELECT p.id, e.public_id FROM office_term t JOIN post p ON p.id = t.post_id "
@@ -1197,28 +1218,134 @@ class CollectionImporter:
         return Done(person_id, person_public, {"term": term_id, "place": place})
 
     def _office_person(
-        self, row: Row, place: Ref, post: str, term_key: str, start: date
+        self, row: Row, place: Ref, post: str, post_key: str, term_key: str, start: date
     ) -> tuple[UUID, str]:
+        """Who a Representatives row names. Never by name and place alone (CLAUDE.md person
+        matching): only by an office record that already names them, or the full rule."""
         name = row.get("name_en")
-        key = (name_key(text.person_name(name)), name_key(row.get("place")))
-        if key in self._name_people:
-            return self._name_people[key]
-        found = None
-        if post not in STATE_POSTS:
-            post_public = ids.post(place.public_id, post)
-            post_id = self.resolve.entity(post_public)
-            holder = self.resolve.office_holder(post_id, term_key, start) if post_id else None
-            if holder and name_key(text.person_name(self.resolve.person_name(holder[2]))) == key[0]:
-                found = holder[2]
+        key = name_key(text.person_name(name))
+        # 1. This post's holder in this term: the same office term, found again on a re-upload.
+        post_id = self.resolve.entity(ids.post(place.public_id, post, post_key))
+        holder = self.resolve.office_holder(post_id, term_key, start) if post_id else None
+        found = holder[2] if holder and self._named(holder[2], key) else None
+        seat = place
+        if found is None and post in STATE_POSTS:
+            # 2. A minister: the member who holds the seat in the place column on that date
+            # (one holder at a time), when the names agree.
+            seat_ref, _ = self.resolve.seat(row.get("place"), ("ac", "pc"))
+            if seat_ref is not None:
+                seat = seat_ref
+                found = self._seat_holder(seat, start, key)
+        elif found is None and START_KINDS.get(row.get("start_kind") or "") in (
+            "elected",
+            "by_election",
+        ):
+            # 3. Elected: the candidate of this name in the contest that filled the seat.
+            found = self._elected_candidate(place, start, name)
         if found is None:
-            seat_place = place
-            if post in STATE_POSTS:  # a minister's own seat, as written in the place column
-                seat_ref, _ = self.resolve.seat(row.get("place"), ("ac", "pc"))
-                seat_place = seat_ref or place
-            found = self._same_name_at_place(name, seat_place.id)
-        person = (found, self._public(found)) if found else self._mint_or_queue(row, name)
-        self._name_people[key] = person
+            # 4. The full rule: name + father's name + age within 2 years + district.
+            found = self._match_by_rule(row, key, seat, start)
+        person = (found, self._public(found)) if found else self._mint_or_queue(row, name, seat.id)
+        self._keep_match_input(row, person[0], seat, start, None)
         return person
+
+    def _named(self, person_id: UUID, key: str) -> bool:
+        return name_key(text.person_name(self.resolve.person_name(person_id))) == key
+
+    def _seat_holder(self, seat: Ref, on: date, key: str) -> UUID | None:
+        rows = self.ledger.cursor
+        rows.execute(
+            "SELECT DISTINCT c.person_id FROM office_term_current c "
+            "JOIN post p ON p.id = c.post_id "
+            "WHERE p.place_id = %s AND p.role_code IN ('mla', 'mp') AND c.start_on <= %s "
+            "AND (c.end_on IS NULL OR c.end_on >= %s)",
+            (seat.id, on, on),
+        )
+        holders = [UUID(str(r[0])) for r in rows.fetchall()]
+        named = [h for h in holders if self._named(h, key)]
+        return named[0] if len(named) == 1 else None
+
+    def _elected_candidate(self, seat: Ref, start: date, name: str) -> UUID | None:
+        """The one candidate of this name in the latest contest at this seat counted on or
+        before the start date. Two namesakes in that contest: none (an editor decides)."""
+        contest = self.ledger.fetchone(
+            "SELECT c.id FROM contest c JOIN election_current e ON e.entity_id = c.election_id "
+            "WHERE c.seat_id = %s AND (e.count_on IS NULL OR e.count_on <= %s) "
+            "ORDER BY e.count_on DESC NULLS LAST LIMIT 1",
+            (seat.id, start),
+        )
+        if contest is None:
+            return None
+        found = self.resolve.candidacy_named(UUID(str(contest[0])), name)
+        return found[2] if found else None
+
+    def _match_by_rule(self, row: Row, key: str, place: Ref, on: date) -> UUID | None:
+        relative, age = row.get("relative_name"), row.get("age")
+        district = self._district_of(place)
+        if not relative or age is None or district is None:
+            return None
+        same = [p[0] for p in self.resolve.people_named(row.get("name_en"))]
+        if not same:
+            return None
+        self.ledger.cursor.execute(
+            "SELECT person_id, age_value, age_as_of FROM person_match_input "
+            "WHERE person_id = ANY(%s) AND relative_name_normalised = %s AND district_id = %s",
+            (same, name_key(relative), district),
+        )
+        matched = {
+            UUID(str(person))
+            for person, then_age, then_on in self.ledger.cursor.fetchall()
+            if abs(then_age + (on - then_on).days / 365.25 - age) <= 2
+        }
+        return matched.pop() if len(matched) == 1 else None
+
+    def _district_of(self, place: Ref) -> UUID | None:
+        found = self.ledger.fetchone(
+            "SELECT district_ids[1] FROM place_current WHERE entity_id = %s", (place.id,)
+        )
+        return UUID(str(found[0])) if found and found[0] else None
+
+    def _keep_match_input(
+        self, row: Row, person_id: UUID, place: Ref, on: date, affidavit_id: UUID | None
+    ) -> None:
+        """The relative's name and age, kept only to tell people apart later; never
+        published. Needs a district (the matching rule is name + father's name + age +
+        district)."""
+        relative, age = row.get("relative_name"), row.get("age")
+        if not relative or age is None:
+            return
+        district = self._district_of(place)
+        if district is None:
+            self.found.add(
+                "info",
+                row.tab,
+                row.number,
+                "relative's name not kept: the place has no district on record",
+                "relative_name",
+            )
+            return
+        self.ledger.cursor.execute(
+            "INSERT INTO person_match_input (person_id, affidavit_id, relation_kind_code, "
+            "relative_name, relative_name_normalised, age_value, age_as_of, district_id, "
+            "source_record_id, source_locator) "
+            "SELECT %s, %s, 'relative', %s, %s, %s, %s, %s, %s, %s "
+            "WHERE NOT EXISTS (SELECT 1 FROM person_match_input WHERE person_id = %s "
+            "AND relative_name_normalised = %s AND age_as_of = %s)",
+            (
+                person_id,
+                affidavit_id,
+                relative,
+                name_key(relative),
+                age,
+                on,
+                district,
+                self.src(row).id,
+                json.dumps(row.locator),
+                person_id,
+                name_key(relative),
+                on,
+            ),
+        )
 
     def _declare_winner(self, row: Row, place: Ref, person_id: UUID, term: Done | None) -> None:
         """The official member list names who holds the seat after an election: record that
@@ -1409,7 +1536,9 @@ class CollectionImporter:
         }
         refs = self.claims(entity_id, self.state, values, self.when(row, "filed_on"), row, place.id)
         if row.get("relative_name"):
-            self._match_input(row, candidacy[2], entity_id, place)
+            self._keep_match_input(
+                row, candidacy[2], place, row.get("filed_on") or self.today, entity_id
+            )
         source = self.src(row)
         self.project(
             "affidavit_current",
@@ -1433,43 +1562,6 @@ class CollectionImporter:
             },
         )
         return Done(entity_id, public_id, {"place": place})
-
-    def _match_input(self, row: Row, person_id: UUID, affidavit_id: UUID, place: Ref) -> None:
-        """The relative's name is kept only to tell people apart; never published."""
-        district = self.ledger.fetchone(
-            "SELECT district_ids[1] FROM place_current WHERE entity_id = %s", (place.id,)
-        )
-        if not district or district[0] is None:
-            self.found.add(
-                "info",
-                row.tab,
-                row.number,
-                "relative's name not kept: the place has no district on record",
-                "relative_name",
-            )
-            return
-        relative = row.get("relative_name")
-        self.ledger.cursor.execute(
-            "INSERT INTO person_match_input (person_id, affidavit_id, relation_kind_code, "
-            "relative_name, relative_name_normalised, age_value, age_as_of, district_id, "
-            "source_record_id, source_locator) SELECT %s, %s, 'relative', %s, %s, %s, %s, %s, %s, "
-            "%s "
-            "WHERE NOT EXISTS (SELECT 1 FROM person_match_input WHERE affidavit_id = %s "
-            "AND relative_name_normalised = %s)",
-            (
-                person_id,
-                affidavit_id,
-                relative,
-                name_key(relative),
-                row.get("age") or 0,
-                row.get("filed_on") or self.today,
-                district[0],
-                self.src(row).id,
-                json.dumps(row.locator),
-                affidavit_id,
-                name_key(relative),
-            ),
-        )
 
     def _affidavit_line(
         self, row: Row, part: str, table: str, line_key: str, values: dict[str, Any]
@@ -1577,12 +1669,16 @@ class CollectionImporter:
         scheme = self.scheme(row)
         seat = self.seat(row, "assembly_seat", ("ac",))
         order = row.get("order_reference")
-        key = (
-            text.slugify(order)[:80]
-            if order
-            else ids.key_hash(name_key(row.get("title_en")), row.get("sanction_fy"), seat.public_id)
+        # Identity from keys a correction never changes: the official order number, else the
+        # row's own key (never reused on the sheet). A corrected title, year or amount then
+        # supersedes the old value on the same work instead of making a second work.
+        by_row = ids.work(
+            self.state, str(scheme.extra), f"row-{ids.key_hash(seat.public_id, row.key)}"
         )
-        public_id = ids.work(self.state, str(scheme.extra), key)
+        if order and self.resolve.entity(by_row) is None:
+            public_id = ids.work(self.state, str(scheme.extra), text.slugify(order)[:80])
+        else:  # no order number, or the work was first recorded before it had one
+            public_id = by_row
         entity_id = self.entity(public_id, "work", self.state, "work", {})
         if order:
             self.ledger.external_id(
@@ -1611,13 +1707,9 @@ class CollectionImporter:
             else:
                 places.append(body)
                 for number in row.get("ward_numbers") or []:
-                    ward = self.resolve.ward(body, number)
+                    ward, problem = self.resolve.ward(body, number)
                     if ward is None:
-                        self.warn(
-                            row,
-                            f"ward {number} of {body.name} is not known; not linked",
-                            "ward_numbers",
-                        )
+                        self.warn(row, f"{problem}; not linked", "ward_numbers")
                     else:
                         places.append(ward)
         for place in places:
@@ -1654,8 +1746,10 @@ class CollectionImporter:
     def w_money(self, row: Row) -> Done:
         work = self.ref_row("Works", row.get("project_ref"))
         when = row.get("event_on")
-        order_hash = ids.key_hash(name_key(row.get("order_reference")), row.get("amount"))
-        key = f"{row.get('event_type')}@{when.isoformat()}#{order_hash[:8]}"
+        # Identity: the kind of step, its date and the order that made it (else the row's own
+        # key). Never the amount: a corrected amount supersedes, it is not a second step.
+        anchor = name_key(row.get("order_reference")) or f"row:{row.key}"
+        key = f"{row.get('event_type')}@{when.isoformat()}#{ids.key_hash(anchor)[:8]}"
         public_id = ids.money_event(work.public_id, key)
         entity_id = self.entity(
             public_id,
@@ -1729,9 +1823,9 @@ class CollectionImporter:
 
     def w_ward_visit(self, row: Row) -> Done:
         body = self.local_body(row)
-        ward = self.resolve.ward(body, row.get("ward_number"))
+        ward, problem = self.resolve.ward(body, row.get("ward_number"))
         if ward is None:
-            raise RowSkip(f"ward {row.get('ward_number')} of {body.name} is not known yet")
+            raise RowSkip(problem or "ward not known")
         return self._observation(
             row,
             "ward_sabha_visit",
@@ -1875,7 +1969,9 @@ class CollectionImporter:
                 )
                 scope = None
         language = row.get("language")
-        manifesto_key = ids.key_hash(name_key(row.get("title")))[:8] if row.get("title") else "main"
+        # Identity: election, issuer, scope and language (the title is a value: a corrected
+        # title supersedes it on the same manifesto).
+        manifesto_key = language or "main"
         public_id = ids.manifesto(
             election.public_id,
             issuer.public_id,
@@ -2077,16 +2173,20 @@ class CollectionImporter:
     def w_rti_request(self, row: Row) -> Done:
         place = self.place(row.get("place"))
         state = RTI_STATES.get(row.get("state"), "filed")
-        params = (place.id, row.get("topic"), row.get("office"), row.get("filed_on"))
+        # The office and request text are language maps (jsonb), like every text field.
+        office = json.dumps({"en": row.get("office")}, ensure_ascii=False)
+        params = (place.id, row.get("topic"), office, row.get("filed_on"))
         found = self.ledger.fetchone(
-            "SELECT id FROM rti_request WHERE target_entity_id = %s AND topic_code = %s "
-            "AND receiving_office_name = %s AND filed_on IS NOT DISTINCT FROM %s",
+            "SELECT id FROM rti_request WHERE target_entity_id = %s "
+            "AND topic_code IS NOT DISTINCT FROM %s "
+            "AND receiving_office_name IS NOT DISTINCT FROM %s::jsonb "
+            "AND filed_on IS NOT DISTINCT FROM %s ORDER BY created_at LIMIT 1",
             params,
         )
         values = (
             text.code(str(row.get("rti_letter"))),
             row.get("our_reference"),
-            f"RTI letter {row.get('rti_letter')}",
+            json.dumps({"en": f"RTI letter {row.get('rti_letter')}"}),
             row.get("appeal_on"),
             state,
         )
@@ -2099,29 +2199,25 @@ class CollectionImporter:
             )
         else:
             self.ledger.cursor.execute(
-                "UPDATE rti_request SET dataset_code = %s, request_reference = %s, request_text = "
-                "%s, "
-                "appeal_filed_on = %s, workflow_state_code = %s WHERE id = %s AND "
-                "(dataset_code, request_reference, request_text, appeal_filed_on, "
-                "workflow_state_code) "
-                "IS DISTINCT FROM (%s, %s, %s, %s, %s)",
+                "UPDATE rti_request SET dataset_code = %s, request_reference = %s, "
+                "request_text = %s, appeal_filed_on = %s, workflow_state_code = %s "
+                "WHERE id = %s AND (dataset_code, request_reference, request_text, "
+                "appeal_filed_on, workflow_state_code) IS DISTINCT FROM (%s, %s, %s, %s, %s)",
                 (*values, found[0], *values),
             )
-        return Done(UUID(str(found[0])), f"rti:{found[0]}")
+        return Done(UUID(str(found[0])), f"rti:{found[0]}", is_entity=False)
 
     def w_rti_reply(self, row: Row) -> Done | None:
         request = self.ref_row("RTI requests", row.get("request_ref"))
         source = self.src(row)
         self.ledger.cursor.execute(
-            "INSERT INTO rti_reply (rti_request_id, source_record_id, received_on) VALUES (%s, %s, "
-            "%s) "
-            "ON CONFLICT (rti_request_id, source_record_id) DO NOTHING",
+            "INSERT INTO rti_reply (rti_request_id, source_record_id, received_on) "
+            "VALUES (%s, %s, %s) ON CONFLICT (rti_request_id, source_record_id) DO NOTHING",
             (request.entity_id, source.id, row.get("received_on")),
         )
         self.ledger.cursor.execute(
-            "UPDATE rti_request SET workflow_state_code = %s WHERE id = %s AND workflow_state_code "
-            "<> 'closed' "
-            "AND workflow_state_code <> %s",
+            "UPDATE rti_request SET workflow_state_code = %s WHERE id = %s "
+            "AND workflow_state_code <> 'closed' AND workflow_state_code <> %s",
             (
                 "closed" if row.get("outcome") == "refused" else "replied",
                 request.entity_id,
@@ -2140,8 +2236,8 @@ class CollectionImporter:
         checked = row.get("checked_on") or self.today
         found = self.ledger.fetch_required(
             "INSERT INTO coverage_entry (place_id, dataset_code, coverage_key, "
-            "coverage_state_code, "
-            "rti_request_id, last_checked_at) VALUES (%s, %s, 'collection', %s, %s, %s) "
+            "coverage_state_code, rti_request_id, last_checked_at) "
+            "VALUES (%s, %s, 'collection', %s, %s, %s) "
             "ON CONFLICT (place_id, dataset_code, coverage_key) DO UPDATE SET "
             "coverage_state_code = EXCLUDED.coverage_state_code, rti_request_id = "
             "EXCLUDED.rti_request_id, last_checked_at = GREATEST(coverage_entry.last_checked_at, "
@@ -2154,7 +2250,7 @@ class CollectionImporter:
                 checked,
             ),
         )
-        return Done(UUID(str(found[0])), f"coverage:{found[0]}")
+        return Done(UUID(str(found[0])), f"coverage:{found[0]}", is_entity=False)
 
     def w_photo(self, row: Row) -> Done:
         photo = find_photo(self.photo_files, row.get("file_name")) or self.photo_files.get(
@@ -2179,7 +2275,10 @@ class CollectionImporter:
             target = self.place(subject)
         subject_id = target.entity_id if isinstance(target, Done) else target.id
         if self.media_dir is not None:
-            photos.store(photo, self.media_dir)
+            # Copied only when the upload commits: a check run, the second pass or a
+            # rolled-back row leaves no file behind.
+            media_dir = self.media_dir
+            transaction.on_commit(lambda: photos.store(photo, media_dir))
         state = "in" if subject_type == "party" else self.state
         source_id = self.ledger.photo_source(
             photo, row.get("alt_en") or row.get("file_name"), state

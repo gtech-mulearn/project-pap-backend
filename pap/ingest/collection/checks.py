@@ -22,35 +22,64 @@ from pap.ingest import text
 from pap.ingest.constants import CHAIN_COLUMNS
 from pap.ingest.ledger import chain_rows, check_chain
 
+# Tables the loader writes outside the entity registry. The import_* audit tables are left
+# out: they record each upload, so a second upload is meant to add to them.
+ROW_TABLES = (
+    "claim",
+    "external_id",
+    "source_record",
+    "entity_image",
+    "person_match_input",
+    "merge_queue_item",
+    "field_observation_source",
+    "rti_request",
+    "rti_reply",
+    "coverage_entry",
+)
+
 
 @dataclass
 class Snapshot:
     entities: dict[str, int] = field(default_factory=dict)
-    claims: int = 0
+    rows: dict[str, int] = field(default_factory=dict)
     duplicates: set[str] = field(default_factory=set)
 
 
-def snapshot(cursor: CursorWrapper, state: str) -> Snapshot:
+def counts(cursor: CursorWrapper, state: str) -> tuple[dict[str, int], dict[str, int]]:
+    """Records per entity type, and rows per written table (ROW_TABLES)."""
     cursor.execute(
         "SELECT entity_type_code, count(*) FROM entity WHERE state_code IN (%s, 'in') "
         "GROUP BY entity_type_code",
         (state,),
     )
     entities = {str(kind): int(n) for kind, n in cursor.fetchall()}
-    cursor.execute("SELECT count(*) FROM claim WHERE state_code IN (%s, 'in')", (state,))
-    row = cursor.fetchone()
-    return Snapshot(entities, int(row[0]) if row else 0, set(duplicate_scan(cursor, state)))
+    rows: dict[str, int] = {}
+    for table in ROW_TABLES:
+        # ROW_TABLES is a constant list of table names, no outside text.
+        cursor.execute(f"SELECT count(*) FROM {table}")  # noqa: S608
+        row = cursor.fetchone()
+        rows[table] = int(row[0]) if row else 0
+    return entities, rows
+
+
+def snapshot(cursor: CursorWrapper, state: str) -> Snapshot:
+    entities, rows = counts(cursor, state)
+    return Snapshot(entities, rows, set(duplicate_scan(cursor, state)))
 
 
 def added(before: Snapshot, after: Snapshot) -> dict[str, int]:
-    """New records per type, and new claims (never negative: nothing is deleted)."""
-    found = {
-        kind: after.entities.get(kind, 0) - before.entities.get(kind, 0)
-        for kind in sorted(set(before.entities) | set(after.entities))
-    }
-    found = {k: v for k, v in found.items() if v}
-    if after.claims != before.claims:
-        found["claims"] = after.claims - before.claims
+    """New records per type and new rows per table (never negative: nothing is deleted)."""
+    return grown((before.entities, before.rows), (after.entities, after.rows))
+
+
+def grown(
+    before: tuple[dict[str, int], dict[str, int]], after: tuple[dict[str, int], dict[str, int]]
+) -> dict[str, int]:
+    found: dict[str, int] = {}
+    for old, new, label in ((before[0], after[0], ""), (before[1], after[1], "rows in ")):
+        for key in sorted(set(old) | set(new)):
+            if new.get(key, 0) != old.get(key, 0):
+                found[f"{label}{key}"] = new.get(key, 0) - old.get(key, 0)
     return found
 
 
@@ -63,11 +92,21 @@ def duplicate_scan(cursor: CursorWrapper, state: str) -> list[str]:
     """Records that look like one real thing stored twice (rule 3: one record per thing)."""
     found: list[str] = []
 
-    # People: the same name holding or contesting the same place, under two IDs.
-    people: dict[tuple[str, Any], set[str]] = {}
-    for name, place, public_id in _rows(
+    # People: the same name holding or contesting the same place, under two IDs. People the
+    # loader kept apart on purpose and sent to the merge queue are an editor's to decide,
+    # not duplicates.
+    queued = [
+        {str(p) for p in group}
+        for (group,) in _rows(
+            cursor,
+            "SELECT candidate_person_ids FROM merge_queue_item WHERE workflow_state_code = 'open'",
+            (),
+        )
+    ]
+    people: dict[tuple[str, Any], dict[str, str]] = {}
+    for name, place, entity_id, public_id in _rows(
         cursor,
-        "SELECT p.name->>'en', x.place_id, p.public_id FROM person_current p JOIN ("
+        "SELECT p.name->>'en', x.place_id, p.entity_id, p.public_id FROM person_current p JOIN ("
         " SELECT cd.person_id, c.seat_id AS place_id FROM candidacy cd "
         " JOIN contest c ON c.id = cd.contest_id WHERE cd.state_code = %s"
         " UNION SELECT t.person_id, po.place_id FROM office_term t "
@@ -76,12 +115,15 @@ def duplicate_scan(cursor: CursorWrapper, state: str) -> list[str]:
         (state, state, state),
     ):
         key = (text.normalise_key(text.person_name(name or "")), place)
-        people.setdefault(key, set()).add(public_id)
-    for (name, _place), public_ids in sorted(people.items(), key=lambda i: i[0][0]):
-        if len(public_ids) > 1 and name:
-            found.append(
-                f"person {name!r} at one place under {len(public_ids)} IDs: {sorted(public_ids)}"
-            )
+        people.setdefault(key, {})[str(entity_id)] = public_id
+    for (name, _place), members in sorted(people.items(), key=lambda i: i[0][0]):
+        if len(members) < 2 or not name:
+            continue
+        if any(set(members) <= q for q in queued):
+            continue
+        found.append(
+            f"person {name!r} at one place under {len(members)} IDs: {sorted(members.values())}"
+        )
 
     # Posts: one post held by two people over the same start date.
     for post, start, holders in _rows(
