@@ -19,6 +19,8 @@ PLACE_LOK_SABHA = "lok_sabha_constituency"
 PLACE_ASSEMBLY = "assembly_constituency"
 PLACE_LOCAL_BODY = "local_body"
 PLACE_WARD = "ward"
+# A district holds local bodies (a dated relation); it is not one of the seat-and-body types.
+PLACE_DISTRICT = "district"
 PLACE_TYPES = (PLACE_LOK_SABHA, PLACE_ASSEMBLY, PLACE_LOCAL_BODY, PLACE_WARD)
 
 # Election types in the API filters; the local body type shares the place type's spelling.

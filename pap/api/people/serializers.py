@@ -46,6 +46,7 @@ class HoldingSerializer(serializers.Serializer):  # type: ignore[type-arg]
 
     role = serializers.ReadOnlyField(source="role_code")
     level = serializers.ReadOnlyField(source="level_code")
+    committee = serializers.ReadOnlyField()
     term = serializers.ReadOnlyField(source="term_key")
     is_current = serializers.ReadOnlyField()
     place = serializers.SerializerMethodField()
@@ -178,6 +179,9 @@ class PersonDetailSerializer(serializers.Serializer):  # type: ignore[type-arg]
     offices = serializers.SerializerMethodField()
     elections = serializers.SerializerMethodField()
     affidavits = serializers.SerializerMethodField()
+    declaration = serializers.SerializerMethodField()
+    links = serializers.SerializerMethodField()
+    sources = serializers.SerializerMethodField()
     coverage = serializers.SerializerMethodField()
     updated_at = serializers.SerializerMethodField()
     check = serializers.SerializerMethodField()
@@ -203,9 +207,40 @@ class PersonDetailSerializer(serializers.Serializer):  # type: ignore[type-arg]
             helpers.elections_of(obj), many=True, context=self.context
         ).data
 
-    def get_affidavits(self, obj: PersonCurrent) -> list[Any]:
-        # Affidavits (Form 26) are not loaded yet; the site shows "not added yet".
-        return []
+    def _declarations(self, obj: PersonCurrent) -> list[Any]:
+        from pap.api.declarations.helpers import affidavits_of, declarations
+
+        if not hasattr(self, "_declaration_rows"):
+            self._declaration_rows = declarations(list(affidavits_of(obj)), with_lines=False)
+        return self._declaration_rows
+
+    def get_affidavits(self, obj: PersonCurrent) -> Any:
+        """The person's affidavits (Form 26), newest filing first."""
+        from pap.api.declarations.serializers import DeclarationSummarySerializer
+
+        return DeclarationSummarySerializer(
+            self._declarations(obj), many=True, context=self.context
+        ).data
+
+    def get_declaration(self, obj: PersonCurrent) -> Any:
+        """The latest affidavit: the profile card ("Education · Assets and liabilities ·
+        Criminal cases · Age · Occupation"). None until one is loaded."""
+        from pap.api.declarations.serializers import DeclarationSummarySerializer
+
+        rows = self._declarations(obj)
+        return DeclarationSummarySerializer(rows[0], context=self.context).data if rows else None
+
+    def get_links(self, obj: PersonCurrent) -> list[dict[str, Any]]:
+        """Public profile pages (official page, Wikipedia), each a cited fact."""
+        facts = self.context["facts"]
+        return [
+            {"kind": link.kind, "url": facts(link.url, link.ref)}
+            for link in helpers.profile_links(obj)
+        ]
+
+    def get_sources(self, obj: PersonCurrent) -> list[dict[str, Any]]:
+        """Every publishable document the page's facts cite (the Sources tab), newest first."""
+        return helpers.person_sources(obj)
 
     def get_coverage(self, obj: PersonCurrent) -> dict[str, str]:
         return helpers.person_coverage(obj)

@@ -10,6 +10,7 @@ class PersonCurrent(CurrentProjection):
     name = models.JSONField(null=True)
     slug = models.TextField(null=True)
     gender_code = models.TextField(null=True)
+    links = models.JSONField(null=True)
     photo_file = models.TextField(null=True)
     search_key = models.TextField(null=True)
 
@@ -43,6 +44,7 @@ class Post(Identity):
     )
     place = ref(null=False)
     role_code = models.TextField()
+    post_key = models.TextField()
 
     class Meta(Identity.Meta):
         db_table = "post"
