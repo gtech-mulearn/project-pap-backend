@@ -1,12 +1,11 @@
-# PAP dev API release v1.2: page endpoints and sheet upload
+# PAP dev API release v1.2: page endpoints
 
 **Release date:** 15 Dec 2026 · **Branch:** `feat/page-endpoints` · **API version:** `/api/v1/` (`schema_version` stays `1.0.0`)
 **Base URL (dev):** `https://pap-api.devwithpranav.in/api/v1`
 
 This release adds the read endpoints behind the MVP screens in Figma that had no data source yet:
 the full declaration (affidavit) page, manifestos, the promise and work detail pages, field
-observations, district pages and coverage states. It also adds a staff endpoint that loads the
-filled **PAP xl sheet template v2** into the database.
+observations, district pages and coverage states.
 
 It builds on [`pap-v1.md`](pap-v1.md) (the full v1 reference: answer shape, facts, paging, errors,
 every older endpoint). Read section 2 and 3 there first if you have not used the API before. This
@@ -30,17 +29,16 @@ document only describes what is **new or changed**, in full.
 8. [Changed: promises](#8-changed-promises)
 9. [Changed: work page](#9-changed-work-page)
 10. [Changed: places (districts, heads, coverage, ward sabha visits)](#10-changed-places)
-11. [New: staff upload of the v2 sheet](#11-new-staff-upload-of-the-v2-sheet)
-12. [Code lists](#12-code-lists)
-13. [TypeScript types](#13-typescript-types)
-14. [Known gaps](#14-known-gaps)
+11. [Code lists](#11-code-lists)
+12. [TypeScript types](#12-typescript-types)
+13. [Known gaps](#13-known-gaps)
 
 ### About the examples
 
 Every example is a **real answer** from this branch, produced by loading the backend's test copy
 of the v2 sheet (fake names, `example.org` links). The test sheet dates its records in **2031**,
 so the answers were read as of 1 Jan 2032: that is why `as_of` is `2032-01-01` and dates are in
-2031. The upload answers (section 11) were made on the real date, so their `as_of` is `2026-12-15`. Long lists are cut to their first item or two. IDs (`claim_id`, `pap-person:...`) are
+2031. Long lists are cut to their first item or two. IDs (`claim_id`, `pap-person:...`) are
 generated and will differ on the dev server.
 
 ---
@@ -62,7 +60,6 @@ release: treat a missing field like `null`.
 | `GET /manifestos` | Manifestos, filter by issuer, election or place |
 | `GET /manifestos/{id}` | One manifesto with its promise counts by status and topic |
 | `GET /observations` | Site checks of works and ward sabha visits |
-| `POST /staff/v1/collection-uploads` | Staff only: load a filled v2 sheet (not part of the public API) |
 
 **New fields on existing endpoints**
 
@@ -196,7 +193,7 @@ format with Indian grouping (lakh, crore): `255000000` paise = ₹25,50,000 = �
 ### 2.6 Codes and labels
 
 Codes (`"pending"`, `"bank_loans"`, `"work_started"`) are stable. The site owns the English and
-Malayalam label for each code. Section [12](#12-code-lists) lists every code these endpoints can
+Malayalam label for each code. Section [11](#11-code-lists) lists every code these endpoints can
 send. Where the API also sends a `label` (topics), it may be `null`: fall back to your own label.
 
 ---
@@ -245,7 +242,7 @@ The affidavits a person filed, newest filing first. Not paged (a person has a ha
 | `filed_on` | fact (date) | Date of filing. |
 | `age` | fact (number) | Age at filing, as declared. |
 | `occupation` | fact (language map) or `null` | As declared. |
-| `highest_education` | fact (code) or `null` | Code from the `education` list (12). |
+| `highest_education` | fact (code) or `null` | Code from the `education` list (11). |
 | `declared_case_count` | fact (number) or `null` | Pending criminal cases, as declared. |
 | `declared_conviction_count` | fact (number) or `null` | Convictions, as declared. |
 | `totals` | object | Worked out from the asset and liability lines (below). |
@@ -2164,7 +2161,7 @@ section can say why it is empty. Each entry:
 
 | Field | Meaning |
 |---|---|
-| `dataset` | Code from the `coverage_dataset` list (12), e.g. `affidavits_mla_and_mp_candidates`, `works_mla_fund`, `ward_sabha_visits`. |
+| `dataset` | Code from the `coverage_dataset` list (11), e.g. `affidavits_mla_and_mp_candidates`, `works_mla_fund`, `ward_sabha_visits`. |
 | `state` | `available`, `partial`, `missing`, `requested` (**"Requested by RTI"**), `not_added_yet`, `later_phase`. |
 | `last_checked_at` | When the state was last checked. |
 | `recorded_for` | The place the entry was recorded for. A ward inherits its seat's or body's entry unless it has its own; then `recorded_for` is that seat or body. |
@@ -2183,387 +2180,7 @@ page, `coverage` on `GET /people/{id}`; elsewhere "Not added yet"). Suggested la
 
 ---
 
-## 11. New: staff upload of the v2 sheet
-
-`POST /staff/v1/collection-uploads` loads a filled **PAP xl sheet template v2** into the database.
-It is **not** part of the public API (note the `/staff/v1/` prefix) and must never be called from
-the public website. It is for the staff console or a staff tool only.
-
-> **Never put the upload token in browser code that ships to the public site.** Anyone who reads
-> the token can write to the database.
-
-### 11.1 What it does
-
-It runs exactly the same checked upload as the command `python manage.py load_collection`:
-
-1. Reads the file and checks it. A file that is not the template, or is broken, is refused
-   before anything is written.
-2. Counts the records and scans for duplicates.
-3. Loads every row it can. Rows with missing or inconsistent values are skipped or loaded with a
-   warning; every problem is listed in `issues`.
-4. Checks after the upload: no new duplicates, the ledger chain of every touched record is intact,
-   and loading the same file a second time adds nothing. **If any check fails, the whole upload
-   is undone.**
-5. With `check=true` it does all of the above and then undoes everything, so the report shows
-   exactly what would change.
-
-The same file can be uploaded again safely: the second time `added` is empty.
-
-### 11.2 Request
-
-```
-POST /staff/v1/collection-uploads
-Authorization: Bearer <upload token>
-Content-Type: multipart/form-data
-```
-
-| Form field | Required | Meaning |
-|---|---|---|
-| `file` | yes | The workbook. `.xlsx` only, at most 25 MB, no macros. |
-| `check` | no | `true` (also `1`, `yes`, `on`) to rehearse: write nothing. Anything else, or absent, loads. |
-
-```bash
-# Rehearse first
-curl -X POST "https://<staff host>/staff/v1/collection-uploads" \
-  -H "Authorization: Bearer $PAP_UPLOAD_TOKEN" \
-  -F "file=@PAP xl sheet template v2.xlsx" -F "check=true"
-
-# Then load
-curl -X POST "https://<staff host>/staff/v1/collection-uploads" \
-  -H "Authorization: Bearer $PAP_UPLOAD_TOKEN" \
-  -F "file=@PAP xl sheet template v2.xlsx"
-```
-
-```ts
-// Staff console only. The token comes from the signed-in staff session, never from the bundle.
-const form = new FormData();
-form.append("file", fileInput.files[0]);
-form.append("check", "true");
-const res = await fetch(`${STAFF_BASE}/staff/v1/collection-uploads`, {
-  method: "POST",
-  headers: { Authorization: `Bearer ${token}` },
-  body: form, // do not set Content-Type yourself; the browser adds the boundary
-});
-const body = await res.json(); // same 8-key envelope as the public API
-```
-
-The upload runs while the request is open; a large sheet can take a minute. Show a progress
-state and do not let the user send it twice.
-
-### 11.3 Answers
-
-| Status | `data.outcome` / `error.code` | Meaning |
-|---|---|---|
-| `201` | `loaded` | Passed every check and was kept. `added` may be `{}` when the file was already loaded. |
-| `200` | `checked_only` | `check=true`: the report of what would change; nothing written. |
-| `400` | `bad_request` | No `file`, not `.xlsx`, over 25 MB, not a workbook, or has macros. |
-| `401` | `unauthorized` | Missing or wrong token. |
-| `422` | `rejected` | The file was refused before anything was written (report in `error.details`). |
-| `422` | `checks_failed` | An after-upload check failed; the whole upload was undone (report in `error.details`). |
-| `503` | `unavailable` | Uploads are not set up on this server. |
-| `500` | `server_error` | A bug in the loader; nothing was kept. Send the file to the backend team. |
-
-**The report** (`data` on `200`/`201`, `error.details` on `422`):
-
-| Field | Meaning |
-|---|---|
-| `outcome` | `loaded`, `checked_only`, `rejected` or `checks_failed`. |
-| `file` | The file name (spaces and odd characters become `_`). |
-| `sha256` | The file's fingerprint. The same file always has the same value. |
-| `template_version`, `state` | From the sheet's "Start here" tab. |
-| `loaded` | Rows loaded per tab (`{"Works": 1, ...}`). |
-| `skipped` | Rows skipped per tab. |
-| `added` | New records per kind (`{"work": 1, "rows in claim": 163, ...}`). `{}` = nothing new. |
-| `existing_duplicates` | Possible duplicates that were already in the database before this upload. |
-| `new_duplicates` | Duplicates this upload would make (a non-empty list fails the upload). |
-| `chain_problems` | Ledger chain problems (a non-empty list fails the upload). |
-| `second_pass_added` | What a second load of the same file would add (must be `{}`). |
-| `issues` | Every problem found: `{level, tab, row, column, message}`. `level`: `reject` (file refused), `skip` (row not loaded), `warn` (loaded, but check it), `info`. |
-
-Suggested screen: a summary line from `outcome`, a table of `loaded`/`skipped` per tab, then
-`issues` grouped by `level` and `tab`, with `row` so the person can fix the sheet.
-
-Rehearsal (`check=true`), response `200` (`issues` cut to 3 of 19):
-
-```json
-{
-  "as_of": "2026-12-15",
-  "data": {
-    "added": {
-      "affidavit": 1,
-      "affidavit_asset": 3,
-      "affidavit_case": 1,
-      "affidavit_education": 1,
-      "affidavit_liability": 1,
-      "candidacy": 2,
-      "constituency": 2,
-      "contest": 1,
-      "election": 1,
-      "evidence_link": 1,
-      "field_observation": 2,
-      "front": 1,
-      "front_membership": 1,
-      "fund_position": 1,
-      "fund_scheme": 1,
-      "government_claim": 1,
-      "legislature_term": 1,
-      "local_body": 1,
-      "local_body_district": 1,
-      "manifesto": 1,
-      "money_event": 2,
-      "office_term": 5,
-      "party": 1,
-      "person": 4,
-      "person_link": 1,
-      "place_overlap": 1,
-      "post": 5,
-      "promise": 2,
-      "promise_place": 1,
-      "rows in claim": 163,
-      "rows in coverage_entry": 1,
-      "rows in external_id": 3,
-      "rows in field_observation_source": 2,
-      "rows in merge_queue_item": 1,
-      "rows in source_record": 8,
-      "source_record": 8,
-      "ward": 1,
-      "work": 1,
-      "work_place": 3
-    },
-    "chain_problems": [],
-    "existing_duplicates": [],
-    "file": "PAP_xl_sheet_template_v2.xlsx",
-    "issues": [
-      {
-        "column": "document_on",
-        "level": "warn",
-        "message": "document_on 2031-05-05 is in the future",
-        "row": 4,
-        "tab": "Sources"
-      },
-      {
-        "column": "document_on",
-        "level": "warn",
-        "message": "document_on 2031-05-05 is in the future",
-        "row": 5,
-        "tab": "Sources"
-      },
-      {
-        "column": "document_on",
-        "level": "warn",
-        "message": "document_on 2031-05-05 is in the future",
-        "row": 6,
-        "tab": "Sources"
-      }
-    ],
-    "loaded": {
-      "Affidavits": 1,
-      "Alliance members": 1,
-      "Alliances": 1,
-      "Assets": 3,
-      "Candidates": 2,
-      "Case status checks": 1,
-      "Committee roles": 1,
-      "Coverage": 1,
-      "Criminal cases": 1,
-      "Education": 1,
-      "Elections": 1,
-      "Evidence links": 1,
-      "Fund schemes": 1,
-      "Fund totals": 1,
-      "Government claims": 1,
-      "House terms": 1,
-      "Liabilities": 1,
-      "Local bodies": 1,
-      "Manifestos": 1,
-      "Parties": 1,
-      "Profile links": 1,
-      "Promise places": 1,
-      "Promises": 2,
-      "Representatives": 4,
-      "Seat and ward overlap": 1,
-      "Seat results": 1,
-      "Seats": 2,
-      "Site checks": 1,
-      "Sources": 8,
-      "Ward sabha visits": 1,
-      "Wards": 1,
-      "Work money": 2,
-      "Works": 1
-    },
-    "new_duplicates": [],
-    "outcome": "checked_only",
-    "second_pass_added": {},
-    "sha256": "07c42289659f6e2d1bacac615a79347e6837f232d05ef20e8e7a1f99c660999d",
-    "skipped": {
-      "State debt": 0
-    },
-    "state": "kl",
-    "template_version": "2.0"
-  },
-  "error": null,
-  "has_error": false,
-  "links": {
-    "self": "/staff/v1/collection-uploads"
-  },
-  "meta": {
-    "lang": "en"
-  },
-  "schema_version": "1.0.0",
-  "status": 200
-}
-```
-
-Loading the same file again, response `201`, `data` only (nothing new added):
-
-```json
-{
-  "added": {},
-  "chain_problems": [],
-  "existing_duplicates": [],
-  "file": "PAP_xl_sheet_template_v2.xlsx",
-  "issues": [
-    {
-      "column": "document_on",
-      "level": "warn",
-      "message": "document_on 2031-05-05 is in the future",
-      "row": 4,
-      "tab": "Sources"
-    },
-    {
-      "column": "document_on",
-      "level": "warn",
-      "message": "document_on 2031-05-05 is in the future",
-      "row": 5,
-      "tab": "Sources"
-    }
-  ],
-  "loaded": {
-    "Affidavits": 1,
-    "Alliance members": 1,
-    "Alliances": 1,
-    "Assets": 3,
-    "Candidates": 2,
-    "Case status checks": 1,
-    "Committee roles": 1,
-    "Coverage": 1,
-    "Criminal cases": 1,
-    "Education": 1,
-    "Elections": 1,
-    "Evidence links": 1,
-    "Fund schemes": 1,
-    "Fund totals": 1,
-    "Government claims": 1,
-    "House terms": 1,
-    "Liabilities": 1,
-    "Local bodies": 1,
-    "Manifestos": 1,
-    "Parties": 1,
-    "Profile links": 1,
-    "Promise places": 1,
-    "Promises": 2,
-    "Representatives": 4,
-    "Seat and ward overlap": 1,
-    "Seat results": 1,
-    "Seats": 2,
-    "Site checks": 1,
-    "Sources": 8,
-    "Ward sabha visits": 1,
-    "Wards": 1,
-    "Work money": 2,
-    "Works": 1
-  },
-  "new_duplicates": [],
-  "outcome": "loaded",
-  "second_pass_added": {},
-  "sha256": "07c42289659f6e2d1bacac615a79347e6837f232d05ef20e8e7a1f99c660999d",
-  "skipped": {
-    "State debt": 0
-  },
-  "state": "kl",
-  "template_version": "2.0"
-}
-```
-
-A file that is not the template, response `422`:
-
-```json
-{
-  "as_of": "2026-12-15",
-  "data": null,
-  "error": {
-    "code": "rejected",
-    "details": {
-      "added": {},
-      "chain_problems": [],
-      "existing_duplicates": [],
-      "file": "empty.xlsx",
-      "issues": [
-        {
-          "column": null,
-          "level": "reject",
-          "message": "no 'Start here' tab: this is not the PAP collection template",
-          "row": null,
-          "tab": null
-        }
-      ],
-      "loaded": {},
-      "new_duplicates": [],
-      "outcome": "rejected",
-      "second_pass_added": {},
-      "sha256": "862199c5c2e428a0d4869ab98295ae14e90bbebdb8afb21b129d082792d63afe",
-      "skipped": {},
-      "state": null,
-      "template_version": null
-    },
-    "message": "The file was refused; nothing was written."
-  },
-  "has_error": true,
-  "links": {
-    "self": "/staff/v1/collection-uploads"
-  },
-  "meta": {
-    "lang": "en"
-  },
-  "schema_version": "1.0.0",
-  "status": 422
-}
-```
-
-Wrong token, response `401`, and uploads not set up, response `503` (`error` only):
-
-```json
-{
-  "code": "unauthorized",
-  "details": null,
-  "message": "A valid upload token is required."
-}
-```
-
-```json
-{
-  "code": "unavailable",
-  "details": null,
-  "message": "Uploads are not set up on this server."
-}
-```
-
-### 11.4 Setting it up on a server (for the backend team)
-
-Uploads are off until **both** are set on the process that serves `/staff/v1/`:
-
-| Variable | Meaning |
-|---|---|
-| `POSTGRES_IMPORTER_USER`, `POSTGRES_IMPORTER_PASSWORD` | A database login that may write (the `importer` connection). |
-| `PAP_UPLOAD_TOKEN` | The upload token, at least 32 characters, from a secret store. |
-
-Set them only on a staff process, never on the public read-only API (the public zone holds no
-write credentials). Every upload is recorded as the importer service account until staff sign-in
-with 2FA replaces the token.
-
----
-
-## 12. Code lists
+## 11. Code lists
 
 Codes the new and changed fields can carry. Labels are the site's (English and Malayalam).
 
@@ -2590,11 +2207,10 @@ Codes the new and changed fields can carry. Labels are the site's (English and M
 | observation kind | `kind` | `work_site_check`, `ward_sabha_visit` |
 | `coverage_state` | `coverage[].state` | `available`, `partial`, `missing`, `requested`, `not_added_yet`, `later_phase` |
 | `coverage_dataset` | `coverage[].dataset` | `affidavits_mla_and_mp_candidates`, `affidavits_ward_members`, `alliance_membership`, `assembly_questions`, `boundaries`, `candidates`, `council_minutes`, `criminal_cases`, `elections`, `evidence_links`, `fund_schemes`, `fund_totals`, `government_claims`, `house_and_council_terms`, `local_bodies`, `local_body_loans`, `local_body_posts`, `manifestos`, `mlas`, `mp_questions_and_attendance`, `mps`, `parties`, `place_photos`, `promises`, `results_assembly_and_lok_sabha`, `results_local_bodies`, `rti_requests`, `seats`, `site_checks`, `state_debt`, `ward_members_and_local_body_heads`, `ward_sabha_visits`, `wards`, `which_seat_each_body_or_ward_lies_in`, `works_local_plan`, `works_mla_fund`, `works_mp_fund`, `works_other_schemes`, `works_state_budget` |
-| upload issue level | `issues[].level` | `reject`, `skip`, `warn`, `info` |
 
 ---
 
-## 13. TypeScript types
+## 12. TypeScript types
 
 For the new and changed shapes. `Fact<T>` is the fact object of 2.1; `LangMap` is
 `Record<string, string>` (`en` always present for loaded text, `ml` when given).
@@ -2818,27 +2434,11 @@ interface PlaceDetailExtra {
   summary: { assembly_seat_count: number /* plus the fields from v1 */ };
 }
 
-// ---- staff upload (11)
-interface UploadReport {
-  outcome: "loaded" | "checked_only" | "rejected" | "checks_failed";
-  file: string;
-  sha256: string;
-  template_version: string | null;
-  state: string | null;
-  loaded: Record<string, number>;
-  skipped: Record<string, number>;
-  added: Record<string, number>;
-  existing_duplicates: string[];
-  new_duplicates: string[];
-  chain_problems: string[];
-  second_pass_added: Record<string, number>;
-  issues: { level: "reject" | "skip" | "warn" | "info"; tab: string | null; row: number | null; column: string | null; message: string }[];
-}
 ```
 
 ---
 
-## 14. Known gaps
+## 13. Known gaps
 
 - **Not on the dev server yet:** needs the branch merged and deployed and alter `0017` applied.
 - **No district data yet:** nothing loads district rows, so district pages and `district` fields
@@ -2851,6 +2451,4 @@ interface UploadReport {
   two people until an editor merges them. Always link by `id`.
 - **`updated_at`** is sent as `"YYYY-MM-DD HH:MM:SS.ffffff+00:00"` (UTC, a space before the time),
   as on older endpoints. Parse it by replacing the space with `T`.
-- **Uploads** use a token until staff sign-in with 2FA exists, and run while the request is open
-  (no background job yet).
 - **History:** `?on=` still answers `501` on every endpoint, new ones included.

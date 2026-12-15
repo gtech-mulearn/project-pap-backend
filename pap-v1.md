@@ -2730,10 +2730,10 @@ What changed in the API and its data, newest first. The API version stays `1.0.0
 while changes only add fields or data; a change that removes or renames a field would need a new
 version with 12 months' notice.
 
-### 15 Dec 2026: v1.2, page endpoints and sheet upload
+### 15 Dec 2026: v1.2, page endpoints
 
-New endpoints (declarations, manifestos, field observations, staff upload of the v2 sheet) and new
-fields on the person, promise, work and place pages. Nothing removed or renamed. Full details,
+New endpoints (declarations, manifestos, field observations) and new fields on the person,
+promise, work and place pages. Nothing removed or renamed. Full details,
 examples and TypeScript types: [`Dev-api-relase-v1.2.md`](Dev-api-relase-v1.2.md).
 
 ### 4 Dec 2026: portraits and the whole district
