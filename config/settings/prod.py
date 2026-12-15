@@ -1,27 +1,29 @@
 """Production: HTTPS only, strict security headers. Secrets come only from env / secrets manager."""
 
 from .base import *  # noqa: F403
-from .base import DATABASES, env, env_bool, env_list
+from .base import DATABASES, env, env_bool, env_list, with_importer
 
 DEBUG = False
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS")  # no default: must be set
 CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS", "")
 
 if DATABASES:
-    DATABASES = {
-        "default": {
-            **DATABASES["default"],
-            "HOST": env("POSTGRES_HOST"),
-            "NAME": env("POSTGRES_DB"),
-            "USER": env("POSTGRES_USER"),
-            "OPTIONS": {
-                "application_name": "pap",
-                "connect_timeout": 3,
-                "sslmode": "verify-full",
-                "sslrootcert": env("POSTGRES_SSLROOTCERT"),
-            },
+    DATABASES = with_importer(
+        {
+            "default": {
+                **DATABASES["default"],
+                "HOST": env("POSTGRES_HOST"),
+                "NAME": env("POSTGRES_DB"),
+                "USER": env("POSTGRES_USER"),
+                "OPTIONS": {
+                    "application_name": "pap",
+                    "connect_timeout": 3,
+                    "sslmode": "verify-full",
+                    "sslrootcert": env("POSTGRES_SSLROOTCERT"),
+                },
+            }
         }
-    }
+    )
 
 # TLS terminates at the CDN / reverse proxy in front of the app.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
