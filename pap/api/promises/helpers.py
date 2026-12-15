@@ -155,7 +155,7 @@ def promise_rows(promises: Sequence[PromiseCurrent]) -> list[PromiseRow]:
     issuer_of = dict(
         Manifesto.objects.filter(id_id__in=manifesto_ids).values_list("id_id", "issuer_id")
     )
-    issuers = _issuer_labels(set(issuer_of.values()))
+    issuers = issuer_labels(set(issuer_of.values()))
     sequence = dict(Promise.objects.filter(id_id__in=ids).values_list("id_id", "sequence_no"))
     topics = {
         t.code: t.label for t in Topic.objects.filter(code__in={p.topic_code for p in promises})
@@ -191,7 +191,7 @@ def promise_rows(promises: Sequence[PromiseCurrent]) -> list[PromiseRow]:
     return out
 
 
-def _issuer_labels(issuer_ids: set[UUID]) -> dict[UUID, tuple[str, Any]]:
+def issuer_labels(issuer_ids: set[UUID]) -> dict[UUID, tuple[str, Any]]:
     """Public ID and name of each manifesto issuer (a party, or a person)."""
     labels: dict[UUID, tuple[str, Any]] = {}
     for party in PartyCurrent.objects.filter(entity_id__in=issuer_ids):

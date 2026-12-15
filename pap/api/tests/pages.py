@@ -162,6 +162,9 @@ def rows() -> factory.Rows:
             "source_ref": "SRC-0005",
         }
     ]
+    data["Manifestos"][0].update(
+        title="Test Party Alpha manifesto 2031", issued_on=date(2031, 3, 1)
+    )
     data["Promises"] += [
         {
             "row_ref": "PROM-0002",
