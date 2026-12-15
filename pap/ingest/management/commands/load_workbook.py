@@ -30,6 +30,11 @@ class Command(BaseCommand):
         parser.add_argument("files", nargs="+", type=Path)
         parser.add_argument("--check", action="store_true", help="check only; write nothing")
         parser.add_argument(
+            "--only-mp-fund",
+            action="store_true",
+            help="load only the 'mp fund' sheet (MPLADS); the Lok Sabha seats must be loaded",
+        )
+        parser.add_argument(
             "--photos", type=Path, help="folder of portrait images named for the people they show"
         )
         parser.add_argument(
@@ -55,7 +60,7 @@ class Command(BaseCommand):
         for path in options["files"]:
             if not path.is_file():
                 raise CommandError(f"{path}: file not found")
-            batch = read_workbook(path)
+            batch = read_workbook(path, only_mp_fund=options["only_mp_fund"])
             if batch.errors:
                 for line in batch.errors[:MAX_LISTED_PROBLEMS]:
                     self.stderr.write(f"  {line}")
@@ -69,7 +74,7 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"{path.name}: checked {len(batch.candidates)} candidates, "
                 f"{len(batch.sitting)} sitting members, {len(batch.ward_members)} ward "
-                f"members, {len(batch.sources)} sources"
+                f"members, {len(batch.mp_fund)} MP fund rows, {len(batch.sources)} sources"
             )
             batches.append(batch)
         if options["check"]:

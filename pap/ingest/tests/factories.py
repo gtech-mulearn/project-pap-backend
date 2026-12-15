@@ -221,6 +221,68 @@ def officials_rows() -> dict[str, list[list[Any]]]:
     }
 
 
+MP_FUND_HEADER = [
+    "Lok Sabha constituency", "MP name", "Name in Malayalam", "Party", "Name on MPLADS portal",
+    "Tenure", "Tenure start", "Tenure end", "Allocated limit (₹)", "Allocated limit (₹ crore)",
+    "Amount consented for calamity (₹)", "Works recommended (no.)", "Works recommended (₹)",
+    "Works sanctioned (no.)", "Works sanctioned (₹)", "Works completed (no.)",
+    "Works completed (₹)", "Expenditure on completed and ongoing works (₹)", "Data as on",
+    "Source",
+]  # fmt: skip
+ESAKSHI = "MPLADS eSAKSHI dashboard, 'Allocated Limit for Hon'ble MPs' report, Sr. No. 448"
+
+
+def mp_fund_row(**overrides: Any) -> list[Any]:
+    """One MP's eSAKSHI figures; override cells by column name."""
+    values: dict[str, Any] = {
+        "Lok Sabha constituency": "PC 12 \N{EN DASH} Ernakulam",
+        "MP name": "Shri Test MP One",
+        "Name in Malayalam": "ടെസ്റ്റ് എംപി",
+        "Party": "AAA",
+        "Name on MPLADS portal": "SHRI TEST MP ONE",
+        "Tenure": "18th Lok Sabha",
+        "Tenure start": "2024-06-04",
+        "Tenure end": "2029-06-03",
+        "Allocated limit (₹)": 162177260.11,
+        "Allocated limit (₹ crore)": 16.22,
+        "Amount consented for calamity (₹)": "None listed",
+        "Data as on": "2026-12-04",
+        "Source": ESAKSHI,
+    }
+    values.update(overrides)
+    return [values.get(column) for column in MP_FUND_HEADER]
+
+
+def officials_with_mp_fund(*fund_rows: list[Any]) -> dict[str, list[list[Any]]]:
+    """The officials workbook plus a Lok Sabha 2024 result, its sitting MP and 'mp fund'."""
+    sheets = officials_rows()
+    sheets["elections"] += [
+        ["Lok Sabha election 2024 (18th Lok Sabha)"],
+        [
+            "Lok Sabha", "2024", 12, "Ernakulam", "Test MP One", "ടെസ്റ്റ് എംപി", "AAA",
+            "Star", "Female", 50, "General", 990, 10, 1000, "Won", None, None, None, None,
+            None, "ECI Statistical Report, Lok Sabha 2024 p. 173",
+        ],
+    ]  # fmt: skip
+    sitting_mp = [
+        "Lok Sabha MP", "Shri Test MP One", "ടെസ്റ്റ് എംപി", "Ernakulam (12)",
+        "Member of Parliament (18th Lok Sabha)", datetime(2024, 6, 4),
+        "https://sansad.in/ls/members", "PC 12", "Test MP One", "AAA", "Star", "Female",
+        50, "General", "Lok Sabha 2024", 1000, "ECI Statistical Report, Lok Sabha 2024",
+    ]  # fmt: skip
+    sheets["Sheet1"].append(sitting_mp)
+    sheets["mp fund"] = [
+        ["MP fund (MPLADS): test MPs"],
+        ["Source: MPLADS eSAKSHI dashboard. Amounts in whole rupees as published."],
+        MP_FUND_HEADER,
+        *(fund_rows or (mp_fund_row(),)),
+        ["Total, test MPs"] + [None] * 7 + [162177260.11, 16.22],
+        ["Notes"],
+        ["1. Works columns are empty on purpose."],
+    ]
+    return sheets
+
+
 B1_HEADER = [
     "Name in English *",
     "Name in Malayalam *",

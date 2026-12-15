@@ -1,8 +1,8 @@
 """Read the research workbooks into plain records, collecting every problem.
 
 Two workbook layouts are understood:
-- the officials workbook ("MP and MLA.xlsx"): sheets Sheet1, elections, Contest totals,
-  Sources;
+- the officials workbook ("MP and MLA.xlsx"): sheets "mp and mla" (was Sheet1), elections,
+  Contest totals, Sources, and "mp fund" (MPLADS figures per MP, optional);
 - the field workbook ("PAP Field Data Collection.xlsx"): sheet B1 Profile. The other field
   sheets (B1 Criminal cases, B2, B3, B4) are read for checks only; rows other than the
   printed examples are reported as "not loaded yet".
@@ -29,11 +29,18 @@ from pap.ingest.constants import (
     BODY_POSTS,
     LOK_SABHA_SEATS,
     MAX_WORKBOOK_BYTES,
+    MP_FUND_COUNT_COLUMNS,
+    MP_FUND_MONEY_COLUMNS,
+    MP_FUND_NONE_LISTED,
+    MPLADS_PUBLISHER,
+    MPLADS_SOURCE_KEY,
+    MPLADS_SOURCE_URL,
     NOT_A_PARTY,
     PENDING_SHEETS,
     REFERENCE_DIR,
     SHEET_ELECTIONS,
     SHEET_FIELD_PROFILE,
+    SHEET_MP_FUND,
     SITTING_SHEET_NAMES,
     WARD_POSTS,
 )
@@ -178,6 +185,11 @@ class SourceDef:
     document_on: date | None = None
     official_reference: str | None = None
     source_kind_code: str = SOURCE_KIND_OFFICIAL_DOCUMENT
+    # False for a "link only" source: we may cite it but not republish what it says.
+    publishable: bool = True
+    acquired_via_code: str = "link_cited"
+    licence_code: str = "not_recorded"
+    note: str | None = None
 
 
 @dataclass(frozen=True)
@@ -246,6 +258,19 @@ class WardMember:
 
 
 @dataclass
+class MpFundRow:
+    """One MP's MPLADS figures for a Lok Sabha tenure, as the dashboard showed them."""
+
+    election_key: str  # the Lok Sabha election that began the tenure
+    seat_number: int
+    tenure_key: str  # ls18
+    statement_as_of: date
+    values: dict[str, int]  # claim field -> paise or count
+    cite: Cite
+    row: int
+
+
+@dataclass
 class Batch:
     path: Path
     sources: dict[str, SourceDef] = field(default_factory=dict)
@@ -253,6 +278,7 @@ class Batch:
     contest_totals: list[ContestTotals] = field(default_factory=list)
     sitting: list[SittingMember] = field(default_factory=list)
     ward_members: list[WardMember] = field(default_factory=list)
+    mp_fund: list[MpFundRow] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -263,7 +289,10 @@ class Batch:
 # ---------------------------------------------------------------- reading
 
 
-def read_workbook(path: Path) -> Batch:
+def read_workbook(path: Path, *, only_mp_fund: bool = False) -> Batch:
+    """Read and check a workbook. only_mp_fund reads just the 'mp fund' sheet (checked
+    against the sitting MPs on 'mp and mla'); the other sheets are neither checked nor loaded.
+    """
     batch = Batch(path=path)
     if path.suffix.lower() != ".xlsx":
         batch.errors.append(f"{path.name}: only .xlsx workbooks are accepted (no macros)")
@@ -277,6 +306,9 @@ def read_workbook(path: Path) -> Batch:
     finally:
         workbook.close()
 
+    if only_mp_fund:
+        _read_mp_fund_only(batch, sheets)
+        return batch
     _check_personal_data(batch, sheets)
     if SHEET_ELECTIONS in sheets and _sitting_sheet(sheets):
         _read_officials(batch, sheets)
@@ -447,6 +479,7 @@ def _read_officials(batch: Batch, sheets: dict[str, list[tuple[int, list[Any]]]]
     _read_candidates(batch, sheets["elections"])
     _read_contest_totals(batch, sheets.get("Contest totals", []))
     _read_sitting(batch, sheets[_sitting_sheet(sheets) or "Sheet1"])
+    _read_mp_fund(batch, sheets.get(SHEET_MP_FUND, []))
     for key in (
         {c.votes_cite.source_key for c in batch.candidates}
         | {c.profile_cite.source_key for c in batch.candidates}
@@ -630,6 +663,175 @@ def _read_sitting(batch: Batch, rows: list[tuple[int, list[Any]]]) -> None:
                 portfolio if portfolio and portfolio not in ("MLA",) else None,
                 term_start,
                 Cite(source_key, {"url": url}),
+                number,
+            )
+        )
+
+
+def _read_mp_fund_only(batch: Batch, sheets: dict[str, list[tuple[int, list[Any]]]]) -> None:
+    sitting_sheet = _sitting_sheet(sheets)
+    if sitting_sheet is None or SHEET_MP_FUND not in sheets:
+        batch.errors.append(f"{batch.path.name}: needs the 'mp and mla' and 'mp fund' sheets")
+        return
+    _check_personal_data(batch, {k: sheets[k] for k in (sitting_sheet, SHEET_MP_FUND)})
+    _read_sitting(batch, sheets[sitting_sheet])
+    _read_mp_fund(batch, sheets[SHEET_MP_FUND])
+    # The sitting members were read only to check the MP names; they are not loaded.
+    batch.sitting = []
+    if not batch.mp_fund and not batch.errors:
+        batch.errors.append(f"{SHEET_MP_FUND}: no rows to load")
+
+
+_ESAKSHI_CITE = re.compile(r"MPLADS eSAKSHI dashboard,\s*'(.+)' report,\s*Sr\.\s*No\.\s*(\d+)")
+_TENURE = re.compile(r"(\d+)(?:st|nd|rd|th) Lok Sabha")
+
+
+def _read_mp_fund(batch: Batch, rows: list[tuple[int, list[Any]]]) -> None:
+    """The 'mp fund' sheet: one row per Lok Sabha MP, figures from the eSAKSHI dashboard.
+
+    Two banner rows sit above the header; a total row and notes sit below the data. The
+    ₹ crore columns and the total are spreadsheet formulas (derived), so they are not read.
+    """
+    sheet = SHEET_MP_FUND
+    start = next(
+        (i for i, (_, cells) in enumerate(rows) if cells[0] == "Lok Sabha constituency"), None
+    )
+    if start is None:
+        if rows:
+            batch.errors.append(f"{sheet}: no header row starting 'Lok Sabha constituency'")
+        return
+    header = _header(rows[start:])
+    sitting = {(m.election_key, m.seat_number): m for m in batch.sitting if m.seat_type == "pc"}
+    seen: dict[int, int] = {}
+    for number, cells in rows[start + 1 :]:
+        label = str(cells[0] or "")
+        seat_match = re.match(r"PC (\d+)\b", label)
+        figures = [_get(cells, header, c) for c in (*MP_FUND_MONEY_COLUMNS, *MP_FUND_COUNT_COLUMNS)]
+        if seat_match is None:
+            if label.startswith("Total") or not any(v is not None for v in figures):
+                continue  # derived total, notes or blank row
+            batch.error(
+                sheet, number, f"figures without a Lok Sabha seat ('PC <n> - Name'): {label!r}"
+            )
+            continue
+        seat = int(seat_match.group(1))
+        if seat not in LOK_SABHA_SEATS:
+            batch.error(sheet, number, f"Lok Sabha seat not in the pilot: {seat}")
+            continue
+        if seat in seen:
+            batch.error(sheet, number, f"PC {seat} is also on row {seen[seat]}")
+            continue
+        seen[seat] = number
+
+        tenure = _TENURE.fullmatch(str(_get(cells, header, "Tenure") or ""))
+        election = next(
+            (
+                e
+                for e in ELECTIONS.values()
+                if e.seat_type == "pc" and e.term_label == (tenure.group(0) if tenure else None)
+            ),
+            None,
+        )
+        if tenure is None or election is None:
+            batch.error(sheet, number, "Tenure must name a known Lok Sabha, e.g. '18th Lok Sabha'")
+            continue
+        starts, problem_start = text.as_date(_get(cells, header, "Tenure start"))
+        ends, problem_end = text.as_date(_get(cells, header, "Tenure end"))
+        for problem in (problem_start, problem_end):
+            if problem:
+                batch.error(sheet, number, problem)
+        if starts and ends and ends < starts:
+            batch.error(sheet, number, "Tenure end is before Tenure start")
+        as_of, problem = text.as_date(_get(cells, header, "Data as on"))
+        if problem or as_of is None:
+            batch.error(sheet, number, f"Data as on: {problem or 'missing'}")
+            continue
+        if starts and as_of < starts:
+            batch.error(sheet, number, "Data as on is before the tenure started")
+
+        member = sitting.get((election.key, seat))
+        name = _get(cells, header, "MP name")
+        if member is None:
+            batch.error(sheet, number, f"no sitting MP for PC {seat} on the 'mp and mla' sheet")
+            continue
+        if not name or text.normalise_key(text.person_name(str(name))) != text.normalise_key(
+            member.name
+        ):
+            batch.error(
+                sheet,
+                number,
+                f"MP name {name!r} is not the sitting MP of PC {seat} ({member.name})",
+            )
+            continue
+        if problem := text.malayalam_error(_get(cells, header, "Name in Malayalam")):
+            batch.error(sheet, number, problem)
+        portal = _get(cells, header, "Name on MPLADS portal")
+        if portal and text.normalise_key(text.person_name(str(portal))) != text.normalise_key(
+            member.name
+        ):
+            batch.notes.append(
+                f"{sheet} row {number}: portal name {portal!r} differs from {member.name!r} "
+                "(kept as the same MP: the row is matched by seat)"
+            )
+
+        values: dict[str, int] = {}
+        for column, field_name in MP_FUND_MONEY_COLUMNS.items():
+            raw = _get(cells, header, column)
+            if raw == MP_FUND_NONE_LISTED:
+                continue  # the dashboard lists nothing: no value, not zero
+            amount, problem = text.paise(raw)
+            if problem:
+                batch.error(sheet, number, f"{column}: {problem}")
+            elif amount is not None:
+                values[field_name] = amount
+        for column, field_name in MP_FUND_COUNT_COLUMNS.items():
+            raw = _get(cells, header, column)
+            if raw == MP_FUND_NONE_LISTED:
+                continue  # the dashboard lists nothing: no value, not zero
+            count, problem = text.whole_number(raw)
+            if problem:
+                batch.error(sheet, number, f"{column}: {problem}")
+            elif count is not None:
+                values[field_name] = count
+        if not values:
+            batch.error(sheet, number, "no figures on the row")
+            continue
+
+        citation = str(_get(cells, header, "Source") or "")
+        cite = _ESAKSHI_CITE.search(citation)
+        if cite is None:
+            batch.error(
+                sheet,
+                number,
+                'Source must cite the eSAKSHI report and row, e.g. "MPLADS eSAKSHI dashboard, '
+                "'Allocated Limit for Hon'ble MPs' report, Sr. No. 442\" (no source, no publish)",
+            )
+            continue
+        batch.sources.setdefault(
+            MPLADS_SOURCE_KEY,
+            SourceDef(
+                MPLADS_SOURCE_KEY,
+                "MPLADS eSAKSHI public dashboard",
+                MPLADS_PUBLISHER,
+                MPLADS_SOURCE_URL,
+                "official_dashboard",
+            ),
+        )
+        batch.mp_fund.append(
+            MpFundRow(
+                election.key,
+                seat,
+                f"ls{tenure.group(1)}",
+                as_of,
+                values,
+                Cite(
+                    MPLADS_SOURCE_KEY,
+                    {
+                        "report": cite.group(1),
+                        "serial_number": int(cite.group(2)),
+                        "citation": citation,
+                    },
+                ),
                 number,
             )
         )

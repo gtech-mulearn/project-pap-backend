@@ -1,0 +1,146 @@
+"""Constants of the collection template loader."""
+
+from pathlib import Path
+
+from pap.ingest.constants import REFERENCE_DIR
+
+TEMPLATE_ID = "pap.collection"
+# Major version the loader understands; minor versions only add help text or list entries.
+TEMPLATE_MAJOR = "2"
+SPEC_PATH: Path = REFERENCE_DIR / "collection_v2.json"
+
+# Layout of every data tab: row 1 column names, row 2 machine keys, row 3 help, data from 4.
+ROW_LABELS = 1
+ROW_KEYS = 2
+FIRST_DATA_ROW = 4
+# Tabs of the template that hold no data rows.
+GUIDE_TABS = ("Start here", "Column guide", "Lists")
+# Defined names on Start here.
+NAME_STATE = "SelectedState"
+NAME_LANGUAGE = "LocalLanguage"
+
+# Pick lists filled per state from the database. Their cells are resolved against the
+# database and the workbook (resolve.py), never against the copy in the uploaded file.
+DATA_LISTS = frozenset(
+    {
+        "party",
+        "alliance",
+        "ac",
+        "pc",
+        "seat_all",
+        "place_all",
+        "local_body",
+        "district",
+        "election",
+        "fund_scheme",
+    }
+)
+
+# Tabs that hold private working data: loaded, never published (RTI tracking).
+PRIVATE_TABS = frozenset({"RTI requests", "RTI replies", "Coverage"})
+# Tabs read and checked but not written: the storage is not decided yet.
+NOT_STORED_TABS = {"State debt": "the storage of state debt figures is not decided yet"}
+
+# ISO 3166-2:IN subdivision codes, lowercase (URL and partition key).
+STATE_CODES = {
+    "Andhra Pradesh": "ap",
+    "Arunachal Pradesh": "ar",
+    "Assam": "as",
+    "Bihar": "br",
+    "Chhattisgarh": "ct",
+    "Goa": "ga",
+    "Gujarat": "gj",
+    "Haryana": "hr",
+    "Himachal Pradesh": "hp",
+    "Jharkhand": "jh",
+    "Karnataka": "ka",
+    "Kerala": "kl",
+    "Madhya Pradesh": "mp",
+    "Maharashtra": "mh",
+    "Manipur": "mn",
+    "Meghalaya": "ml",
+    "Mizoram": "mz",
+    "Nagaland": "nl",
+    "Odisha": "or",
+    "Punjab": "pb",
+    "Rajasthan": "rj",
+    "Sikkim": "sk",
+    "Tamil Nadu": "tn",
+    "Telangana": "tg",
+    "Tripura": "tr",
+    "Uttar Pradesh": "up",
+    "Uttarakhand": "ut",
+    "West Bengal": "wb",
+    "Andaman and Nicobar Islands": "an",
+    "Chandigarh": "ch",
+    "Dadra and Nagar Haveli and Daman and Diu": "dh",
+    "Delhi": "dl",
+    "Jammu and Kashmir": "jk",
+    "Ladakh": "la",
+    "Lakshadweep": "ld",
+    "Puducherry": "py",
+}
+
+# Unicode script of each local language (rule 8: a local-language cell is in its own script).
+SCRIPT_RANGES = {
+    "as": ("ঀ", "৿"),
+    "bn": ("ঀ", "৿"),
+    "brx": ("ऀ", "ॿ"),
+    "doi": ("ऀ", "ॿ"),
+    "gu": ("઀", "૿"),
+    "hi": ("ऀ", "ॿ"),
+    "kn": ("ಀ", "೿"),
+    "kok": ("ऀ", "ॿ"),
+    "mai": ("ऀ", "ॿ"),
+    "ml": ("ഀ", "ൿ"),
+    "mni": ("ꯀ", "꯿"),
+    "mr": ("ऀ", "ॿ"),
+    "ne": ("ऀ", "ॿ"),
+    "or": ("଀", "୿"),
+    "pa": ("਀", "੿"),
+    "sa": ("ऀ", "ॿ"),
+    "sat": ("᱐", "᱿"),
+    "sd": ("؀", "ۿ"),
+    "ta": ("஀", "௿"),
+    "te": ("ఀ", "౿"),
+    "ur": ("؀", "ۿ"),
+    "ks": ("؀", "ۿ"),
+}
+
+# Template codes -> codes the API rules already use.
+AMOUNT_BASIS = {
+    "this_transaction": "transaction",
+    "cumulative_so_far": "cumulative",
+    "revised_total": "revised_total",
+}
+ELECTION_TYPES = {
+    # template code: (stored election_type_code, ID kind prefix, seat type of its contests)
+    "assembly_general": ("ac_general", "ac-general", "ac"),
+    "assembly_bye": ("ac_bye", "ac-bye", "ac"),
+    "lok_sabha_general": ("pc_general", "pc-general", "pc"),
+    "lok_sabha_bye": ("pc_bye", "pc-bye", "pc"),
+    "local_general": ("lb_general", "lb-general", "ward"),
+    "local_bye": ("lb_bye", "lb-bye", "ward"),
+}
+# Posts held at a seat, at the state, at a ward, or at a local body.
+SEAT_POSTS = {"mp": "pc", "mla": "ac"}
+STATE_POSTS = frozenset({"chief_minister", "minister"})
+WARD_POST_CODES = frozenset({"ward_member", "councillor"})
+# How a term started, as stored on office terms (the API reads start_kind_code).
+START_KINDS = {
+    "general_election": "elected",
+    "by_election": "by_election",
+    "nominated": "nominated",
+    "elected_by_council": "elected_by_council",
+}
+RTI_STATES = {
+    "sent": "filed",
+    "reply_received": "replied",
+    "partial_reply": "replied",
+    "refused": "closed",
+    "no_reply": "filed",
+    "appeal_filed": "filed",
+    "closed": "closed",
+}
+# Words dropped when comparing election names ("Kerala Assembly election 2026").
+ELECTION_NOISE_WORDS = frozenset({"election", "elections", "general"})
