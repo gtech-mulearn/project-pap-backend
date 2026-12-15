@@ -1,6 +1,7 @@
 """Place endpoints (Django REST framework generic views and mixins).
 
-GET /places                          list, filter by type, parent, q
+GET /places                          list, filter by type, parent (directly below), within
+                                     (anywhere inside), q
 GET /places/{id}                     the place page
 GET /places/{id}/representatives     who represents it (?level=all|mp,mla,...
                                      ?year= ?tenure= ?election_type=)
@@ -26,7 +27,7 @@ from pap.api.people.holdings import current_holding_rows, holding_rows, holdings
 from pap.api.people.serializers import RepresentativeSerializer
 from pap.api.places import serializers as s
 from pap.api.places.browse import child_ids
-from pap.api.places.helpers import get_place, place_rows
+from pap.api.places.helpers import descendant_ids, get_place, place_rows
 from pap.api.places.representatives import representatives_of
 from pap.db.models import LegislatureTerm, PlaceCurrent
 from pap.shared.constants import PLACE_LOCAL_BODY, ROLE_MLA, ROLE_MP, WARD_ROLES
@@ -43,6 +44,9 @@ class PlaceListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
             rows = rows.filter(place_type_code=params["type"])
         if params.get("parent"):
             rows = rows.filter(entity_id__in=child_ids(get_place(params["parent"])))
+        if params.get("within"):
+            within = get_place(params["within"])
+            rows = rows.filter(entity_id__in=descendant_ids(within) - {within.entity_id})
         if params.get("q"):
             q = params["q"]
             rows = rows.filter(Q(name__en__icontains=q) | Q(name__ml__icontains=q))

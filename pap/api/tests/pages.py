@@ -15,9 +15,11 @@ from typing import Any
 
 import pytest
 from django.core.management import call_command
+from django.db import connection
 from django.test import Client
 from django.utils import timezone
 
+from pap.ingest.ledger import Ledger
 from pap.ingest.tests import collection_factory as factory
 
 AC77 = "ocd-division/country:in/state:kl/delimitation:2008/ac:77"
@@ -227,6 +229,26 @@ def rows() -> factory.Rows:
         }
     ]
     return data
+
+
+DISTRICT = "ocd-division/country:in/state:kl/district:999"
+
+
+def add_district() -> None:
+    """The test district the factory's local body names ('Testdistrict'). No loader writes
+    districts yet, so the test adds one the way the importer writes a place."""
+    ledger = Ledger(connection.cursor(), connection.connection)
+    ledger.act_as("importer")
+    entity_id = ledger.entity(DISTRICT, "district", "kl")
+    ledger.identity("district", entity_id, {"state_code": "kl", "lgd_code": "999"})
+    ledger.upsert_current(
+        "place_current",
+        entity_id,
+        DISTRICT,
+        "kl",
+        {"place_type_code": "district", "name": {"en": "Testdistrict"}, "slug": "testdistrict"},
+        {},
+    )
 
 
 def load(tmp_path: Path, data: factory.Rows | None = None) -> str:

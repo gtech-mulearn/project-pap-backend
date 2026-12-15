@@ -11,13 +11,47 @@ from pap.api.common.constants import LEVEL_BY_ROLE, STRIP_LEVELS
 from pap.api.common.fields import FactField, FactTextField
 from pap.api.common.record import check_summary, last_changed_at
 from pap.api.funds.helpers import place_debt
-from pap.api.people.holdings import current_holding_rows
-from pap.api.people.serializers import RepresentativeSerializer, party_value
+from pap.api.observations.helpers import WARD_SABHA_VISIT, observations_in_wards
+from pap.api.observations.serializers import ObservationSerializer
+from pap.api.people.holdings import Holding, current_holding_rows
+from pap.api.people.serializers import RepresentativeSerializer, party_value, person_ref
 from pap.api.places import helpers
 from pap.api.places.representatives import representatives_of
 from pap.api.promises.helpers import scope_promise_summary
 from pap.api.works.helpers import scope_work_summary
 from pap.db.models import PlaceCurrent
+from pap.shared.constants import (
+    LEVEL_LOCAL_BODY_HEAD,
+    LEVEL_MLA,
+    LEVEL_MP,
+    LEVEL_WARD_MEMBER,
+    PLACE_LOCAL_BODY,
+    PLACE_WARD,
+)
+
+# The office whose holder heads each kind of place on a list card.
+HEAD_LEVEL = {"pc": LEVEL_MP, "ac": LEVEL_MLA}
+HEAD_LEVEL_BY_TYPE = {PLACE_LOCAL_BODY: LEVEL_LOCAL_BODY_HEAD, PLACE_WARD: LEVEL_WARD_MEMBER}
+# How many ward sabha visits the place page shows (the rest: GET /observations?place=).
+VISITS_SHOWN = 5
+
+
+def head_of(place: PlaceCurrent) -> Holding | None:
+    """The current holder of the place's own office: MP, MLA, local body head or ward
+    member (None for a district or when no one is recorded)."""
+    level = HEAD_LEVEL.get(place.seat_type_code or "") or HEAD_LEVEL_BY_TYPE.get(
+        place.place_type_code or ""
+    )
+    if level is None:
+        return None
+    roles = [role for role, lvl in LEVEL_BY_ROLE.items() if lvl == level]
+    row = (
+        current_holding_rows()
+        .filter(place_id=place.entity_id, post__post__role_code__in=roles)
+        .order_by("-start_on", "entity_id")
+        .first()
+    )
+    return Holding(row) if row else None
 
 
 def place_ref(place: PlaceCurrent | None, **extra: Any) -> dict[str, Any] | None:
@@ -54,6 +88,18 @@ class PlaceListSerializer(PlaceCardSerializer):
     ward_count = serializers.SerializerMethodField()
     local_body_count = serializers.SerializerMethodField()
     local_body = serializers.SerializerMethodField()
+    head = serializers.SerializerMethodField()
+
+    def get_head(self, obj: PlaceCurrent) -> dict[str, Any] | None:
+        """Who holds the place's own office now, as the card shows it (person, role, party)."""
+        holding = head_of(obj)
+        if holding is None:
+            return None
+        return {
+            "person": person_ref(holding.person),
+            "role": holding.role_code,
+            "party": party_value(holding.party),
+        }
 
     def _counts(self, obj: PlaceCurrent) -> dict[str, Any]:
         cache: dict[Any, dict[str, Any]] = self.context.setdefault("_counts", {})
@@ -77,14 +123,34 @@ class PlaceDetailSerializer(PlaceCardSerializer):
     local_body = serializers.SerializerMethodField()
     lok_sabha_seat = serializers.SerializerMethodField()
     assembly_seats = serializers.SerializerMethodField()
+    district = serializers.SerializerMethodField()
     summary = serializers.SerializerMethodField()
     representatives = serializers.SerializerMethodField()
+    ward_sabha_visits = serializers.SerializerMethodField()
+    coverage = serializers.SerializerMethodField()
     updated_at = serializers.SerializerMethodField()
     check = serializers.SerializerMethodField()
 
     def get_local_body(self, obj: PlaceCurrent) -> dict[str, Any] | None:
         body = _current(obj.local_body)
         return place_ref(body, slug=body.slug) if body else None
+
+    def get_district(self, obj: PlaceCurrent) -> dict[str, Any] | None:
+        return place_ref(helpers.district_of(obj))
+
+    def get_ward_sabha_visits(self, obj: PlaceCurrent) -> Any:
+        """The latest ward sabha visits in the place's wards, newest first."""
+        rows = [
+            r
+            for r in observations_in_wards(helpers.descendant_ids(obj))
+            if r.kind == WARD_SABHA_VISIT
+        ][:VISITS_SHOWN]
+        return ObservationSerializer(rows, many=True, context=self.context).data
+
+    def get_coverage(self, obj: PlaceCurrent) -> list[dict[str, Any]]:
+        """The coverage register: per dataset, available, partial, missing, requested (by
+        RTI), not added yet or later phase. Drives the designed empty states."""
+        return helpers.coverage_register(obj)
 
     def get_lok_sabha_seat(self, obj: PlaceCurrent) -> dict[str, Any] | None:
         seat = helpers.lok_sabha_seat_of(obj)
@@ -108,6 +174,7 @@ class PlaceDetailSerializer(PlaceCardSerializer):
             .count()
         )
         return {
+            "assembly_seat_count": counts["assembly_seat_count"],
             "local_body_count": counts["local_body_count"],
             "local_body_counts": counts["local_body_counts"],
             "ward_count": counts["ward_count"],
