@@ -220,7 +220,7 @@ def load_events(work_ids: Iterable[UUID]) -> dict[UUID, list[EventRow]]:
                 event_id=event_id,
                 public_id=public_id,
                 event_type_code=_text(f.get("event_type_code")),
-                stage_code=_text(f.get("stage_code")),
+                stage_code=_text(f.get("stage_in_record_code") or f.get("stage_code")),
                 event_on=as_date(f.get("event_on")),
                 order_reference=_text(f.get("order_reference")),
                 amount_paise=as_int(f.get("amount_paise")),

@@ -6,10 +6,15 @@ from typing import Any
 
 from rest_framework import serializers
 
-from pap.api.common.facts import source_links
+from pap.api.common.claims import source_cards, text_fact
+from pap.api.common.facts import published_facts, source_links
 from pap.api.common.fields import FactField, FactTextField
+from pap.api.common.record import check_summary, last_changed_at
+from pap.api.observations.helpers import observations_of_work
+from pap.api.observations.serializers import ObservationSerializer
+from pap.api.promises.helpers import promise_queryset, promise_rows
 from pap.api.works.helpers import EventRow, WorkRow
-from pap.db.models import PlaceCurrent
+from pap.db.models import EvidenceLink, PlaceCurrent, SourceRecord
 
 
 class WorkSerializer(serializers.Serializer):  # type: ignore[type-arg]
@@ -40,18 +45,81 @@ class PaperTrailSerializer(serializers.Serializer):  # type: ignore[type-arg]
     amount_paise = FactField("amount_paise")
     source = serializers.SerializerMethodField()
     source_url = serializers.SerializerMethodField()
+    source_card = serializers.SerializerMethodField()
 
     def get_source(self, obj: EventRow) -> Any:
-        return (obj.fact_refs.get("event_type_code") or {}).get("source")
+        return _event_source(obj)
 
     def get_source_url(self, obj: EventRow) -> Any:
         hash12 = self.get_source(obj)
         return source_links([hash12]).get(hash12) if hash12 else None
 
+    def get_source_card(self, obj: EventRow) -> Any:
+        """The order or certificate as an evidence card (type, issuer, reference, date)."""
+        hash12 = self.get_source(obj)
+        return source_cards(hashes=[hash12]).get(hash12) if hash12 else None
+
+
+def _event_source(obj: EventRow) -> Any:
+    """The short ID of the document the event cites (its type claim, else any field)."""
+    own = (obj.fact_refs.get("event_type_code") or {}).get("source")
+    return own or next((r["source"] for r in obj.fact_refs.values() if r.get("source")), None)
+
 
 class WorkDetailSerializer(WorkSerializer):
     paper_trail = PaperTrailSerializer(many=True, read_only=True, source="events")
     places = serializers.SerializerMethodField()
+    location_description = serializers.SerializerMethodField()
+    promises = serializers.SerializerMethodField()
+    site_checks = serializers.SerializerMethodField()
+    sources = serializers.SerializerMethodField()
+    updated_at = serializers.SerializerMethodField()
+    check = serializers.SerializerMethodField()
+
+    def get_location_description(self, obj: WorkRow) -> Any:
+        found = published_facts([obj.entity_id]).get(obj.entity_id)
+        return text_fact(self.context["facts"], found, "location_description")
+
+    def get_promises(self, obj: WorkRow) -> list[dict[str, Any]]:
+        """Promises this work is linked to by a document or its proposer (never inferred)."""
+        links = EvidenceLink.objects.filter(
+            work_id=obj.entity_id,
+            evidence_source_id__in=SourceRecord.objects.filter(publishable=True).values("id"),
+        ).values("promise_id")
+        rows = promise_rows(list(promise_queryset().filter(entity_id__in=links)))
+        facts = self.context["facts"]
+        return [
+            {
+                "id": r.public_id,
+                "text": facts.text(r.promise_text, r.fact_refs, "promise_text"),
+                "status": r.status,
+                "manifesto_id": r.manifesto_id,
+                "issuer": r.issuer,
+            }
+            for r in rows
+        ]
+
+    def get_site_checks(self, obj: WorkRow) -> Any:
+        """What was seen at the site: beside the official record, never replacing it."""
+        rows = observations_of_work(obj.entity_id)
+        return ObservationSerializer(rows, many=True, context=self.context).data
+
+    def get_sources(self, obj: WorkRow) -> list[dict[str, Any]]:
+        """Every publishable document the work's record and paper trail cite."""
+        found = published_facts([obj.entity_id]).get(obj.entity_id)
+        hashes = {r.get("source") for r in (found.refs.values() if found else [])}
+        hashes |= {_event_source(e) for e in obj.events}
+        cards = source_cards(hashes=hashes)
+        return sorted(
+            {c["id"]: c for c in cards.values()}.values(),
+            key=lambda c: (str(c["document_on"] or ""), c["id"] or ""),
+        )
+
+    def get_updated_at(self, obj: WorkRow) -> Any:
+        return last_changed_at(obj.entity_id)
+
+    def get_check(self, obj: WorkRow) -> Any:
+        return check_summary(obj.entity_id)
 
     def get_places(self, obj: WorkRow) -> list[dict[str, Any]]:
         rows = PlaceCurrent.objects.filter(entity_id__in=obj.place_ids).order_by("public_id")
