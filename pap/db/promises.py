@@ -16,8 +16,12 @@ class Topic(models.Model):
 
 
 class Manifesto(Identity):
+    """A manifesto: its title, date and language are claims on it (no projection)."""
+
     election = ref(null=False)
     issuer = ref(null=False)
+    scope_place = ref()
+    manifesto_key = models.TextField()
 
     class Meta(Identity.Meta):
         db_table = "manifesto"
@@ -36,6 +40,7 @@ class PromiseCurrent(CurrentProjection):
     manifesto = ref()
     promise_text = models.JSONField(null=True)
     topic_code = models.TextField(null=True)
+    department = ref()
     target_quantity = models.DecimalField(max_digits=10, decimal_places=5, null=True)
     target_unit_code = models.TextField(null=True)
     due_on = models.DateField(null=True)

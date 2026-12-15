@@ -9519,10 +9519,40 @@ GRANT USAGE ON SCHEMA public TO pap_read;
 GRANT USAGE ON SCHEMA public TO report_intake;
 
 --
+-- Name: TABLE affidavit; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.affidavit TO pap_read;
+
+--
+-- Name: TABLE affidavit_asset; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.affidavit_asset TO pap_read;
+
+--
+-- Name: TABLE affidavit_case; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.affidavit_case TO pap_read;
+
+--
 -- Name: TABLE affidavit_current; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.affidavit_current TO pap_read;
+
+--
+-- Name: TABLE affidavit_education; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.affidavit_education TO pap_read;
+
+--
+-- Name: TABLE affidavit_liability; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.affidavit_liability TO pap_read;
 
 --
 -- Name: TABLE candidacy; Type: ACL; Schema: public; Owner: -
@@ -9675,6 +9705,36 @@ GRANT SELECT ON TABLE public.contest TO pap_read;
 GRANT SELECT ON TABLE public.correction_note TO pap_read;
 
 --
+-- Name: COLUMN coverage_entry.id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(id) ON TABLE public.coverage_entry TO pap_read;
+
+--
+-- Name: COLUMN coverage_entry.place_id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(place_id) ON TABLE public.coverage_entry TO pap_read;
+
+--
+-- Name: COLUMN coverage_entry.dataset_code; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(dataset_code) ON TABLE public.coverage_entry TO pap_read;
+
+--
+-- Name: COLUMN coverage_entry.coverage_state_code; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(coverage_state_code) ON TABLE public.coverage_entry TO pap_read;
+
+--
+-- Name: COLUMN coverage_entry.last_checked_at; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(last_checked_at) ON TABLE public.coverage_entry TO pap_read;
+
+--
 -- Name: TABLE election_current; Type: ACL; Schema: public; Owner: -
 --
 
@@ -9705,6 +9765,30 @@ GRANT SELECT(public_id) ON TABLE public.entity TO report_intake;
 GRANT SELECT ON TABLE public.evidence_link TO pap_read;
 
 --
+-- Name: TABLE field_observation; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.field_observation TO pap_read;
+
+--
+-- Name: TABLE field_observation_source; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.field_observation_source TO pap_read;
+
+--
+-- Name: TABLE front; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.front TO pap_read;
+
+--
+-- Name: TABLE front_membership; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.front_membership TO pap_read;
+
+--
 -- Name: TABLE fund_position_current; Type: ACL; Schema: public; Owner: -
 --
 
@@ -9717,6 +9801,12 @@ GRANT SELECT ON TABLE public.fund_position_current TO pap_read;
 GRANT SELECT ON TABLE public.fund_scheme_current TO pap_read;
 
 --
+-- Name: TABLE government_claim; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.government_claim TO pap_read;
+
+--
 -- Name: TABLE legislature_term; Type: ACL; Schema: public; Owner: -
 --
 
@@ -9727,6 +9817,12 @@ GRANT SELECT ON TABLE public.legislature_term TO pap_read;
 --
 
 GRANT SELECT ON TABLE public.loan_current TO pap_read;
+
+--
+-- Name: TABLE local_body_district; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.local_body_district TO pap_read;
 
 --
 -- Name: TABLE local_body_type; Type: ACL; Schema: public; Owner: -
@@ -9769,6 +9865,12 @@ GRANT SELECT ON TABLE public.party_current TO pap_read;
 --
 
 GRANT SELECT ON TABLE public.person_current TO pap_read;
+
+--
+-- Name: TABLE person_link; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.person_link TO pap_read;
 
 --
 -- Name: TABLE place_current; Type: ACL; Schema: public; Owner: -
@@ -9890,3 +9992,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0013', 'sim
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0014', 'person_photo_file', '2db1b03f4d818e00ebd15c1f2f507ba2526506b1dcdbf6681d04a9ed1a7f6ef6');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0015', 'person_search_key', '6bb768c686513f19398a437697063bef7aab7d95f99aeaf2b6c066920d9bcd61');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0016', 'review_fixes', '4c3a1be0563a08f1000e1f6880925326c0f12da6d78cba3e92711be41e068e84');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0017', 'page_read_grants', '69bff4efe31d1156efd211d32e62dcfefcbaa54f6248dbd965273b467dd216ed');

@@ -1,6 +1,14 @@
 """Django discovers models from this module; the tables are grouped by topic."""
 
 from .base import CurrentProjection, Entity, Identity
+from .declarations import (
+    Affidavit,
+    AffidavitAsset,
+    AffidavitCase,
+    AffidavitCurrent,
+    AffidavitEducation,
+    AffidavitLiability,
+)
 from .elections import Candidacy, Contest, ElectionCurrent
 from .people import (
     LegislatureTerm,
@@ -9,6 +17,16 @@ from .people import (
     PartyCurrent,
     PersonCurrent,
     Post,
+)
+from .observations import (
+    CoverageEntry,
+    FieldObservation,
+    FieldObservationSource,
+    Front,
+    FrontMembership,
+    GovernmentClaim,
+    LocalBodyDistrict,
+    PersonLink,
 )
 from .places import PlaceCurrent, PlaceOverlap
 from .promises import EvidenceLink, Manifesto, Promise, PromiseCurrent, PromisePlace, Topic
@@ -24,25 +42,39 @@ from .works import (
 )
 
 __all__ = [
+    "Affidavit",
+    "AffidavitAsset",
+    "AffidavitCase",
+    "AffidavitCurrent",
+    "AffidavitEducation",
+    "AffidavitLiability",
     "Candidacy",
     "Claim",
     "ClaimEvent",
     "Contest",
+    "CoverageEntry",
     "CurrentProjection",
     "ElectionCurrent",
     "Entity",
     "EvidenceLink",
+    "FieldObservation",
+    "FieldObservationSource",
+    "Front",
+    "FrontMembership",
     "FundPositionCurrent",
     "FundSchemeCurrent",
+    "GovernmentClaim",
     "Identity",
     "LegislatureTerm",
     "LoanCurrent",
+    "LocalBodyDistrict",
     "Manifesto",
     "MoneyEvent",
     "OfficeTermCurrent",
     "OrganisationCurrent",
     "PartyCurrent",
     "PersonCurrent",
+    "PersonLink",
     "PlaceCurrent",
     "PlaceOverlap",
     "Post",

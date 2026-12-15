@@ -10,6 +10,7 @@ class PersonCurrent(CurrentProjection):
     name = models.JSONField(null=True)
     slug = models.TextField(null=True)
     gender_code = models.TextField(null=True)
+    links = models.JSONField(null=True)
     photo_file = models.TextField(null=True)
     search_key = models.TextField(null=True)
 
