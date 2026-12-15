@@ -120,8 +120,21 @@ def verify_chain(cursor: CursorWrapper) -> list[str]:
         f"SELECT {CHAIN_COLUMNS} FROM claim "  # noqa: S608
         "ORDER BY state_code, entity_id, field_key, chain_seq"
     )
+    return check_chain(chain_rows(cursor))
+
+
+def chain_rows(cursor: CursorWrapper) -> list[dict[str, Any]]:
+    """The fetched CHAIN_COLUMNS rows as dicts, with the jsonb columns decoded.
+
+    Django's psycopg cursor returns jsonb as JSON text; the hash was made over the
+    decoded value, so recomputing it over the text would flag every claim."""
     names = [column.name for column in cursor.description or []]
-    return check_chain(dict(zip(names, row, strict=True)) for row in cursor.fetchall())
+    rows = [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+    for row in rows:
+        for key in ("value", "source_locator"):
+            if isinstance(row[key], str):
+                row[key] = json.loads(row[key])
+    return rows
 
 
 @dataclass(frozen=True)
@@ -130,6 +143,9 @@ class SourceRow:
     state_code: str
     hash12: str
     kind: str
+    publishable: bool = True
+    # Earlier claims that cite this source as publishable, when this load made it link-only.
+    tightened_claims: int | None = None
 
 
 class Ledger:
@@ -240,9 +256,9 @@ class Ledger:
         self.cursor.execute(
             "INSERT INTO source_record (id, state_code, link_key, record_type_code, title, "
             "issuer_name, official_reference, document_on, original_url, licence_code, "
-            "publishable, collected_at, acquired_via_code) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'not_recorded', true, now(), "
-            "'link_cited') ON CONFLICT (id, state_code) DO NOTHING",
+            "publishable, collected_at, acquired_via_code, internal_note) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now(), %s, %s) "
+            "ON CONFLICT (id, state_code) DO NOTHING",
             (
                 entity_id,
                 state_code,
@@ -253,8 +269,32 @@ class Ledger:
                 definition.official_reference,
                 definition.document_on,
                 definition.url,
+                definition.licence_code,
+                definition.publishable,
+                definition.acquired_via_code,
+                definition.note,
             ),
         )
+        # A source recorded earlier keeps its first record, but the stricter licence flag
+        # always wins (rule 10): once any definition says link-only, the source is link-only
+        # and every new claim cited to it is unpublishable. A flag is never loosened here.
+        stored = self.fetch_required(
+            "SELECT publishable FROM source_record WHERE id = %s AND state_code = %s",
+            (entity_id, state_code),
+        )
+        tightened = None
+        if stored[0] and not definition.publishable:
+            self.cursor.execute(
+                "UPDATE source_record SET publishable = false WHERE id = %s AND state_code = %s",
+                (entity_id, state_code),
+            )
+            cited = self.fetch_required(
+                "SELECT count(*) FROM claim WHERE source_record_id = %s AND publishable",
+                (entity_id,),
+            )
+            tightened = int(cited[0])
+            self._count("sources made link-only")
+            stored = (False,)
         hash12 = link_key.hex()[:12]
         self.upsert_current(
             "source_current",
@@ -269,7 +309,7 @@ class Ledger:
                 "official_reference": definition.official_reference,
                 "document_on": definition.document_on,
                 "original_url": definition.url,
-                "licence_code": "not_recorded",
+                "licence_code": definition.licence_code,
                 "language_tags": [],
                 "is_archived": False,
                 "has_searchable_text": False,
@@ -282,7 +322,14 @@ class Ledger:
             "r.collected_at",
             (entity_id,),
         )
-        return SourceRow(entity_id, state_code, hash12, definition.source_kind_code)
+        return SourceRow(
+            entity_id,
+            state_code,
+            hash12,
+            definition.source_kind_code,
+            bool(stored[0]),
+            tightened,
+        )
 
     def photo_source(self, photo: Any, title: str, state_code: str) -> UUID:
         """A stored image file as a source record: licence unknown, not publishable."""
@@ -344,8 +391,11 @@ class Ledger:
         source: SourceRow,
         locator: dict[str, Any],
         scope_place_id: UUID | None = None,
+        machine_translated: bool = False,
     ) -> dict[str, Any]:
         """Append a claim unless the latest one for this field already holds this value.
+
+        A claim cited to a link-only source is not publishable (it stays out of releases).
 
         Returns the fact reference stored in the projection's fact_refs.
         """
@@ -389,7 +439,7 @@ class Ledger:
             source_kind_code=source.kind,
             supersedes_claim_id=supersedes,
             schema_version=SCHEMA_VERSION,
-            publishable=True,
+            publishable=source.publishable,
             chain_seq=chain_seq,
             prev_hash=prev_hash,
         )
@@ -397,8 +447,8 @@ class Ledger:
             "INSERT INTO claim (id, state_code, entity_id, scope_place_id, field_key, value, "
             "valid_from, source_record_id, source_locator, source_kind_code, "
             "supersedes_claim_id, supersession_reason, schema_version, publishable, "
-            "append_key, chain_seq, prev_hash, hash) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s, %s)",
+            "machine_translated, append_key, chain_seq, prev_hash, hash) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 claim_id,
                 state_code,
@@ -413,6 +463,8 @@ class Ledger:
                 supersedes,
                 _canonical(reason) if reason else None,
                 SCHEMA_VERSION,
+                source.publishable,
+                machine_translated,
                 append_key,
                 chain_seq,
                 prev_hash,

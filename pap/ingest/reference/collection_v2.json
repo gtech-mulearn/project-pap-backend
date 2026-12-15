@@ -1,0 +1,3923 @@
+{
+ "template_id": "pap.collection",
+ "version": "2.0",
+ "tabs": [
+  {
+   "name": "Sources",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "url",
+     "label": "Link to the document",
+     "required": true,
+     "kind": "Web link",
+     "list_name": null
+    },
+    {
+     "key": "title",
+     "label": "Document title",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "issued_by",
+     "label": "Issued by",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "document_on",
+     "label": "Date on the document",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "document_type",
+     "label": "Document type",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "document_type"
+    },
+    {
+     "key": "how_obtained",
+     "label": "How we got it",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "how_obtained"
+    },
+    {
+     "key": "link_only",
+     "label": "Link only? (cannot republish)",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "yes_no"
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "SRC"
+  },
+  {
+   "name": "Seats",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "seat_type",
+     "label": "Seat type",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "seat_type"
+    },
+    {
+     "key": "eci_number",
+     "label": "Seat number",
+     "required": true,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "delimitation_year",
+     "label": "Delimitation year",
+     "required": true,
+     "kind": "Year",
+     "list_name": null
+    },
+    {
+     "key": "name_en",
+     "label": "Name (English)",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "name_local",
+     "label": "Name (local language)",
+     "required": true,
+     "kind": "Text in the local language",
+     "list_name": null
+    },
+    {
+     "key": "reservation",
+     "label": "Reserved for",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "reservation_seat"
+    },
+    {
+     "key": "parent_pc",
+     "label": "Lok Sabha seat",
+     "required": false,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "pc"
+    },
+    {
+     "key": "districts",
+     "label": "District(s)",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "SEAT"
+  },
+  {
+   "name": "Local bodies",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "body_type",
+     "label": "Type",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "body_type"
+    },
+    {
+     "key": "lgd_code",
+     "label": "LGD code",
+     "required": true,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "sec_code",
+     "label": "SEC code",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "name_en",
+     "label": "Name (English)",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "name_local",
+     "label": "Name (local language)",
+     "required": true,
+     "kind": "Text in the local language",
+     "list_name": null
+    },
+    {
+     "key": "district",
+     "label": "District",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "district"
+    },
+    {
+     "key": "block_panchayat",
+     "label": "Block panchayat",
+     "required": false,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "local_body"
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "LB"
+  },
+  {
+   "name": "Wards",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "local_body",
+     "label": "Local body",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "local_body"
+    },
+    {
+     "key": "delimitation_year",
+     "label": "Delimitation year",
+     "required": true,
+     "kind": "Year",
+     "list_name": null
+    },
+    {
+     "key": "ward_number",
+     "label": "Ward number",
+     "required": true,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "name_en",
+     "label": "Ward name (English)",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "name_local",
+     "label": "Ward name (local language)",
+     "required": true,
+     "kind": "Text in the local language",
+     "list_name": null
+    },
+    {
+     "key": "reservation",
+     "label": "Reserved for",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "reservation_ward"
+    },
+    {
+     "key": "effective_from",
+     "label": "In force from",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "WARD"
+  },
+  {
+   "name": "Seat and ward overlap",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "local_body",
+     "label": "Local body",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "local_body"
+    },
+    {
+     "key": "ward_number",
+     "label": "Ward number",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "assembly_seat",
+     "label": "Assembly seat",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "ac"
+    },
+    {
+     "key": "overlap_kind",
+     "label": "Whole or part",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "overlap_kind"
+    },
+    {
+     "key": "electors_in_part",
+     "label": "Voters in the part",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "OVL"
+  },
+  {
+   "name": "Ward sabha visits",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "local_body",
+     "label": "Local body",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "local_body"
+    },
+    {
+     "key": "ward_number",
+     "label": "Ward number",
+     "required": true,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "visited_on",
+     "label": "Visit date",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "observation",
+     "label": "What was seen",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "photo_files",
+     "label": "Photo file names",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "how_known",
+     "label": "How known",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "how_known"
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "WSV"
+  },
+  {
+   "name": "Representatives",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "name_en",
+     "label": "Name (English, as printed)",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "title",
+     "label": "Title",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "name_local",
+     "label": "Name (local language)",
+     "required": true,
+     "kind": "Text in the local language",
+     "list_name": null
+    },
+    {
+     "key": "name_local_origin",
+     "label": "Local name from",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "name_origin"
+    },
+    {
+     "key": "post",
+     "label": "Post",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "post"
+    },
+    {
+     "key": "place",
+     "label": "Seat or local body",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "place_all"
+    },
+    {
+     "key": "ward_number",
+     "label": "Ward number",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "party",
+     "label": "Party",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "party"
+    },
+    {
+     "key": "start_on",
+     "label": "Term start",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "end_on",
+     "label": "Term end",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "start_kind",
+     "label": "How the term started",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "start_kind"
+    },
+    {
+     "key": "end_kind",
+     "label": "How the term ended",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "end_kind"
+    },
+    {
+     "key": "portfolio",
+     "label": "Ministry / portfolio",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "legislature_term_ref",
+     "label": "House or council term",
+     "required": false,
+     "kind": "Row key from another tab",
+     "list_name": "House terms"
+    },
+    {
+     "key": "gender",
+     "label": "Gender",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "gender"
+    },
+    {
+     "key": "age",
+     "label": "Age when taking office",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "relative_name",
+     "label": "Father's or husband's name (private)",
+     "required": false,
+     "kind": "Text (private)",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "REP"
+  },
+  {
+   "name": "House terms",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "body",
+     "label": "House",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "legislature_body"
+    },
+    {
+     "key": "local_body",
+     "label": "Council's local body",
+     "required": false,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "local_body"
+    },
+    {
+     "key": "term_label",
+     "label": "Term name",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "election",
+     "label": "Election",
+     "required": false,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "election"
+    },
+    {
+     "key": "start_on",
+     "label": "Start",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "end_on",
+     "label": "End",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "seat_count",
+     "label": "Number of seats",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "ruling_front",
+     "label": "Ruling alliance",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "alliance"
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "TERM"
+  },
+  {
+   "name": "Committee roles",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "office_holder_ref",
+     "label": "Representative",
+     "required": true,
+     "kind": "Row key from another tab",
+     "list_name": "Representatives"
+    },
+    {
+     "key": "local_body",
+     "label": "Local body",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "local_body"
+    },
+    {
+     "key": "committee",
+     "label": "Committee",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "committee"
+    },
+    {
+     "key": "role",
+     "label": "Role",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "committee_role"
+    },
+    {
+     "key": "start_on",
+     "label": "Start",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "end_on",
+     "label": "End",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "COM"
+  },
+  {
+   "name": "Profile links",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "office_holder_ref",
+     "label": "Representative",
+     "required": true,
+     "kind": "Row key from another tab",
+     "list_name": "Representatives"
+    },
+    {
+     "key": "link_type",
+     "label": "Link type",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "link_type"
+    },
+    {
+     "key": "url",
+     "label": "Link",
+     "required": true,
+     "kind": "Web link",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "LINK"
+  },
+  {
+   "name": "Elections",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "election",
+     "label": "Election name",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "authority",
+     "label": "Held by",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "authority"
+    },
+    {
+     "key": "election_type",
+     "label": "Type",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "election_type"
+    },
+    {
+     "key": "poll_on",
+     "label": "Poll date",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "count_on",
+     "label": "Counting date",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "ELEC"
+  },
+  {
+   "name": "Seat results",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "election",
+     "label": "Election",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "election"
+    },
+    {
+     "key": "seat",
+     "label": "Seat or local body",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "seat_all"
+    },
+    {
+     "key": "ward_number",
+     "label": "Ward number",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "electors",
+     "label": "Total voters (electors)",
+     "required": true,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "nota_votes",
+     "label": "NOTA votes",
+     "required": true,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "rejected_votes",
+     "label": "Rejected votes",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "tendered_votes",
+     "label": "Tendered votes",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "stated_total_polled",
+     "label": "Total votes polled (as printed)",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "RES"
+  },
+  {
+   "name": "Candidates",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "contest_ref",
+     "label": "Seat result",
+     "required": true,
+     "kind": "Row key from another tab",
+     "list_name": "Seat results"
+    },
+    {
+     "key": "ballot_name_en",
+     "label": "Name on the ballot (English)",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "title",
+     "label": "Title",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "name_local",
+     "label": "Name (local language)",
+     "required": true,
+     "kind": "Text in the local language",
+     "list_name": null
+    },
+    {
+     "key": "name_local_origin",
+     "label": "Local name from",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "name_origin"
+    },
+    {
+     "key": "party",
+     "label": "Party",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "party"
+    },
+    {
+     "key": "symbol",
+     "label": "Symbol",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "gender",
+     "label": "Gender",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "gender"
+    },
+    {
+     "key": "age",
+     "label": "Age",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "category",
+     "label": "Category",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "category"
+    },
+    {
+     "key": "votes_evm",
+     "label": "EVM votes",
+     "required": true,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "votes_postal",
+     "label": "Postal votes",
+     "required": true,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "stated_votes_total",
+     "label": "Total votes (as printed)",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "CAND"
+  },
+  {
+   "name": "Affidavits",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "election",
+     "label": "Election",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "election"
+    },
+    {
+     "key": "seat",
+     "label": "Seat or local body",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "seat_all"
+    },
+    {
+     "key": "ward_number",
+     "label": "Ward number",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "name_in_declaration",
+     "label": "Name as in the affidavit",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "filed_on",
+     "label": "Date filed",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "age",
+     "label": "Age",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "occupation",
+     "label": "Occupation",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "highest_education",
+     "label": "Highest education",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "education"
+    },
+    {
+     "key": "pending_cases_stated",
+     "label": "Number of pending cases",
+     "required": true,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "convictions_stated",
+     "label": "Number of convictions",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "relative_name",
+     "label": "Father's or husband's name (private)",
+     "required": false,
+     "kind": "Text (private)",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "AFF"
+  },
+  {
+   "name": "Education",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "declaration_ref",
+     "label": "Affidavit",
+     "required": true,
+     "kind": "Row key from another tab",
+     "list_name": "Affidavits"
+    },
+    {
+     "key": "qualification",
+     "label": "Qualification",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "institution",
+     "label": "Institution",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "year",
+     "label": "Year",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "EDU"
+  },
+  {
+   "name": "Assets",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "declaration_ref",
+     "label": "Affidavit",
+     "required": true,
+     "kind": "Row key from another tab",
+     "list_name": "Affidavits"
+    },
+    {
+     "key": "line_key",
+     "label": "Item number in the affidavit",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "asset_kind",
+     "label": "Movable or immovable",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "asset_kind"
+    },
+    {
+     "key": "asset_type",
+     "label": "Asset type",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "asset_type"
+    },
+    {
+     "key": "owner",
+     "label": "Whose",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "owner"
+    },
+    {
+     "key": "amount",
+     "label": "Value (₹)",
+     "required": true,
+     "kind": "Rupees",
+     "list_name": null
+    },
+    {
+     "key": "description",
+     "label": "Description",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "is_subtotal",
+     "label": "Is this only a total?",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "yes_no"
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "AST"
+  },
+  {
+   "name": "Liabilities",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "declaration_ref",
+     "label": "Affidavit",
+     "required": true,
+     "kind": "Row key from another tab",
+     "list_name": "Affidavits"
+    },
+    {
+     "key": "line_key",
+     "label": "Item number in the affidavit",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "liability_type",
+     "label": "Type",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "liability_type"
+    },
+    {
+     "key": "owner",
+     "label": "Whose",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "owner"
+    },
+    {
+     "key": "amount",
+     "label": "Amount (₹)",
+     "required": true,
+     "kind": "Rupees",
+     "list_name": null
+    },
+    {
+     "key": "description",
+     "label": "Description",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "LIA"
+  },
+  {
+   "name": "Criminal cases",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "declaration_ref",
+     "label": "Affidavit",
+     "required": true,
+     "kind": "Row key from another tab",
+     "list_name": "Affidavits"
+    },
+    {
+     "key": "case_number",
+     "label": "Case number",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "court",
+     "label": "Court",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "police_station",
+     "label": "Police station",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "sections",
+     "label": "Sections / offence",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "declared_status",
+     "label": "Status when declared",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "case_status"
+    },
+    {
+     "key": "convicted",
+     "label": "Convicted?",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "yes_no"
+    },
+    {
+     "key": "sentence",
+     "label": "Sentence or fine",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "CASE"
+  },
+  {
+   "name": "Case status checks",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "case_ref",
+     "label": "Case",
+     "required": true,
+     "kind": "Row key from another tab",
+     "list_name": "Criminal cases"
+    },
+    {
+     "key": "checked_on",
+     "label": "Checked on",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "current_status",
+     "label": "Status now",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "case_status"
+    },
+    {
+     "key": "next_hearing_on",
+     "label": "Next hearing",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "judgment_on",
+     "label": "Judgment date",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "CHK"
+  },
+  {
+   "name": "Works",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "title_en",
+     "label": "Work name (English)",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "title_local",
+     "label": "Work name (local language)",
+     "required": false,
+     "kind": "Text in the local language",
+     "list_name": null
+    },
+    {
+     "key": "fund_scheme",
+     "label": "Fund / scheme",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "fund_scheme"
+    },
+    {
+     "key": "sanction_fy",
+     "label": "Sanction year",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "fy"
+    },
+    {
+     "key": "assembly_seat",
+     "label": "Assembly seat",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "ac"
+    },
+    {
+     "key": "local_body",
+     "label": "Local body",
+     "required": false,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "local_body"
+    },
+    {
+     "key": "ward_numbers",
+     "label": "Ward numbers",
+     "required": false,
+     "kind": "Numbers, comma separated",
+     "list_name": null
+    },
+    {
+     "key": "location",
+     "label": "Location",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "order_reference",
+     "label": "Order or work number",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "implementing_office",
+     "label": "Implementing office",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "proposed_by",
+     "label": "Proposed by",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "is_multi_seat",
+     "label": "Covers several seats?",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "yes_no"
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "WORK"
+  },
+  {
+   "name": "Work money",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "project_ref",
+     "label": "Work",
+     "required": true,
+     "kind": "Row key from another tab",
+     "list_name": "Works"
+    },
+    {
+     "key": "event_type",
+     "label": "What happened",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "event_type"
+    },
+    {
+     "key": "event_on",
+     "label": "Date",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "amount",
+     "label": "Amount (₹)",
+     "required": false,
+     "kind": "Rupees",
+     "list_name": null
+    },
+    {
+     "key": "amount_basis",
+     "label": "What the amount is",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "amount_basis"
+    },
+    {
+     "key": "order_reference",
+     "label": "Order number",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "stage_in_record",
+     "label": "Stage the document mentions",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "stage"
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "MON"
+  },
+  {
+   "name": "Site checks",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "project_ref",
+     "label": "Work",
+     "required": true,
+     "kind": "Row key from another tab",
+     "list_name": "Works"
+    },
+    {
+     "key": "checked_on",
+     "label": "Date",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "how_known",
+     "label": "How you know",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "how_known"
+    },
+    {
+     "key": "stage_seen",
+     "label": "Stage seen",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "stage"
+    },
+    {
+     "key": "work_done_pct",
+     "label": "Work done (%)",
+     "required": false,
+     "kind": "Percent (0-100)",
+     "list_name": null
+    },
+    {
+     "key": "amount_spent_stated",
+     "label": "Amount spent as told (₹)",
+     "required": false,
+     "kind": "Rupees",
+     "list_name": null
+    },
+    {
+     "key": "expected_on",
+     "label": "Expected completion",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "observation",
+     "label": "What you saw",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "photo_files",
+     "label": "Photo file names",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "SITE"
+  },
+  {
+   "name": "Fund totals",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "recipient",
+     "label": "Whose fund",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "place_all"
+    },
+    {
+     "key": "fund_scheme",
+     "label": "Fund / scheme",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "fund_scheme"
+    },
+    {
+     "key": "fy",
+     "label": "Financial year",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "fy"
+    },
+    {
+     "key": "allocated",
+     "label": "Allocated (₹)",
+     "required": false,
+     "kind": "Rupees",
+     "list_name": null
+    },
+    {
+     "key": "sanctioned",
+     "label": "Sanctioned (₹)",
+     "required": false,
+     "kind": "Rupees",
+     "list_name": null
+    },
+    {
+     "key": "released",
+     "label": "Released (₹)",
+     "required": false,
+     "kind": "Rupees",
+     "list_name": null
+    },
+    {
+     "key": "spent",
+     "label": "Spent (₹)",
+     "required": false,
+     "kind": "Rupees",
+     "list_name": null
+    },
+    {
+     "key": "as_of",
+     "label": "Figures as of",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "FUND"
+  },
+  {
+   "name": "Loans",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "local_body",
+     "label": "Local body",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "local_body"
+    },
+    {
+     "key": "lender",
+     "label": "Lender",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "purpose",
+     "label": "Purpose",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "agreement_reference",
+     "label": "Agreement number",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "sanctioned",
+     "label": "Sanctioned (₹)",
+     "required": false,
+     "kind": "Rupees",
+     "list_name": null
+    },
+    {
+     "key": "borrowed",
+     "label": "Borrowed (₹)",
+     "required": true,
+     "kind": "Rupees",
+     "list_name": null
+    },
+    {
+     "key": "outstanding",
+     "label": "Still owed (₹)",
+     "required": true,
+     "kind": "Rupees",
+     "list_name": null
+    },
+    {
+     "key": "interest_pct",
+     "label": "Interest rate (%)",
+     "required": false,
+     "kind": "Percent (0-100)",
+     "list_name": null
+    },
+    {
+     "key": "start_on",
+     "label": "Start date",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "last_repayment_year",
+     "label": "Last year of repayment",
+     "required": false,
+     "kind": "Year",
+     "list_name": null
+    },
+    {
+     "key": "as_of",
+     "label": "Figures as of",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "LOAN"
+  },
+  {
+   "name": "State debt",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "fy",
+     "label": "Financial year",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "fy"
+    },
+    {
+     "key": "measure",
+     "label": "Measure",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "debt_measure"
+    },
+    {
+     "key": "amount",
+     "label": "Amount (₹)",
+     "required": true,
+     "kind": "Rupees",
+     "list_name": null
+    },
+    {
+     "key": "as_of",
+     "label": "Figures as of",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "DEBT"
+  },
+  {
+   "name": "Manifestos",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "issuer_type",
+     "label": "Issued by",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "issuer_type"
+    },
+    {
+     "key": "issuer",
+     "label": "Issuer name",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "election",
+     "label": "Election",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "election"
+    },
+    {
+     "key": "scope_place",
+     "label": "Only for this place",
+     "required": false,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "place_all"
+    },
+    {
+     "key": "language",
+     "label": "Language",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "language"
+    },
+    {
+     "key": "title",
+     "label": "Title",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "issued_on",
+     "label": "Issued on",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "page_count",
+     "label": "Number of pages",
+     "required": true,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "how_obtained",
+     "label": "How we got it",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "manifesto_how"
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "MANI"
+  },
+  {
+   "name": "Promises",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "manifesto_ref",
+     "label": "Manifesto",
+     "required": true,
+     "kind": "Row key from another tab",
+     "list_name": "Manifestos"
+    },
+    {
+     "key": "sequence_no",
+     "label": "Number in the manifesto",
+     "required": true,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "text_original",
+     "label": "Promise (as printed)",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "text_en",
+     "label": "Promise in English",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "text_local",
+     "label": "Promise in local language",
+     "required": false,
+     "kind": "Text in the local language",
+     "list_name": null
+    },
+    {
+     "key": "translation_method",
+     "label": "How it was translated",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "translation_method"
+    },
+    {
+     "key": "topic",
+     "label": "Topic",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "topic"
+    },
+    {
+     "key": "department",
+     "label": "Department",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "target_quantity",
+     "label": "Target number",
+     "required": false,
+     "kind": "Number",
+     "list_name": null
+    },
+    {
+     "key": "target_unit",
+     "label": "Target unit",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "target_unit"
+    },
+    {
+     "key": "due_on",
+     "label": "Due date",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "PROM"
+  },
+  {
+   "name": "Promise places",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "promise_ref",
+     "label": "Promise",
+     "required": true,
+     "kind": "Row key from another tab",
+     "list_name": "Promises"
+    },
+    {
+     "key": "place",
+     "label": "Place",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "place_all"
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "PPL"
+  },
+  {
+   "name": "Evidence links",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "promise_ref",
+     "label": "Promise",
+     "required": true,
+     "kind": "Row key from another tab",
+     "list_name": "Promises"
+    },
+    {
+     "key": "project",
+     "label": "Work",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "event_type",
+     "label": "What happened",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "evidence_event"
+    },
+    {
+     "key": "event_on",
+     "label": "Date",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "documented_quantity",
+     "label": "Quantity in the document",
+     "required": false,
+     "kind": "Number",
+     "list_name": null
+    },
+    {
+     "key": "order_target",
+     "label": "Target in the order",
+     "required": false,
+     "kind": "Number",
+     "list_name": null
+    },
+    {
+     "key": "is_cumulative",
+     "label": "Is it a total so far?",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "yes_no"
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "EVI"
+  },
+  {
+   "name": "Government claims",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "issued_by",
+     "label": "Issued by",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "subject_type",
+     "label": "About a",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "claim_subject_type"
+    },
+    {
+     "key": "subject",
+     "label": "About (row key or place)",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "statement_original",
+     "label": "Statement (as printed)",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "issued_on",
+     "label": "Issued on",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "period_from",
+     "label": "Period from",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "period_to",
+     "label": "Period to",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "stated_figure",
+     "label": "Figure claimed",
+     "required": false,
+     "kind": "Number",
+     "list_name": null
+    },
+    {
+     "key": "stated_total",
+     "label": "Out of (total claimed)",
+     "required": false,
+     "kind": "Number",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "GOV"
+  },
+  {
+   "name": "RTI requests",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "rti_letter",
+     "label": "RTI letter",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "rti_letter"
+    },
+    {
+     "key": "topic",
+     "label": "Topic",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "rti_topic"
+    },
+    {
+     "key": "place",
+     "label": "Place",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "place_all"
+    },
+    {
+     "key": "office",
+     "label": "Office sent to",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "our_reference",
+     "label": "Our reference",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "filed_on",
+     "label": "Filed on",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "appeal_on",
+     "label": "Appeal filed on",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "state",
+     "label": "Status",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "rti_state"
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "RTI"
+  },
+  {
+   "name": "RTI replies",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "request_ref",
+     "label": "RTI request",
+     "required": true,
+     "kind": "Row key from another tab",
+     "list_name": "RTI requests"
+    },
+    {
+     "key": "received_on",
+     "label": "Received on",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "outcome",
+     "label": "Outcome",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "rti_outcome"
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "RREP"
+  },
+  {
+   "name": "Coverage",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "place",
+     "label": "Place",
+     "required": true,
+     "kind": "Pick from list (or type a new place)",
+     "list_name": "place_all"
+    },
+    {
+     "key": "dataset",
+     "label": "Data",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "coverage_dataset"
+    },
+    {
+     "key": "state",
+     "label": "Status",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "coverage_state"
+    },
+    {
+     "key": "rti_request_ref",
+     "label": "RTI request",
+     "required": false,
+     "kind": "Row key from another tab",
+     "list_name": "RTI requests"
+    },
+    {
+     "key": "checked_on",
+     "label": "Last checked on",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "COV"
+  },
+  {
+   "name": "Parties",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "name_en",
+     "label": "Name (English)",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "name_local",
+     "label": "Name (local language)",
+     "required": true,
+     "kind": "Text in the local language",
+     "list_name": null
+    },
+    {
+     "key": "short_name",
+     "label": "Short name",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "eci_abbreviation",
+     "label": "ECI short form",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "recognition",
+     "label": "Recognition",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "recognition"
+    },
+    {
+     "key": "colour",
+     "label": "Colour",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "symbol_en",
+     "label": "Symbol (English)",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "symbol_local",
+     "label": "Symbol (local language)",
+     "required": false,
+     "kind": "Text in the local language",
+     "list_name": null
+    },
+    {
+     "key": "other_spellings",
+     "label": "Other spellings seen",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "PTY"
+  },
+  {
+   "name": "Alliances",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "name_en",
+     "label": "Name (English)",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "name_local",
+     "label": "Name (local language)",
+     "required": true,
+     "kind": "Text in the local language",
+     "list_name": null
+    },
+    {
+     "key": "short_name",
+     "label": "Short name",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "ALL"
+  },
+  {
+   "name": "Alliance members",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "front",
+     "label": "Alliance",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "alliance"
+    },
+    {
+     "key": "party",
+     "label": "Party",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "party"
+    },
+    {
+     "key": "from_on",
+     "label": "From",
+     "required": true,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "to_on",
+     "label": "To",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "ALM"
+  },
+  {
+   "name": "Fund schemes",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "scheme_code",
+     "label": "Scheme code",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "name_en",
+     "label": "Name (English)",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "name_local",
+     "label": "Name (local language)",
+     "required": true,
+     "kind": "Text in the local language",
+     "list_name": null
+    },
+    {
+     "key": "fund_group",
+     "label": "Fund group",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "fund_group"
+    },
+    {
+     "key": "administering_body",
+     "label": "Run by",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "gov_level",
+     "label": "Government level",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "gov_level"
+    },
+    {
+     "key": "rules_source_ref",
+     "label": "Rules document",
+     "required": false,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "SCH"
+  },
+  {
+   "name": "Organisations",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "name_en",
+     "label": "Name (English)",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "name_local",
+     "label": "Name (local language)",
+     "required": true,
+     "kind": "Text in the local language",
+     "list_name": null
+    },
+    {
+     "key": "short_name",
+     "label": "Short name",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "kind",
+     "label": "Kind",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "org_kind"
+    },
+    {
+     "key": "parent",
+     "label": "Part of",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "gov_level",
+     "label": "Government level",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "gov_level"
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "ORG"
+  },
+  {
+   "name": "Photos",
+   "columns": [
+    {
+     "key": "row_ref",
+     "label": "Row key",
+     "required": true,
+     "kind": "Row key",
+     "list_name": null
+    },
+    {
+     "key": "subject_type",
+     "label": "Photo of a",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "photo_subject_type"
+    },
+    {
+     "key": "subject",
+     "label": "Photo of",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "file_name",
+     "label": "File name",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "image_role",
+     "label": "Used as",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "image_role"
+    },
+    {
+     "key": "credit",
+     "label": "Credit",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "licence",
+     "label": "Licence",
+     "required": true,
+     "kind": "Pick from list",
+     "list_name": "licence"
+    },
+    {
+     "key": "alt_en",
+     "label": "Description (English)",
+     "required": true,
+     "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "alt_local",
+     "label": "Description (local language)",
+     "required": true,
+     "kind": "Text in the local language",
+     "list_name": null
+    },
+    {
+     "key": "source_ref",
+     "label": "Source",
+     "required": true,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "page",
+     "label": "Page",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
+     "key": "note",
+     "label": "Notes",
+     "required": false,
+     "kind": "Text",
+     "list_name": null
+    }
+   ],
+   "key_prefix": "PHO"
+  }
+ ],
+ "lists": {
+  "state": {
+   "andhra pradesh": "Andhra Pradesh",
+   "arunachal pradesh": "Arunachal Pradesh",
+   "assam": "Assam",
+   "bihar": "Bihar",
+   "chhattisgarh": "Chhattisgarh",
+   "goa": "Goa",
+   "gujarat": "Gujarat",
+   "haryana": "Haryana",
+   "himachal pradesh": "Himachal Pradesh",
+   "jharkhand": "Jharkhand",
+   "karnataka": "Karnataka",
+   "kerala": "Kerala",
+   "madhya pradesh": "Madhya Pradesh",
+   "maharashtra": "Maharashtra",
+   "manipur": "Manipur",
+   "meghalaya": "Meghalaya",
+   "mizoram": "Mizoram",
+   "nagaland": "Nagaland",
+   "odisha": "Odisha",
+   "punjab": "Punjab",
+   "rajasthan": "Rajasthan",
+   "sikkim": "Sikkim",
+   "tamil nadu": "Tamil Nadu",
+   "telangana": "Telangana",
+   "tripura": "Tripura",
+   "uttar pradesh": "Uttar Pradesh",
+   "uttarakhand": "Uttarakhand",
+   "west bengal": "West Bengal",
+   "andaman and nicobar islands": "Andaman and Nicobar Islands",
+   "chandigarh": "Chandigarh",
+   "dadra and nagar haveli and daman and diu": "Dadra and Nagar Haveli and Daman and Diu",
+   "delhi": "Delhi",
+   "jammu and kashmir": "Jammu and Kashmir",
+   "ladakh": "Ladakh",
+   "lakshadweep": "Lakshadweep",
+   "puducherry": "Puducherry"
+  },
+  "language": {
+   "assamese": "as",
+   "as": "as",
+   "bengali": "bn",
+   "bn": "bn",
+   "bodo": "brx",
+   "brx": "brx",
+   "dogri": "doi",
+   "doi": "doi",
+   "english": "en",
+   "en": "en",
+   "garo": "grt",
+   "grt": "grt",
+   "gujarati": "gu",
+   "gu": "gu",
+   "hindi": "hi",
+   "hi": "hi",
+   "kannada": "kn",
+   "kn": "kn",
+   "kashmiri": "ks",
+   "ks": "ks",
+   "khasi": "kha",
+   "kha": "kha",
+   "konkani": "kok",
+   "kok": "kok",
+   "maithili": "mai",
+   "mai": "mai",
+   "malayalam": "ml",
+   "ml": "ml",
+   "manipuri": "mni",
+   "mni": "mni",
+   "marathi": "mr",
+   "mr": "mr",
+   "mizo": "lus",
+   "lus": "lus",
+   "nepali": "ne",
+   "ne": "ne",
+   "odia": "or",
+   "or": "or",
+   "punjabi": "pa",
+   "pa": "pa",
+   "sanskrit": "sa",
+   "sa": "sa",
+   "santali": "sat",
+   "sat": "sat",
+   "sindhi": "sd",
+   "sd": "sd",
+   "tamil": "ta",
+   "ta": "ta",
+   "telugu": "te",
+   "te": "te",
+   "urdu": "ur",
+   "ur": "ur"
+  },
+  "seat_type": {
+   "assembly seat mla": "ac",
+   "ac": "ac",
+   "lok sabha seat mp": "pc",
+   "pc": "pc"
+  },
+  "reservation_seat": {
+   "general": "general",
+   "sc": "sc",
+   "st": "st"
+  },
+  "reservation_ward": {
+   "general": "general",
+   "women": "women",
+   "sc": "sc",
+   "sc women": "sc_women",
+   "st": "st",
+   "st women": "st_women",
+   "obc": "obc",
+   "obc women": "obc_women"
+  },
+  "body_type": {
+   "grama village panchayat": "gp",
+   "gp": "gp",
+   "block intermediate panchayat": "bp",
+   "bp": "bp",
+   "district panchayat zila parishad": "dp",
+   "dp": "dp",
+   "municipality municipal council": "mty",
+   "mty": "mty",
+   "nagar town panchayat": "np",
+   "np": "np",
+   "municipal corporation": "mcorp",
+   "mcorp": "mcorp",
+   "cantonment board": "cb",
+   "cb": "cb",
+   "other": "other"
+  },
+  "post": {
+   "mp": "mp",
+   "mla": "mla",
+   "chief minister": "chief_minister",
+   "minister": "minister",
+   "ward member": "ward_member",
+   "councillor": "councillor",
+   "president panchayat": "president",
+   "president": "president",
+   "vice president": "vice_president",
+   "chairperson": "chairperson",
+   "vice chairperson": "vice_chairperson",
+   "mayor": "mayor",
+   "deputy mayor": "deputy_mayor",
+   "other": "other"
+  },
+  "name_origin": {
+   "printed in an official document": "official",
+   "official": "official",
+   "written by us transliterated": "transliterated",
+   "transliterated": "transliterated"
+  },
+  "translation_method": {
+   "official translation": "official",
+   "official": "official",
+   "translated by a person": "human",
+   "human": "human",
+   "machine translation not checked": "machine_unreviewed",
+   "machine unreviewed": "machine_unreviewed"
+  },
+  "start_kind": {
+   "general election": "general_election",
+   "by election": "by_election",
+   "nominated": "nominated",
+   "elected by the council": "elected_by_council",
+   "elected by council": "elected_by_council"
+  },
+  "end_kind": {
+   "term ended": "term_end",
+   "term end": "term_end",
+   "resigned": "resigned",
+   "died": "died",
+   "disqualified": "disqualified",
+   "removed": "removed"
+  },
+  "legislature_body": {
+   "state assembly": "state_assembly",
+   "lok sabha": "lok_sabha",
+   "local body council": "local_council",
+   "local council": "local_council"
+  },
+  "committee": {
+   "development": "development",
+   "welfare": "welfare",
+   "health and education": "health_education",
+   "health education": "health_education",
+   "works": "works",
+   "finance": "finance",
+   "other": "other"
+  },
+  "committee_role": {
+   "chairperson": "chairperson",
+   "member": "member"
+  },
+  "link_type": {
+   "official website": "official_website",
+   "official profile page": "official_profile_page",
+   "wikipedia": "wikipedia",
+   "facebook": "facebook",
+   "instagram": "instagram",
+   "x twitter": "x",
+   "x": "x"
+  },
+  "gender": {
+   "female": "female",
+   "male": "male",
+   "third gender": "third_gender"
+  },
+  "authority": {
+   "election commission of india": "eci",
+   "eci": "eci",
+   "state election commission": "sec",
+   "sec": "sec"
+  },
+  "election_type": {
+   "assembly general election": "assembly_general",
+   "assembly general": "assembly_general",
+   "assembly by election": "assembly_bye",
+   "assembly bye": "assembly_bye",
+   "lok sabha general election": "lok_sabha_general",
+   "lok sabha general": "lok_sabha_general",
+   "lok sabha by election": "lok_sabha_bye",
+   "lok sabha bye": "lok_sabha_bye",
+   "local body general election": "local_general",
+   "local general": "local_general",
+   "local body by election": "local_bye",
+   "local bye": "local_bye"
+  },
+  "category": {
+   "general": "general",
+   "sc": "sc",
+   "st": "st"
+  },
+  "education": {
+   "below 10th": "below_10th",
+   "10th pass": "10th",
+   "10th": "10th",
+   "12th pass": "12th",
+   "12th": "12th",
+   "diploma": "diploma",
+   "graduate": "graduate",
+   "graduate professional": "graduate_professional",
+   "post graduate": "post_graduate",
+   "doctorate": "doctorate",
+   "literate": "literate",
+   "illiterate": "illiterate",
+   "not given": "not_given"
+  },
+  "asset_kind": {
+   "movable": "movable",
+   "immovable": "immovable"
+  },
+  "asset_type": {
+   "cash": "cash",
+   "bank deposits": "bank_deposits",
+   "bonds and shares": "bonds_and_shares",
+   "insurance": "insurance",
+   "loans given": "loans_given",
+   "vehicles": "vehicles",
+   "jewellery": "jewellery",
+   "other movable": "other_movable",
+   "agricultural land": "agricultural_land",
+   "non agricultural land": "non_agricultural_land",
+   "buildings": "buildings",
+   "other immovable": "other_immovable"
+  },
+  "owner": {
+   "self": "self",
+   "spouse": "spouse",
+   "dependant 1": "dependant_1",
+   "dependant 2": "dependant_2",
+   "dependant 3": "dependant_3",
+   "huf family": "huf",
+   "huf": "huf"
+  },
+  "liability_type": {
+   "bank loans": "bank_loans",
+   "other loans": "other_loans",
+   "government dues": "government_dues",
+   "other": "other"
+  },
+  "case_status": {
+   "pending": "pending",
+   "charges framed": "charges_framed",
+   "convicted": "convicted",
+   "acquitted": "acquitted",
+   "discharged": "discharged",
+   "other": "other"
+  },
+  "yes_no": {
+   "yes": "yes",
+   "no": "no"
+  },
+  "fy": {
+   "2009 10": "2009",
+   "2009": "2009",
+   "2010 11": "2010",
+   "2010": "2010",
+   "2011 12": "2011",
+   "2011": "2011",
+   "2012 13": "2012",
+   "2012": "2012",
+   "2013 14": "2013",
+   "2013": "2013",
+   "2014 15": "2014",
+   "2014": "2014",
+   "2015 16": "2015",
+   "2015": "2015",
+   "2016 17": "2016",
+   "2016": "2016",
+   "2017 18": "2017",
+   "2017": "2017",
+   "2018 19": "2018",
+   "2018": "2018",
+   "2019 20": "2019",
+   "2019": "2019",
+   "2020 21": "2020",
+   "2020": "2020",
+   "2021 22": "2021",
+   "2021": "2021",
+   "2022 23": "2022",
+   "2022": "2022",
+   "2023 24": "2023",
+   "2023": "2023",
+   "2024 25": "2024",
+   "2024": "2024",
+   "2025 26": "2025",
+   "2025": "2025",
+   "2026 27": "2026",
+   "2026": "2026",
+   "2027 28": "2027",
+   "2027": "2027",
+   "2028 29": "2028",
+   "2028": "2028",
+   "2029 30": "2029",
+   "2029": "2029",
+   "2030 31": "2030",
+   "2030": "2030"
+  },
+  "event_type": {
+   "administrative sanction": "administrative_sanction",
+   "technical sanction": "technical_sanction",
+   "work order": "work_order",
+   "revised order": "revised_order",
+   "fund release": "release",
+   "release": "release",
+   "running bill paid": "running_bill",
+   "running bill": "running_bill",
+   "final bill paid": "final_bill",
+   "final bill": "final_bill",
+   "other payment": "other_payment",
+   "stop order": "stop_order",
+   "completion certificate": "completion_certificate",
+   "utilisation certificate": "utilisation_certificate",
+   "cancellation": "cancellation"
+  },
+  "amount_basis": {
+   "amount of this step only": "this_transaction",
+   "this transaction": "this_transaction",
+   "revised total": "revised_total",
+   "total so far": "cumulative_so_far",
+   "cumulative so far": "cumulative_so_far"
+  },
+  "stage": {
+   "sanctioned only": "sanctioned_only",
+   "tender stage": "tender_stage",
+   "work started": "work_started",
+   "work stopped": "work_stopped",
+   "completed": "completed",
+   "cancelled": "cancelled",
+   "not known": "not_known"
+  },
+  "how_known": {
+   "site visit": "site_visit",
+   "official document": "official_document",
+   "local body office": "local_body_office",
+   "implementing officer": "implementing_officer",
+   "assembly answer": "assembly_answer",
+   "other": "other"
+  },
+  "overlap_kind": {
+   "whole": "whole",
+   "part": "part"
+  },
+  "issuer_type": {
+   "alliance front": "front",
+   "front": "front",
+   "party": "party",
+   "candidate": "candidate"
+  },
+  "manifesto_how": {
+   "from the party office": "party_office",
+   "party office": "party_office",
+   "from the candidate": "candidate",
+   "candidate": "candidate",
+   "printed copy collected": "printed_copy",
+   "printed copy": "printed_copy",
+   "rti": "rti",
+   "online": "online",
+   "other": "other"
+  },
+  "topic": {
+   "agriculture": "agriculture",
+   "drinking water": "drinking_water",
+   "education": "education",
+   "electricity": "electricity",
+   "employment": "employment",
+   "environment": "environment",
+   "fisheries": "fisheries",
+   "governance": "governance",
+   "health": "health",
+   "housing": "housing",
+   "industry": "industry",
+   "law and order": "law_and_order",
+   "roads": "roads",
+   "sanitation": "sanitation",
+   "social welfare": "social_welfare",
+   "sports and culture": "sports_and_culture",
+   "tourism": "tourism",
+   "transport": "transport",
+   "women and children": "women_and_children",
+   "other": "other"
+  },
+  "target_unit": {
+   "homes": "homes",
+   "km": "km",
+   "schools": "schools",
+   "hospitals": "hospitals",
+   "beds": "beds",
+   "jobs": "jobs",
+   "households": "households",
+   "connections": "connections",
+   "bridges": "bridges",
+   "buildings": "buildings",
+   "persons": "persons",
+   "other": "other"
+  },
+  "evidence_event": {
+   "sanction": "sanction",
+   "order": "order",
+   "progress report": "progress_report",
+   "completion report": "completion_report",
+   "revised order": "revised_order",
+   "cancellation": "cancellation"
+  },
+  "claim_subject_type": {
+   "promise": "promise",
+   "manifesto": "manifesto",
+   "place": "place"
+  },
+  "rti_letter": {
+   "t1 ward and location of works": "T1",
+   "t1": "T1",
+   "t2 council minutes": "T2",
+   "t2": "T2",
+   "t4 releases and payments": "T4",
+   "t4": "T4",
+   "t5 member declarations": "T5",
+   "t5": "T5",
+   "t6 ward maps gis": "T6",
+   "t6": "T6",
+   "other": "other"
+  },
+  "rti_topic": {
+   "works": "works",
+   "council minutes": "council_minutes",
+   "fund releases": "fund_releases",
+   "member declarations": "member_declarations",
+   "ward maps": "ward_maps",
+   "loans": "loans",
+   "other": "other"
+  },
+  "rti_state": {
+   "sent": "sent",
+   "reply received": "reply_received",
+   "partial reply": "partial_reply",
+   "refused": "refused",
+   "no reply by due date": "no_reply",
+   "no reply": "no_reply",
+   "appeal filed": "appeal_filed",
+   "closed": "closed"
+  },
+  "rti_outcome": {
+   "full": "full",
+   "partial": "partial",
+   "refused": "refused"
+  },
+  "coverage_dataset": {
+   "seats": "seats",
+   "local bodies": "local_bodies",
+   "wards": "wards",
+   "which seat each body or ward lies in": "which_seat_each_body_or_ward_lies_in",
+   "boundaries": "boundaries",
+   "place photos": "place_photos",
+   "mps": "mps",
+   "mlas": "mlas",
+   "ward members and local body heads": "ward_members_and_local_body_heads",
+   "local body posts": "local_body_posts",
+   "house and council terms": "house_and_council_terms",
+   "parties": "parties",
+   "alliance membership": "alliance_membership",
+   "elections": "elections",
+   "results assembly and lok sabha": "results_assembly_and_lok_sabha",
+   "results local bodies": "results_local_bodies",
+   "candidates": "candidates",
+   "affidavits mla and mp candidates": "affidavits_mla_and_mp_candidates",
+   "affidavits ward members": "affidavits_ward_members",
+   "criminal cases": "criminal_cases",
+   "manifestos": "manifestos",
+   "promises": "promises",
+   "evidence links": "evidence_links",
+   "government claims": "government_claims",
+   "works mp fund": "works_mp_fund",
+   "works mla fund": "works_mla_fund",
+   "works local plan": "works_local_plan",
+   "works state budget": "works_state_budget",
+   "works other schemes": "works_other_schemes",
+   "site checks": "site_checks",
+   "fund schemes": "fund_schemes",
+   "fund totals": "fund_totals",
+   "local body loans": "local_body_loans",
+   "state debt": "state_debt",
+   "mp questions and attendance": "mp_questions_and_attendance",
+   "assembly questions": "assembly_questions",
+   "council minutes": "council_minutes",
+   "rti requests": "rti_requests",
+   "ward sabha visits": "ward_sabha_visits"
+  },
+  "coverage_state": {
+   "missing": "missing",
+   "requested by rti": "requested",
+   "requested": "requested",
+   "partly available": "partial",
+   "partial": "partial",
+   "available": "available",
+   "not added yet": "not_added_yet",
+   "later phase": "later_phase"
+  },
+  "recognition": {
+   "national party": "national",
+   "national": "national",
+   "state party": "state",
+   "state": "state",
+   "registered unrecognised": "registered_unrecognised"
+  },
+  "fund_group": {
+   "state budget": "state_budget",
+   "local body plan": "local_body_plan",
+   "finance commission": "finance_commission",
+   "own revenue": "own_revenue",
+   "mla fund": "mla_fund",
+   "mp fund": "mp_fund",
+   "special agency e g kiifb": "special_agency",
+   "special agency": "special_agency",
+   "csr": "csr",
+   "other": "other"
+  },
+  "gov_level": {
+   "national": "national",
+   "state": "state",
+   "district": "district",
+   "local": "local"
+  },
+  "org_kind": {
+   "department": "department",
+   "agency": "agency",
+   "office": "office",
+   "authority": "authority",
+   "lender": "lender",
+   "company": "company",
+   "other": "other"
+  },
+  "photo_subject_type": {
+   "person": "person",
+   "place": "place",
+   "project": "project",
+   "party": "party"
+  },
+  "image_role": {
+   "portrait": "portrait",
+   "main picture": "hero",
+   "hero": "hero",
+   "card picture": "card",
+   "card": "card",
+   "party symbol": "party_symbol",
+   "work photo": "work_photo"
+  },
+  "licence": {
+   "cc0 1 0": "cc0",
+   "cc0": "cc0",
+   "cc by 4 0": "cc_by_4",
+   "cc by 4": "cc_by_4",
+   "cc by sa 4 0": "cc_by_sa_4",
+   "cc by sa 4": "cc_by_sa_4",
+   "government open data licence india": "godl_india",
+   "godl india": "godl_india",
+   "public domain": "public_domain",
+   "written permission": "permission",
+   "permission": "permission",
+   "not known": "unknown",
+   "unknown": "unknown"
+  },
+  "debt_measure": {
+   "outstanding liabilities": "outstanding_liabilities",
+   "gross borrowing": "gross_borrowing",
+   "net borrowing": "net_borrowing",
+   "interest payments": "interest_payments",
+   "repayments": "repayments"
+  },
+  "document_type": {
+   "affidavit form 26": "affidavit_form_26",
+   "audit report": "audit_report",
+   "budget document": "budget_document",
+   "completion certificate": "completion_certificate",
+   "delimitation order": "delimitation_order",
+   "financial statement": "financial_statement",
+   "form 20 result sheet": "form_20",
+   "form 20": "form_20",
+   "gazette notification": "gazette",
+   "gazette": "gazette",
+   "government order": "government_order",
+   "manifesto": "manifesto",
+   "member list": "member_list",
+   "member profile": "member_profile",
+   "photo": "photo",
+   "portal report": "portal_report",
+   "press release": "press_release",
+   "rti reply": "rti_reply",
+   "sanction order": "sanction_order",
+   "statistical report": "statistical_report",
+   "utilisation certificate": "utilisation_certificate",
+   "web page": "web_page",
+   "other": "other"
+  },
+  "how_obtained": {
+   "downloaded": "download",
+   "download": "download",
+   "rti": "rti",
+   "office visit": "office_visit",
+   "party office": "party_office",
+   "printed copy": "printed_copy",
+   "other": "other"
+  }
+ }
+}

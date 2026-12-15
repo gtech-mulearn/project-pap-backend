@@ -79,10 +79,23 @@ def paise(value: Any) -> tuple[int | None, str | None]:
         return None, None
     if isinstance(value, bool):
         return None, f"expected a rupee amount in figures, got {value!r}"
-    raw = str(value).replace(",", "") if isinstance(value, str) else repr(value)
-    if not re.fullmatch(r"\d+(?:\.\d{1,2})?", raw):
-        return None, f"expected a rupee amount in figures (e.g. 164674770.11), got {value!r}"
-    return int(Decimal(raw) * 100), None
+    problem = f"expected a rupee amount in figures (e.g. 164674770.11), got {value!r}"
+    if isinstance(value, str):
+        raw = value.strip().replace(",", "")
+        if not re.fullmatch(r"\d+(?:\.\d{1,2})?", raw):
+            return None, problem
+        return int(Decimal(raw) * 100), None
+    if isinstance(value, int | float | Decimal):
+        # A number cell may carry binary noise from a formula (1234.5600000000001) or be
+        # printed with an exponent (1e+16): judge the value, not its printed form.
+        amount = Decimal(str(value)) if isinstance(value, float) else Decimal(value)
+        if not amount.is_finite() or amount < 0:
+            return None, problem
+        cents = amount.quantize(Decimal("0.01"))
+        if abs(amount - cents) > Decimal("0.000001"):
+            return None, f"at most two decimals (paise), got {value!r}"
+        return int(cents * 100), None
+    return None, problem
 
 
 def as_date(value: Any) -> tuple[date | None, str | None]:

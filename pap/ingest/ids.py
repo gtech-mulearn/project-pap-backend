@@ -6,22 +6,40 @@ UUIDv7 minted by the importer after matching; other records use a pap-<kind>: pr
 
 from __future__ import annotations
 
+import hashlib
+
 from pap.shared.constants import (
+    PREFIX_AFFIDAVIT,
     PREFIX_CANDIDACY,
     PREFIX_CONTEST,
     PREFIX_COUNTRY,
+    PREFIX_DISTRICT_LINK,
     PREFIX_ELECTION,
+    PREFIX_EVIDENCE,
+    PREFIX_FRONT,
+    PREFIX_FRONT_MEMBERSHIP,
     PREFIX_FUND_POSITION,
+    PREFIX_GOVERNMENT_CLAIM,
     PREFIX_IMAGE,
     PREFIX_LEGISLATURE,
+    PREFIX_LOAN,
+    PREFIX_MANIFESTO,
+    PREFIX_MONEY_EVENT,
+    PREFIX_OBSERVATION,
+    PREFIX_ORGANISATION,
     PREFIX_OVERLAP,
     PREFIX_PARTY,
     PREFIX_PERSON,
+    PREFIX_PERSON_LINK,
     PREFIX_POST,
+    PREFIX_PROMISE,
+    PREFIX_PROMISE_PLACE,
     PREFIX_SCHEME,
     PREFIX_SOURCE_HASH,
     PREFIX_SOURCE_LINK,
     PREFIX_TERM,
+    PREFIX_WORK,
+    PREFIX_WORK_PLACE,
 )
 
 COUNTRY = PREFIX_COUNTRY
@@ -114,3 +132,94 @@ def fund_position(
         f"{PREFIX_FUND_POSITION}{scheme}#{recipient_public_id}"
         f"@{financial_year_start}/{statement_as_of}/{statement_key}"
     )
+
+
+# ---------------------------------------------------------------- collection template records
+# A record without an official identifier is named by its parent and the key the template
+# gives it (a line number, a date, an order number). Where the document gives no key, a
+# short hash of the defining text stands in (key_hash), so the same row always gets the
+# same ID and a re-upload finds it again.
+
+
+def key_hash(*parts: object) -> str:
+    joined = "\x1f".join("" if p is None else str(p) for p in parts)
+    return hashlib.sha256(joined.encode()).hexdigest()[:16]
+
+
+def district(state_code: str, slug: str) -> str:
+    return f"{state(state_code)}/district:{slug}"
+
+
+def front(code: str) -> str:
+    return f"{PREFIX_FRONT}in/{code}"
+
+
+def front_membership(front_public_id: str, party_public_id: str, from_on: str) -> str:
+    return f"{PREFIX_FRONT_MEMBERSHIP}{front_public_id}#{party_public_id}@{from_on}"
+
+
+def organisation(state_code: str, slug: str) -> str:
+    return f"{PREFIX_ORGANISATION}{state_code}/{slug}"
+
+
+def body_district(body_public_id: str, district_public_id: str) -> str:
+    return f"{PREFIX_DISTRICT_LINK}{body_public_id}@{district_public_id}"
+
+
+def person_link(person_public_id: str, kind: str, link_key: str) -> str:
+    return f"{PREFIX_PERSON_LINK}{person_public_id}#{kind}:{link_key}"
+
+
+def affidavit(candidacy_public_id: str, filing_key: str) -> str:
+    return f"{PREFIX_AFFIDAVIT}{candidacy_public_id.removeprefix(PREFIX_CANDIDACY)}@{filing_key}"
+
+
+def affidavit_line(affidavit_public_id: str, part: str, line_key: str) -> str:
+    """pap-affidavit:...#asset:7a-iv:self (part: asset, liability, case, education)."""
+    return f"{affidavit_public_id}#{part}:{line_key}"
+
+
+def work(state_code: str, scheme_code: str, key: str) -> str:
+    """No OC4IDS publisher prefix is registered yet; the order number or a hash is the key."""
+    return f"{PREFIX_WORK}{state_code}/{scheme_code}/{key}"
+
+
+def work_place(work_public_id: str, place_public_id: str) -> str:
+    return f"{PREFIX_WORK_PLACE}{work_public_id.removeprefix(PREFIX_WORK)}@{place_public_id}"
+
+
+def money_event(work_public_id: str, event_key: str) -> str:
+    return f"{PREFIX_MONEY_EVENT}{work_public_id.removeprefix(PREFIX_WORK)}#{event_key}"
+
+
+def observation(subject_public_id: str, observation_key: str) -> str:
+    return f"{PREFIX_OBSERVATION}{subject_public_id}#{observation_key}"
+
+
+def loan(body_public_id: str, loan_key: str) -> str:
+    return f"{PREFIX_LOAN}{body_public_id}#{loan_key}"
+
+
+def manifesto(election_public_id: str, issuer_public_id: str, manifesto_key: str) -> str:
+    return (
+        f"{PREFIX_MANIFESTO}{election_public_id.removeprefix(PREFIX_ELECTION)}"
+        f"#{issuer_public_id}@{manifesto_key}"
+    )
+
+
+def promise(manifesto_public_id: str, sequence_no: int) -> str:
+    return f"{PREFIX_PROMISE}{manifesto_public_id.removeprefix(PREFIX_MANIFESTO)}#{sequence_no}"
+
+
+def promise_place(promise_public_id: str, place_public_id: str) -> str:
+    return (
+        f"{PREFIX_PROMISE_PLACE}{promise_public_id.removeprefix(PREFIX_PROMISE)}@{place_public_id}"
+    )
+
+
+def evidence(promise_public_id: str, evidence_key: str) -> str:
+    return f"{PREFIX_EVIDENCE}{promise_public_id.removeprefix(PREFIX_PROMISE)}#{evidence_key}"
+
+
+def government_claim(subject_public_id: str, statement_key: str) -> str:
+    return f"{PREFIX_GOVERNMENT_CLAIM}{subject_public_id}#{statement_key}"
