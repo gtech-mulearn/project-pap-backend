@@ -2,8 +2,9 @@
 
 from django.urls import path
 
-from pap.staff.uploads import CollectionUploadView
+from pap.staff.uploads import CollectionCheckView, CollectionUploadView
 
 urlpatterns = [
+    path("collection-uploads/check", CollectionCheckView.as_view(), name="collection-check"),
     path("collection-uploads", CollectionUploadView.as_view(), name="collection-upload"),
 ]
