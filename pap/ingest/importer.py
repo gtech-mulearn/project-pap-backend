@@ -789,6 +789,7 @@ class Importer:
                 "government_level_code": refs.get("government_level_code"),
             },
         )
+        Projector(self.ledger).rebuild(entity_id)
         return entity_id, public_id
 
     def _mp_fund(self) -> None:
@@ -852,6 +853,7 @@ class Importer:
                 },
                 {f: refs[f] for f in ("currency_code", *FUND_STAGE_FIELDS) if f in refs},
             )
+            Projector(self.ledger).rebuild(position_id)
 
     # ------------------------------------------------------------ ward members
 

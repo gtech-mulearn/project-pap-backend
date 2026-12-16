@@ -26,6 +26,7 @@ from uuid import UUID
 from psycopg import sql
 
 from pap.ingest import text
+from pap.ingest.constants import FUND_STAGE_FIELDS as FUND_FIGURES
 from pap.ingest.ledger import Ledger
 from pap.shared import constants as shared
 from pap.util import names
@@ -612,6 +613,130 @@ class Projector:
             },
         )
 
+    def fund_scheme(
+        self,
+        entity_id: UUID,
+        public_id: str,
+        state: str,
+        claims: dict[str, Shown],
+        kept: dict[str, Any],
+    ) -> None:
+        """fund_scheme_current: the code from the identity row (it is in the ID); names,
+        group, level and administering body from the claims; the rules document is kept."""
+        code = self.ledger.fetch_required(
+            "SELECT scheme_code FROM fund_scheme WHERE id = %s", (entity_id,)
+        )[0]
+        name, name_refs = text_map(claims, "name")
+        short, short_refs = text_map(claims, "short_name")
+        body = value(claims, "administering_org_id")
+        refs = {
+            "name": name_refs.pop("name_en", None),
+            **name_refs,
+            "short_name": short_refs.pop("short_name_en", None),
+            **short_refs,
+            "fund_group_code": ref(claims, "fund_group_code"),
+            "government_level_code": ref(claims, "government_level_code"),
+            "administering_org_id": ref(claims, "administering_org_id"),
+        }
+        self.write(
+            "fund_scheme_current",
+            entity_id,
+            public_id,
+            state,
+            {
+                "scheme_code": code,
+                "name": name or None,
+                "short_name": short or None,
+                "fund_group_code": value(claims, "fund_group_code"),
+                "government_level_code": value(claims, "government_level_code"),
+                "administering_org_id": self._entity_of(body) if body else None,
+                "rules_source_id": kept.get("rules_source_id"),
+            },
+            {k: v for k, v in refs.items() if v is not None},
+        )
+
+    def fund_position(
+        self,
+        entity_id: UUID,
+        public_id: str,
+        state: str,
+        claims: dict[str, Shown],
+        kept: dict[str, Any],
+    ) -> None:
+        """fund_position_current: which fund, recipient, year and statement from the identity
+        row; the statement's own figures from the claims (never a total we work out)."""
+        identity = self.ledger.fetch_required(
+            "SELECT scheme_id, recipient_id, financial_year_start, statement_as_of, "
+            "statement_key FROM fund_position WHERE id = %s",
+            (entity_id,),
+        )
+        figures = ("currency_code", *FUND_FIGURES)
+        self.write(
+            "fund_position_current",
+            entity_id,
+            public_id,
+            state,
+            {
+                "scheme_id": identity[0],
+                "recipient_id": identity[1],
+                "financial_year_start": identity[2],
+                "statement_as_of": identity[3],
+                "statement_key": identity[4],
+                **{f: value(claims, f) for f in figures},
+            },
+            {f: r for f in figures if (r := ref(claims, f)) is not None},
+        )
+
+    def loan(
+        self,
+        entity_id: UUID,
+        public_id: str,
+        state: str,
+        claims: dict[str, Shown],
+        kept: dict[str, Any],
+    ) -> None:
+        """loan_current: the borrower from the identity row, everything else from the
+        claims (an end date only an editor gives)."""
+        borrower = self.ledger.fetch_required(
+            "SELECT borrower_local_body_id FROM loan WHERE id = %s", (entity_id,)
+        )[0]
+        lender, lender_refs = text_map(claims, "lender_name")
+        purpose, purpose_refs = text_map(claims, "purpose")
+        org = value(claims, "lender_org_id")
+        plain = (
+            "agreement_reference",
+            "currency_code",
+            "sanctioned_paise",
+            "borrowed_paise",
+            "outstanding_paise",
+            "interest_rate_pct",
+            "last_repayment_year",
+        )
+        dates = ("balance_as_of", "start_on", "end_on")
+        self.write(
+            "loan_current",
+            entity_id,
+            public_id,
+            state,
+            {
+                "borrower_local_body_id": borrower,
+                "lender_name": lender or None,
+                "lender_org_id": self._entity_of(org) if org else None,
+                "purpose": purpose or None,
+                **{f: value(claims, f) for f in plain},
+                **{f: as_date(value(claims, f)) for f in dates},
+            },
+            {
+                k: v
+                for k, v in {
+                    **{f: ref(claims, f) for f in (*plain, *dates, "lender_org_id")},
+                    **lender_refs,
+                    **purpose_refs,
+                }.items()
+                if v is not None
+            },
+        )
+
     def _entity_of(self, public_id: Any) -> UUID | None:
         found = self.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (public_id,))
         return UUID(str(found[0])) if found else None
@@ -709,6 +834,9 @@ BUILDERS: dict[str, Target] = {
     },
     "promise": Target("promise_current", Projector.promise),
     "work": Target("work_current", Projector.work, WORK_COLUMNS),
+    "fund_scheme": Target("fund_scheme_current", Projector.fund_scheme, ("rules_source_id",)),
+    "fund_position": Target("fund_position_current", Projector.fund_position),
+    "loan": Target("loan_current", Projector.loan),
     "affidavit": Target(
         "affidavit_current",
         Projector.affidavit,

@@ -541,6 +541,8 @@ _TEXT_SEARCH = {
     "affidavit": "name_in_affidavit",
     "affidavit_education": "qualification.",
     "affidavit_case": "case_number",
+    "fund_scheme": "name.",
+    "loan": "lender_name.",
 }
 
 
@@ -1331,3 +1333,161 @@ for code, label, fields, search in (
             },
         )
     )
+
+
+# ---------------------------------------------------------------- funds and loans
+# A fund statement's figures and a loan's balance are the official numbers as published:
+# raw values, corrected from a newer or better document. Nothing here is a total we work out
+# (rule 5): seat and scheme totals are summed when asked.
+
+# The template's gov_level list says "national"; the MP and MLA workbook files MPLADS as
+# "union". Both mean a national record (state 'in').
+NATIONAL_LEVELS = ("national", "union")
+_CURRENCY = Field("currency_code", CODE, "Currency", required=True, codes=("INR",))
+
+register(
+    Kind(
+        code="fund_scheme",
+        label="Fund scheme",
+        projection="fund_scheme_current",
+        can_create=True,
+        search_query=_text_search("fund_scheme"),
+        fields=(
+            # The code is the scheme's ID (pap-scheme:kl/sdf): never changed.
+            Field("scheme_code", PLAIN, "Code", required=True, create_only=True, identity=True),
+            Field("name.en", TEXT, "Name (English)", required=True),
+            Field("name.ml", TEXT, "Name (Malayalam)"),
+            Field("short_name.en", TEXT, "Short name"),
+            Field("fund_group_code", CODE, "Fund group", list_name="fund_group"),
+            Field(
+                "government_level_code",
+                CODE,
+                "Government level",
+                list_name="gov_level",
+                codes=NATIONAL_LEVELS,
+            ),
+            Field("administering_org_id", REF, "Run by", targets=("organisation",)),
+            Field("administering_body_name.en", TEXT, "Run by (as written, when not on record)"),
+        ),
+        extra={
+            "one_of": {
+                "administering_org_id": (
+                    "administering_body_name.en",
+                    "name the body either as a record or as written, not both",
+                )
+            },
+        },
+        blockers=(
+            _uses("fund_position", "scheme_id", "fund statements"),
+            Dependent(
+                "work",
+                "SELECT entity_id FROM work_current WHERE scheme_id = %s",
+                "works",
+            ),
+        ),
+    )
+)
+
+register(
+    Kind(
+        code="fund_position",
+        label="Fund statement (allocated, sanctioned, released, spent)",
+        projection="fund_position_current",
+        can_create=True,
+        search_query=(
+            "SELECT e.public_id, coalesce(p.name ->> 'en', '') || ' · ' || "
+            "x.financial_year_start::text || ' · ' || x.statement_as_of::text, e.id "
+            "FROM fund_position x JOIN entity e ON e.id = x.id "
+            "LEFT JOIN place_current p ON p.entity_id = x.recipient_id "
+            "WHERE p.name ->> 'en' ILIKE %s OR e.public_id ILIKE %s ORDER BY 2 LIMIT %s"
+        ),
+        parents_query=(
+            "SELECT v.parent FROM fund_position x, "
+            "LATERAL (VALUES (x.scheme_id), (x.recipient_id)) v(parent) WHERE x.id = %s"
+        ),
+        fields=(
+            # Which fund, which place, which year and which statement: the ID.
+            Field(
+                "scheme_id",
+                REF,
+                "Fund scheme",
+                required=True,
+                targets=("fund_scheme",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "recipient_id",
+                REF,
+                "Place it is for",
+                required=True,
+                targets=_PLACE_KINDS,
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "financial_year_start",
+                YEAR,
+                "Financial year (its first year)",
+                required=True,
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "statement_as_of",
+                DATE,
+                "Figures as of",
+                required=True,
+                create_only=True,
+                identity=True,
+            ),
+            _CURRENCY,
+            Field("allocated_paise", PAISE, "Allocated (paise)"),
+            Field("sanctioned_paise", PAISE, "Sanctioned (paise)"),
+            Field("released_paise", PAISE, "Released (paise)"),
+            Field("spent_paise", PAISE, "Spent (paise)"),
+        ),
+        extra={"dated_by": "statement_as_of"},
+    )
+)
+
+register(
+    Kind(
+        code="loan",
+        label="Loan of a local body",
+        projection="loan_current",
+        can_create=True,
+        search_query=_text_search("loan"),
+        parents_query="SELECT borrower_local_body_id FROM loan WHERE id = %s",
+        fields=(
+            Field(
+                "borrower_local_body_id",
+                REF,
+                "Borrower (local body)",
+                required=True,
+                targets=("local_body",),
+                create_only=True,
+                identity=True,
+            ),
+            Field("lender_name.en", TEXT, "Lender", required=True),
+            Field("lender_org_id", REF, "Lender on record", targets=("organisation",)),
+            Field("agreement_reference", PLAIN, "Agreement number"),
+            Field("purpose.en", TEXT, "Purpose"),
+            _CURRENCY,
+            Field("sanctioned_paise", PAISE, "Sanctioned (paise)"),
+            Field("borrowed_paise", PAISE, "Borrowed (paise)"),
+            Field("outstanding_paise", PAISE, "Outstanding (paise)"),
+            Field("balance_as_of", DATE, "Balance as of"),
+            Field("interest_rate_pct", NUMBER, "Interest rate (%)"),
+            Field("start_on", DATE, "Started on"),
+            Field("end_on", DATE, "Ends on"),
+            Field("last_repayment_year", YEAR, "Last year of repayment"),
+        ),
+        rules=(
+            at_most("interest_rate_pct", 100),
+            end_not_before_start("start_on", "end_on"),
+            end_not_before_start("start_on", "balance_as_of"),
+        ),
+        extra={"dated_by": "balance_as_of"},
+    )
+)

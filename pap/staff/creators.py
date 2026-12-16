@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 from pap.ingest import ids, text
 from pap.ingest.collection.resolve import name_key
 from pap.staff.edits import EditError, Record
+from pap.staff.registry import NATIONAL_LEVELS
 from pap.util import names
 
 if TYPE_CHECKING:
@@ -393,6 +394,97 @@ def affidavit_line(
     )
 
 
+def fund_scheme(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A fund scheme, keyed by its code. A union scheme is a national record ('in'), as the
+    loaders file MPLADS. A scheme with the same name is a likely duplicate."""
+    code = text.code(str(values["scheme_code"]))
+    if not code:
+        raise EditError(400, "bad_request", "the code needs letters (for example sdf)")
+    home = "in" if values.get("government_level_code") in NATIONAL_LEVELS else state
+    editor.ledger.cursor.execute(
+        "SELECT public_id, name ->> 'en' FROM fund_scheme_current "
+        "WHERE state_code IN (%s, 'in') ORDER BY public_id",
+        (home,),
+    )
+    wanted = name_key(values["name.en"])
+    same = [
+        {"id": pid, "name": name}
+        for pid, name in editor.ledger.cursor.fetchall()
+        if name_key(name) == wanted
+    ]
+    if same and not force_new:
+        raise EditError(
+            409,
+            "possible_duplicate",
+            "A fund scheme with this name is recorded. If it is that one, edit it; if not, "
+            "send force_new=true.",
+            {"same_name": same},
+        )
+    public_id = ids.fund_scheme(home, code)
+    _taken(editor, public_id, "fund scheme")
+    entity_id = editor.ledger.entity(public_id, "fund_scheme", home)
+    editor.ledger.identity("fund_scheme", entity_id, {"state_code": home, "scheme_code": code})
+    return Record(entity_id, public_id, kind, home)
+
+
+def fund_position(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """One statement of a fund for a place, keyed like the loader's: fund, place, year, the
+    statement's date and the document it came from."""
+    scheme, place = editor.find_any(values["scheme_id"]), editor.find_any(values["recipient_id"])
+    source = editor.creating_source
+    if source is None or not source.hash12:
+        raise EditError(400, "bad_request", "a fund statement needs its document: name its source")
+    year, as_of = int(values["financial_year_start"]), str(values["statement_as_of"])
+    statement_key = f"staff/{source.hash12}"
+    public_id = ids.fund_position(scheme[1], place[1], year, as_of, statement_key)
+    _taken(editor, public_id, "fund statement")
+    entity_id = editor.ledger.entity(public_id, "fund_position", place[3])
+    editor.ledger.identity(
+        "fund_position",
+        entity_id,
+        {
+            "state_code": place[3],
+            "scheme_id": scheme[0],
+            "recipient_id": place[0],
+            "financial_year_start": year,
+            "statement_as_of": as_of,
+            "statement_key": statement_key,
+        },
+    )
+    return Record(entity_id, public_id, kind, place[3], scope=place[0])
+
+
+def loan(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A loan of a local body, keyed like the loader's: its agreement number, else the
+    lender, purpose and start date."""
+    body = editor.find_any(values["borrower_local_body_id"])
+    reference = values.get("agreement_reference")
+    key = (
+        text.slugify(str(reference))[:80]
+        if reference
+        else ids.key_hash(
+            name_key(values.get("lender_name.en")),
+            name_key(values.get("purpose.en")),
+            values.get("start_on"),
+        )
+    )
+    public_id = ids.loan(body[1], key)
+    _taken(editor, public_id, "loan")
+    entity_id = editor.ledger.entity(public_id, "loan", body[3])
+    editor.ledger.identity(
+        "loan",
+        entity_id,
+        {"state_code": body[3], "borrower_local_body_id": body[0], "loan_key": key},
+    )
+    return Record(entity_id, public_id, kind, body[3], scope=body[0])
+
+
 CREATORS: dict[str, Creator] = {
     "person": person,
     "person_link": person_link,
@@ -409,4 +501,7 @@ CREATORS: dict[str, Creator] = {
     "affidavit_asset": affidavit_line,
     "affidavit_liability": affidavit_line,
     "affidavit_case": affidavit_line,
+    "fund_scheme": fund_scheme,
+    "fund_position": fund_position,
+    "loan": loan,
 }
