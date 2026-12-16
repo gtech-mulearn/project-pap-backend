@@ -329,6 +329,70 @@ def work_place(
     return Record(entity_id, public_id, kind, owner[3], scope=_seat_of(editor, owner[0]))
 
 
+def affidavit(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """An affidavit of a candidacy, keyed by its filing date (as the loader). Its claims are
+    scoped to the contest's seat. The document is the request's source (an affidavit)."""
+    candidacy = editor.find_any(values["candidacy_id"])
+    filing_key = str(values["filed_on"]) if values.get("filed_on") else "undated"
+    public_id = ids.affidavit(candidacy[1], filing_key)
+    _taken(editor, public_id, "affidavit")
+    entity_id = editor.ledger.entity(public_id, "affidavit", candidacy[3])
+    editor.ledger.identity(
+        "affidavit",
+        entity_id,
+        {"state_code": candidacy[3], "candidacy_id": candidacy[0], "filing_key": filing_key},
+    )
+    seat = editor.ledger.fetchone(
+        "SELECT c.seat_id FROM candidacy y JOIN contest c ON c.id = y.contest_id WHERE y.id = %s",
+        (candidacy[0],),
+    )
+    return Record(
+        entity_id, public_id, kind, candidacy[3], scope=UUID(str(seat[0])) if seat else None
+    )
+
+
+def _line_key(kind: str, values: dict[str, Any]) -> tuple[str, str]:
+    """(part, key) of an affidavit line, as the loader keys it."""
+    if kind == "affidavit_education":
+        return "education", ids.key_hash(
+            name_key(values.get("qualification.en")),
+            name_key(values.get("institution.en")),
+            values.get("year"),
+        )[:12]
+    if kind == "affidavit_case":
+        return "case", text.slugify(str(values["case_number"]))[:80]
+    part = kind.removeprefix("affidavit_")
+    return part, f"{text.slugify(str(values['line_key']))}:{values['owner_code']}"
+
+
+def affidavit_line(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """One line of an affidavit: education, an asset, a liability or a criminal case."""
+    owner = editor.find_any(values["affidavit_id"])
+    part, key = _line_key(kind.code, values)
+    if not key.strip(":"):
+        raise EditError(400, "bad_request", "the line needs an item number or case number")
+    public_id = ids.affidavit_line(owner[1], part, key)
+    _taken(editor, public_id, "line")
+    entity_id = editor.ledger.entity(public_id, kind.code, owner[3])
+    editor.ledger.identity(
+        kind.code,
+        entity_id,
+        {"state_code": owner[3], "affidavit_id": owner[0], "line_key": key},
+    )
+    scope = editor.ledger.fetchone(
+        "SELECT scope_place_id FROM claim WHERE entity_id = %s AND scope_place_id IS NOT NULL "
+        "ORDER BY chain_seq LIMIT 1",
+        (owner[0],),
+    )
+    return Record(
+        entity_id, public_id, kind, owner[3], scope=UUID(str(scope[0])) if scope else None
+    )
+
+
 CREATORS: dict[str, Creator] = {
     "person": person,
     "person_link": person_link,
@@ -340,4 +404,9 @@ CREATORS: dict[str, Creator] = {
     "work": work,
     "money_event": money_event,
     "work_place": work_place,
+    "affidavit": affidavit,
+    "affidavit_education": affidavit_line,
+    "affidavit_asset": affidavit_line,
+    "affidavit_liability": affidavit_line,
+    "affidavit_case": affidavit_line,
 }

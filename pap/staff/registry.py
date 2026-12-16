@@ -141,6 +141,16 @@ class Kind:
         return tuple(f for f in self.fields if not f.create_only)
 
 
+def at_least(key: str, limit: int) -> Rule:
+    def rule(values: dict[str, Any]) -> list[tuple[str, str]]:
+        found = values.get(key)
+        if found is not None and float(found) < limit:
+            return [(key, f"{key} ({found}) is less than {limit}")]
+        return []
+
+    return rule
+
+
 def at_most(key: str, limit: int) -> Rule:
     def rule(values: dict[str, Any]) -> list[tuple[str, str]]:
         found = values.get(key)
@@ -528,6 +538,9 @@ _TEXT_SEARCH = {
     "government_claim": "statement.",
     "work": "title.",
     "field_observation": "observation.",
+    "affidavit": "name_in_affidavit",
+    "affidavit_education": "qualification.",
+    "affidavit_case": "case_number",
 }
 
 
@@ -1162,3 +1175,159 @@ register(
         rules=(at_most("work_done_pct", 100),),
     )
 )
+
+
+# ---------------------------------------------------------------- affidavits
+# What a candidate declared stands only on their affidavit (Form 26), never on news: a new
+# line, or a declared value corrected with a new document, must cite one. Criminal cases are
+# shown only as declared, with "A pending case is not a conviction."
+
+AFFIDAVIT_DOCUMENTS = ("affidavit_form_26",)
+_LINE_PARENT = Field(
+    "affidavit_id",
+    REF,
+    "Affidavit",
+    required=True,
+    targets=("affidavit",),
+    create_only=True,
+    identity=True,
+)
+
+
+def _declared(*fields: Field) -> tuple[str, ...]:
+    return tuple(f.key for f in fields if not f.identity)
+
+
+def _line_search(table: str) -> str:
+    if table not in ("affidavit_asset", "affidavit_liability"):
+        raise ValueError(table)
+    return (
+        f"SELECT e.public_id, x.line_key, e.id FROM {table} x "  # noqa: S608 - one of two literals, checked above
+        "JOIN entity e ON e.id = x.id "
+        "WHERE x.line_key ILIKE %s OR e.public_id ILIKE %s ORDER BY e.public_id LIMIT %s"
+    )
+
+
+_AFFIDAVIT_FIELDS = (
+    Field(
+        "candidacy_id",
+        REF,
+        "Candidacy",
+        required=True,
+        targets=("candidacy",),
+        create_only=True,
+        identity=True,
+    ),
+    # The filing date is part of the affidavit's ID.
+    Field("filed_on", DATE, "Filed on", create_only=True),
+    Field("name_in_affidavit", PLAIN, "Name as written in the affidavit"),
+    Field("age_at_filing", WHOLE, "Age when filed"),
+    Field("occupation.en", TEXT, "Occupation"),
+    Field("highest_education_code", CODE, "Highest education", list_name="education"),
+    Field("declared_case_count", WHOLE, "Pending cases declared"),
+    Field("declared_conviction_count", WHOLE, "Convictions declared"),
+)
+register(
+    Kind(
+        code="affidavit",
+        label="Affidavit (Form 26)",
+        projection="affidavit_current",
+        can_create=True,
+        search_query=_text_search("affidavit"),
+        parents_query="SELECT candidacy_id FROM affidavit WHERE id = %s",
+        fields=_AFFIDAVIT_FIELDS,
+        rules=(at_least("age_at_filing", 18), at_most("age_at_filing", 120)),
+        extra={"document_types": (_declared(*_AFFIDAVIT_FIELDS), AFFIDAVIT_DOCUMENTS)},
+        dependents=(
+            _uses("affidavit_education", "affidavit_id", "education lines"),
+            _uses("affidavit_asset", "affidavit_id", "assets"),
+            _uses("affidavit_liability", "affidavit_id", "liabilities"),
+            _uses("affidavit_case", "affidavit_id", "criminal cases"),
+        ),
+    )
+)
+
+_EDUCATION_FIELDS = (
+    _LINE_PARENT,
+    Field("qualification.en", TEXT, "Qualification", required=True),
+    Field("institution.en", TEXT, "Institution"),
+    Field("year", PLAIN, "Year"),
+)
+_ASSET_FIELDS = (
+    _LINE_PARENT,
+    # The item number and the owner are the line's identity (7A-i, self).
+    Field(
+        "line_key",
+        PLAIN,
+        "Item number in the affidavit",
+        required=True,
+        create_only=True,
+        identity=True,
+    ),
+    Field("owner_code", CODE, "Owner", required=True, list_name="owner", create_only=True),
+    Field("asset_kind_code", CODE, "Movable or immovable", list_name="asset_kind"),
+    Field("asset_type_code", CODE, "Type", list_name="asset_type"),
+    Field("amount_paise", PAISE, "Value (paise)"),
+    Field("description.en", TEXT, "Description"),
+    Field("is_subtotal", BOOL, "A subtotal (left out of the totals)"),
+)
+_LIABILITY_FIELDS = (
+    _LINE_PARENT,
+    Field(
+        "line_key",
+        PLAIN,
+        "Item number in the affidavit",
+        required=True,
+        create_only=True,
+        identity=True,
+    ),
+    Field("owner_code", CODE, "Owner", required=True, list_name="owner", create_only=True),
+    Field("liability_type_code", CODE, "Type", list_name="liability_type"),
+    Field("amount_paise", PAISE, "Amount (paise)"),
+    Field("description.en", TEXT, "Description"),
+)
+_CASE_DECLARED = (
+    _LINE_PARENT,
+    Field("case_number", PLAIN, "Case number", required=True, create_only=True),
+    Field("court.en", TEXT, "Court"),
+    Field("police_station.en", TEXT, "Police station"),
+    Field("sections", PLAIN, "Sections / offence"),
+    Field("declared_status_code", CODE, "Status when declared", list_name="case_status"),
+    Field("convicted", BOOL, "Convicted (as declared)"),
+    Field("sentence.en", TEXT, "Sentence (as declared)"),
+)
+# The court's own record of the case now, kept beside the declared status (never instead).
+_CASE_CHECK = (
+    Field("court_status_code", CODE, "Status now (court record)", list_name="case_status"),
+    Field("status_checked_on", DATE, "Checked on"),
+    Field("next_hearing_on", DATE, "Next hearing"),
+    Field("judgment_on", DATE, "Judgment on"),
+)
+
+for code, label, fields, search in (
+    ("affidavit_education", "Education (affidavit)", _EDUCATION_FIELDS, None),
+    ("affidavit_asset", "Asset (affidavit)", _ASSET_FIELDS, _line_search("affidavit_asset")),
+    (
+        "affidavit_liability",
+        "Liability (affidavit)",
+        _LIABILITY_FIELDS,
+        _line_search("affidavit_liability"),
+    ),
+    ("affidavit_case", "Criminal case (affidavit)", _CASE_DECLARED + _CASE_CHECK, None),
+):
+    register(
+        Kind(
+            code=code,
+            label=label,
+            can_create=True,
+            search_query=search or _text_search(code),
+            parents_query=f"SELECT affidavit_id FROM {code} WHERE id = %s",  # noqa: S608 - a literal kind code
+            fields=fields,
+            extra={
+                "document_types": (
+                    _declared(*(_CASE_DECLARED if code == "affidavit_case" else fields)),
+                    AFFIDAVIT_DOCUMENTS,
+                )
+            },
+        )
+    )

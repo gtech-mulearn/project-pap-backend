@@ -349,6 +349,7 @@ class Editor:
                 422, "rule_broken", "The record would break a rule.", {"fields": dict(broken)}
             )
         source = self.source(state, request.source)
+        self.check_document(kind, set(cleaned), source)
         self.creating_source = source
         record = creator(self, kind, cleaned, state, force_new)
         self.lock(record)
@@ -511,6 +512,7 @@ class Editor:
                 continue
             valid_from = self._valid_from(key, before, request)
             source = explicit or self.editorial_source(record, before)
+            self.check_document(kind, {key}, source)
             ref = self.ledger.correct(
                 record.entity_id,
                 record.state,
@@ -555,6 +557,28 @@ class Editor:
             ],
             "unchanged": unchanged,
         }
+
+    def check_document(self, kind: r.Kind, keys: set[str], source: SourceRow) -> None:
+        """Some facts stand only on one kind of document: what a candidate declared (assets,
+        criminal cases) only on their affidavit, never on news (rule 1 and the affidavit
+        rule). `document_types` names the fields and the record types they accept."""
+        wanted = kind.extra.get("document_types")
+        if not wanted:
+            return
+        fields, types = wanted
+        if not keys & set(fields):
+            return
+        found = self.ledger.fetchone(
+            "SELECT record_type_code FROM source_record WHERE id = %s", (source.id,)
+        )
+        if found is None or found[0] not in types:
+            raise EditError(
+                422,
+                "wrong_document",
+                f"{', '.join(sorted(keys & set(fields)))} can only be recorded from "
+                f"{' or '.join(types)}, not {found[0] if found else 'this source'}.",
+                {"accepted": list(types)},
+            )
 
     def add_aliases(self, record: Record, before: dict[str, Any], after: dict[str, Any]) -> None:
         """A corrected official number (a work's order number) is added as an alias, so a

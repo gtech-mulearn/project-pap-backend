@@ -23,7 +23,7 @@ from uuid import UUID
 
 from django.db.models import QuerySet
 
-from pap.api.common.facts import EntityFacts, published_facts
+from pap.api.common.facts import EntityFacts, live, published_facts
 from pap.api.elections.helpers import CandidateRow, ContestRow, contest_results, contest_rows
 from pap.db.models import (
     AffidavitAsset,
@@ -133,7 +133,7 @@ def declarations(rows: Sequence[AffidavitCurrent], with_lines: bool) -> list[Dec
     for name, model in line_models:
         by_affidavit: dict[UUID, list[tuple[UUID, str]]] = defaultdict(list)
         for line_id, affidavit_id, public_id in (
-            model.objects.filter(affidavit_id__in=ids)
+            live(model.objects.filter(affidavit_id__in=ids))
             .order_by("id__public_id")
             .values_list("id_id", "affidavit_id", "id__public_id")
         ):

@@ -560,6 +560,58 @@ class Projector:
             {k: v for k, v in refs.items() if v is not None},
         )
 
+    def affidavit(
+        self,
+        entity_id: UUID,
+        public_id: str,
+        state: str,
+        claims: dict[str, Shown],
+        kept: dict[str, Any],
+    ) -> None:
+        """affidavit_current: the candidacy from the identity row; the filing date, age,
+        occupation, name and declared case counts from the claims. The affidavit document
+        and the parents' names (written by the loader, never shown) are kept; an affidavit
+        added by an editor cites the document its filing date came from."""
+        candidacy_id = self.ledger.fetch_required(
+            "SELECT candidacy_id FROM affidavit WHERE id = %s", (entity_id,)
+        )[0]
+        source_id = kept.get("source_record_id")
+        if source_id is None and "filed_on" in claims:
+            source_id = claims["filed_on"].source_id
+        occupation, occupation_refs = text_map(claims, "occupation")
+        columns = (
+            "filed_on",
+            "age_at_filing",
+            "name_in_affidavit",
+            "declared_case_count",
+            "declared_conviction_count",
+        )
+        row: dict[str, Any] = {column: value(claims, column) for column in columns}
+        row["filed_on"] = as_date(row["filed_on"])
+        self.write(
+            "affidavit_current",
+            entity_id,
+            public_id,
+            state,
+            {
+                "candidacy_id": candidacy_id,
+                "source_record_id": source_id,
+                "father_name": _json_map(kept.get("father_name")) or None,
+                "mother_name": _json_map(kept.get("mother_name")) or None,
+                **row,
+                "occupation": occupation or None,
+            },
+            {
+                k: v
+                for k, v in {
+                    **{column: ref(claims, column) for column in columns},
+                    **occupation_refs,
+                    "highest_education_code": ref(claims, "highest_education_code"),
+                }.items()
+                if v is not None
+            },
+        )
+
     def _entity_of(self, public_id: Any) -> UUID | None:
         found = self.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (public_id,))
         return UUID(str(found[0])) if found else None
@@ -657,6 +709,11 @@ BUILDERS: dict[str, Target] = {
     },
     "promise": Target("promise_current", Projector.promise),
     "work": Target("work_current", Projector.work, WORK_COLUMNS),
+    "affidavit": Target(
+        "affidavit_current",
+        Projector.affidavit,
+        ("source_record_id", "father_name", "mother_name"),
+    ),
     "election": Target(
         "election_current",
         Projector.election,
