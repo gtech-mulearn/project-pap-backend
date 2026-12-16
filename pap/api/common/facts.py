@@ -28,8 +28,9 @@ from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 
-from pap.api.common.constants import PLATFORM, VERIFIED_EVENT
+from pap.api.common.constants import PLATFORM
 from pap.db.models import Claim, ClaimEvent, SourceCurrent, SourceRecord
+from pap.shared.constants import VERIFIED_EVENT
 
 
 def source_links(hashes: Iterable[str]) -> dict[str, str | None]:
