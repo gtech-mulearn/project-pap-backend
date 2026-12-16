@@ -48,6 +48,7 @@ from pap.ingest.collection.resolve import Ref, Resolver, name_key
 from pap.ingest.constants import CURRENCY, FUND_STAGE_FIELDS, SCHEMA_VERSION
 from pap.ingest.ledger import Ledger, SourceRow
 from pap.ingest.photos import PhotoFile, find_photo
+from pap.ingest.projector import Projector
 from pap.ingest.workbooks import SourceDef
 from pap.shared.constants import (
     CHECKER_ROLE,
@@ -57,7 +58,6 @@ from pap.shared.constants import (
     PLACE_LOK_SABHA,
     PLACE_WARD,
 )
-from pap.util import names
 from pap.util.emails import email_sha256
 
 Refs = dict[str, Any]
@@ -1547,41 +1547,8 @@ class CollectionImporter:
         return Done(entity_id, public_id)
 
     def person_projection(self, person_id: UUID, public_id: str) -> None:
-        """person_current from the latest name and gender claims, and the profile links."""
-        self.ledger.cursor.execute(
-            "SELECT DISTINCT ON (c.field_key) c.field_key, c.value, c.id, s.hash12 "
-            "FROM claim c LEFT JOIN source_current s ON s.entity_id = c.source_record_id "
-            "WHERE c.state_code = %s AND c.entity_id = %s "
-            "ORDER BY c.field_key, c.valid_from DESC, c.chain_seq DESC",
-            (self.state, person_id),
-        )
-        name: dict[str, str] = {}
-        refs: Refs = {}
-        gender = None
-        for field_key, raw, claim_id, hash12 in self.ledger.cursor.fetchall():
-            value = json.loads(raw) if isinstance(raw, str) else raw
-            ref = {"claim": str(claim_id), "source": hash12}
-            if field_key.startswith("name."):
-                name[field_key.split(".", 1)[1]] = value
-                refs[field_key.replace(".", "_")] = ref
-            elif field_key == "gender_code":
-                gender, refs["gender_code"] = value, ref
-        self.ledger.cursor.execute(
-            "SELECT l.link_kind_code, (SELECT value #>> '{}' FROM claim WHERE entity_id = l.id "
-            "AND field_key = 'url' ORDER BY chain_seq DESC LIMIT 1) FROM person_link l "
-            "WHERE l.person_id = %s ORDER BY l.link_kind_code, l.link_key",
-            (person_id,),
-        )
-        links = [{"kind": kind, "url": url} for kind, url in self.ledger.cursor.fetchall() if url]
-        columns: dict[str, Any] = {
-            "name": name,
-            "slug": text.slugify(name.get("en", "person")),
-            "search_key": names.search_key(name.get("en")),
-            "gender_code": gender,
-        }
-        if links:
-            columns["links"] = json.dumps(links)
-        self.project("person_current", person_id, public_id, self.state, columns, refs)
+        """person_current from the claims shown (the shared projector)."""
+        Projector(self.ledger).rebuild(person_id)
 
     # ------------------------------------------------------------ affidavits
 

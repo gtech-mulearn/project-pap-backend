@@ -117,6 +117,14 @@ DATABASES = with_importer(DATABASES)
 UPLOAD_DATABASE = env("PAP_UPLOAD_DATABASE", "importer")
 UPLOAD_ALLOWED_ORIGINS = env_list("PAP_UPLOAD_ALLOWED_ORIGINS", "*")
 
+# Staff edit API (/staff/v1/kinds, /staff/v1/records/...): correct, clear, withdraw and
+# restore records. No sign-in yet (owner decision, 16 Dec 2026), so it is OFF (503) unless
+# PAP_STAFF_EDITS_ENABLED is set; set it only on the dev server until sign-in exists. Writes
+# go through the same write-capable alias as uploads.
+STAFF_EDITS_ENABLED = env_bool("PAP_STAFF_EDITS_ENABLED", False)
+STAFF_EDIT_DATABASE = env("PAP_STAFF_EDIT_DATABASE", UPLOAD_DATABASE)
+STAFF_ALLOWED_ORIGINS = env_list("PAP_STAFF_ALLOWED_ORIGINS", ",".join(UPLOAD_ALLOWED_ORIGINS))
+
 
 class DisableMigrations(dict[str, None]):
     """Answer `None` (no migrations module) for every app label."""
@@ -150,7 +158,11 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
     "DEFAULT_AUTHENTICATION_CLASSES": [],
     "UNAUTHENTICATED_USER": None,
-    "DEFAULT_THROTTLE_RATES": {"reports": "10/hour", "uploads": "60/hour"},
+    "DEFAULT_THROTTLE_RATES": {
+        "reports": "10/hour",
+        "uploads": "60/hour",
+        "staff_edits": "600/hour",
+    },
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }
 

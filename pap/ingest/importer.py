@@ -11,7 +11,6 @@ Matching without a father's name is not possible (doc 8), so:
 
 from __future__ import annotations
 
-import json
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
@@ -41,6 +40,7 @@ from pap.ingest.constants import (
 )
 from pap.ingest.ledger import Ledger, SourceRow
 from pap.ingest.photos import PhotoFile, find_photo
+from pap.ingest.projector import Projector
 from pap.ingest.workbooks import (
     ELECTIONS,
     Batch,
@@ -63,7 +63,6 @@ from pap.shared.constants import (
     SOURCE_KIND_COMMUNITY_DATA,
     SOURCE_KIND_OFFICIAL_DOCUMENT,
 )
-from pap.util import names
 
 Refs = dict[str, Any]
 
@@ -306,40 +305,8 @@ class Importer:
     # ------------------------------------------------------------ people
 
     def person_projection(self, person_id: UUID, public_id: str) -> None:
-        """Rebuild person_current from the latest name and gender claims."""
-        self.ledger.cursor.execute(
-            "SELECT DISTINCT ON (c.field_key) c.field_key, c.value, c.id, s.hash12 "
-            "FROM claim c LEFT JOIN source_current s ON s.entity_id = c.source_record_id "
-            "WHERE c.state_code = %s AND c.entity_id = %s "
-            "ORDER BY c.field_key, c.valid_from DESC, c.chain_seq DESC",
-            (STATE, person_id),
-        )
-        name: dict[str, str] = {}
-        refs: Refs = {}
-        gender = None
-        for field_key, raw_value, claim_id, hash12 in self.ledger.cursor.fetchall():
-            # Django returns jsonb as text.
-            value = json.loads(raw_value) if isinstance(raw_value, str) else raw_value
-            ref = {"claim": str(claim_id), "source": hash12}
-            if field_key.startswith("name."):
-                name[field_key.split(".", 1)[1]] = value
-                refs[field_key.replace(".", "_")] = ref
-            elif field_key == "gender_code":
-                gender = value
-                refs["gender_code"] = ref
-        self.ledger.upsert_current(
-            "person_current",
-            person_id,
-            public_id,
-            STATE,
-            {
-                "name": name,
-                "slug": text.slugify(name.get("en", "person")),
-                "search_key": names.search_key(name.get("en")),
-                "gender_code": gender,
-            },
-            refs,
-        )
+        """person_current from the claims shown (the shared projector)."""
+        Projector(self.ledger).rebuild(person_id)
 
     def candidate_person(
         self, election: ElectionRef, candidate: Candidate, contest_public: str

@@ -30,7 +30,7 @@ from django.utils import timezone
 
 from pap.api.common.constants import PLATFORM
 from pap.db.models import Claim, ClaimEvent, SourceCurrent, SourceRecord
-from pap.shared.constants import VERIFIED_EVENT
+from pap.shared.constants import VERIFIED_EVENT, WITHDRAWN
 
 
 def source_links(hashes: Iterable[str]) -> dict[str, str | None]:
@@ -124,13 +124,39 @@ class EntityFacts:
     last_recorded_at: datetime | None = None
 
 
+def withdrawn_ids(entity_ids: Iterable[Any]) -> set[UUID]:
+    """The records among these that an editor withdrew (soft delete, pap/staff/edits.py).
+
+    Read from every claim of the `withdrawn` field, publishable or not: a withdrawal cited to
+    a link-only source still hides the record."""
+    ids = [i for i in entity_ids if i]
+    if not ids:
+        return set()
+    shown = (
+        Claim.objects.filter(entity_id__in=ids, field_key=WITHDRAWN)
+        .order_by("entity_id", "-valid_from", "-chain_seq")
+        .distinct("entity_id")
+        .values_list("entity_id", "value")
+    )
+    return {UUID(str(entity_id)) for entity_id, value in shown if _is_true(value)}
+
+
+def _is_true(value: Any) -> bool:
+    return value is True or value == "true"  # jsonb may come back as text
+
+
 def published_facts(entity_ids: Iterable[UUID]) -> dict[UUID, EntityFacts]:
     """The value of every field of the given records as of today.
 
     Rules (the old published_fact view): only publishable claims whose source record is
     publishable; valid today; the latest claim wins (valid_from, then ledger order).
+    A withdrawn record is left out (as if it had no published fields).
     """
     ids = list(entity_ids)
+    if not ids:
+        return {}
+    hidden = withdrawn_ids(ids)
+    ids = [i for i in ids if UUID(str(i)) not in hidden]
     if not ids:
         return {}
     today = timezone.localdate()
@@ -154,6 +180,8 @@ def published_facts(entity_ids: Iterable[UUID]) -> dict[UUID, EntityFacts]:
     note = interim_note()
     out: dict[UUID, EntityFacts] = {}
     for c in claims:
+        if c.field_key == WITHDRAWN:
+            continue  # bookkeeping, not a field of the record
         item = out.setdefault(c.entity_id, EntityFacts())
         item.facts[c.field_key] = c.value
         item.refs[c.field_key] = {

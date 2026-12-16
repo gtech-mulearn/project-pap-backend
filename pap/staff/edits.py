@@ -1,0 +1,770 @@
+"""Edit a record: correct fields, clear one, withdraw it (soft delete) or restore it.
+
+Nothing is overwritten (rule 7). Each changed field gets a new claim that supersedes the one
+shown, with the editor's reason; the old claim stays in the ledger and in the history. Every
+claim cites a source (rule 1): the one the request names, or, for an editorial fix that names
+none, the source of the claim it corrects (source kind `editorial`). A new claim is unverified,
+so the page shows `?` until a checker verifies it. Statuses and totals are not fields here,
+so no request can set one (rules 5 and 6).
+
+Display rule. A page shows, for each field, the claim with the latest valid_from and then the
+latest in ledger order. A correction therefore keeps the valid_from of the claim it corrects
+(so it wins), unless the request gives a later date (a new fact). A date earlier than the
+value shown is refused: the new value would not show.
+
+The projection row (`*_current`) is rebuilt from the claims (pap/ingest/projector.py), and
+the record is queued for a page refresh (publish_outbox).
+
+The service runs inside the caller's transaction; pap/staff/records.py opens it, locks the
+record and rolls back for a check (?check=1).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any
+from uuid import UUID
+
+from django.utils import timezone
+
+from pap.ingest import text
+from pap.ingest.ledger import Ledger, SourceRow
+from pap.ingest.projector import Projector, Shown, is_withdrawn, shown_claims
+from pap.ingest.workbooks import SourceDef
+from pap.shared.constants import WITHDRAWN
+from pap.staff import checks
+from pap.staff import registry as r
+from pap.staff.actor import STAFF_CONSOLE
+
+SOURCE_KINDS = ("official_api", "official_document", "community_data", "observation", "editorial")
+EDITORIAL = "editorial"
+MAX_REASON = 1000
+MAX_LISTED = 50
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+BODY_KEYS = {"values", "reason", "source", "valid_from", "expected", "machine_translated"}
+
+
+class EditError(Exception):
+    """A refused request: the HTTP status, a short code, a plain message and details."""
+
+    def __init__(
+        self, status: int, code: str, message: str, details: dict[str, Any] | None = None
+    ) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+        self.details = details
+
+
+def bad(message: str, details: dict[str, Any] | None = None) -> EditError:
+    return EditError(400, "bad_request", message, details)
+
+
+@dataclass(frozen=True)
+class Record:
+    entity_id: UUID
+    public_id: str
+    kind: r.Kind
+    state: str
+    redirected_from: str | None = None
+
+
+@dataclass
+class Request:
+    """A write request's common parts, checked."""
+
+    reason: dict[str, str]
+    source: dict[str, Any] | None = None
+    valid_from: date | None = None
+    expected: dict[str, str] = field(default_factory=dict)
+    machine_translated: frozenset[str] = frozenset()
+
+
+def _today() -> date:
+    return timezone.localdate()
+
+
+def _as_dict(value: Any, what: str) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise bad(f"`{what}` must be an object")
+    return value
+
+
+def parse_request(body: Any, allowed: set[str] = BODY_KEYS) -> Request:
+    """The reason, source, date and expected claims every write carries."""
+    if not isinstance(body, dict):
+        raise bad("send a JSON object")
+    unknown = sorted(set(body) - allowed)
+    if unknown:
+        raise bad(f"unknown keys: {', '.join(unknown)}", {"allowed": sorted(allowed)})
+    reason = body.get("reason")
+    if not isinstance(reason, str) or len(checks.tidy(reason)) < 3:
+        raise bad("give a `reason` (a sentence saying why this changes)")
+    reason = checks.tidy(reason)
+    if len(reason) > MAX_REASON:
+        raise bad(f"`reason` is longer than {MAX_REASON} characters")
+    if problem := text.personal_data_error(reason):
+        raise bad(f"`reason` {problem}")
+    valid_from = None
+    if body.get("valid_from") is not None:
+        checked, problem = checks.check(
+            r.Field("valid_from", r.DATE, "Valid from"), body["valid_from"]
+        )
+        if problem:
+            raise bad(f"`valid_from` {problem}")
+        valid_from = date.fromisoformat(checked)
+        if valid_from > _today():
+            raise bad("`valid_from` is in the future")
+    expected = _as_dict(body.get("expected"), "expected")
+    if any(not isinstance(v, str) for v in expected.values()):
+        raise bad("`expected` maps a field to the claim ID shown for it")
+    machine = body.get("machine_translated") or []
+    if not isinstance(machine, list) or any(not isinstance(k, str) for k in machine):
+        raise bad("`machine_translated` is a list of field keys")
+    source = body.get("source")
+    if source is not None and not isinstance(source, dict):
+        raise bad("`source` must be an object")
+    return Request({"en": reason}, source, valid_from, dict(expected), frozenset(machine))
+
+
+class Editor:
+    """Edits within one transaction, recorded as the acting staff account."""
+
+    def __init__(self, cursor: Any, raw_connection: Any, actor: str = STAFF_CONSOLE) -> None:
+        self.ledger = Ledger(cursor, raw_connection)
+        try:
+            self.ledger.act_as(actor)
+        except RuntimeError as exc:
+            raise EditError(503, "not_set_up", f"Edits are not set up here: {exc}.") from exc
+        self.projector = Projector(self.ledger)
+        self._known_codes: dict[tuple[str, str], set[str]] = {}
+
+    # ------------------------------------------------------------ finding records
+
+    def find(self, ref: str) -> Record:
+        """A record by its public ID or entity UUID; a merged person leads to the kept one."""
+        ref = ref.strip()
+        column = "id" if _UUID.fullmatch(ref) else "public_id"
+        row = self.ledger.fetchone(
+            f"SELECT id, public_id, entity_type_code, state_code FROM entity WHERE {column} = %s",  # noqa: S608 - column is one of two names
+            (ref,),
+        )
+        if row is None:
+            raise EditError(404, "not_found", f"No record has the ID {ref!r}.")
+        redirected_from = None
+        target = self.ledger.fetchone(
+            "SELECT e.id, e.public_id, e.entity_type_code, e.state_code FROM person_redirect p "
+            "JOIN entity e ON e.id = p.target_person_id WHERE p.retired_person_id = %s",
+            (row[0],),
+        )
+        if target is not None:
+            redirected_from, row = row[1], target
+        kind = r.kind_of(row[2])
+        if kind is None:
+            raise EditError(
+                422, "not_editable", f"Records of kind {row[2]!r} cannot be edited here yet."
+            )
+        return Record(UUID(str(row[0])), row[1], kind, row[3], redirected_from)
+
+    def lock(self, record: Record) -> None:
+        """One edit of a record at a time (held until the transaction ends)."""
+        self.ledger.cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(record.entity_id),)
+        )
+
+    def claims(self, record: Record) -> dict[str, Shown]:
+        return shown_claims(self.ledger, record.entity_id, record.state)
+
+    # ------------------------------------------------------------ reading
+
+    def describe(self, record: Record) -> dict[str, Any]:
+        """Every field: the value shown and its claim, then the full history of the field."""
+        shown = self.claims(record)
+        verified = self._verified([s.claim_id for s in shown.values()])
+        history = self._history(record)
+        fields = []
+        for f in record.kind.fields:
+            current = shown.get(f.key)
+            fields.append(
+                {
+                    **f.describe(),
+                    "shown": self._shown(current, verified) if current else None,
+                    "history": history.get(f.key, []),
+                }
+            )
+        return {
+            "id": record.public_id,
+            "kind": record.kind.code,
+            "redirected_from": record.redirected_from,
+            "withdrawn": is_withdrawn(shown),
+            "withdrawal_history": history.get(WITHDRAWN, []),
+            "fields": fields,
+        }
+
+    def _shown(self, s: Shown, verified: set[str]) -> dict[str, Any]:
+        return {
+            "value": s.value,
+            "claim_id": str(s.claim_id),
+            "valid_from": s.valid_from.isoformat(),
+            "source": s.hash12,
+            "source_kind": s.source_kind,
+            "verified": str(s.claim_id) in verified,
+        }
+
+    def _verified(self, claim_ids: list[UUID]) -> set[str]:
+        if not claim_ids:
+            return set()
+        self.ledger.cursor.execute(
+            "SELECT claim_id FROM claim_event WHERE event_type_code = 'verified' "
+            "AND claim_id = ANY(%s)",
+            ([str(i) for i in claim_ids],),
+        )
+        return {str(row[0]) for row in self.ledger.cursor.fetchall()}
+
+    def _history(self, record: Record) -> dict[str, list[dict[str, Any]]]:
+        self.ledger.cursor.execute(
+            "SELECT c.field_key, c.id, c.value, c.valid_from, c.chain_seq, s.hash12, "
+            "c.source_kind_code, c.supersession_reason, c.created_at, u.service_key "
+            "FROM claim c LEFT JOIN source_current s ON s.entity_id = c.source_record_id "
+            'LEFT JOIN "user" u ON u.id = c.created_by '
+            "WHERE c.state_code = %s AND c.entity_id = %s ORDER BY c.field_key, c.chain_seq DESC",
+            (record.state, record.entity_id),
+        )
+        out: dict[str, list[dict[str, Any]]] = {}
+        for (
+            key,
+            cid,
+            value,
+            vf,
+            seq,
+            hash12,
+            kind,
+            why,
+            at,
+            service,
+        ) in self.ledger.cursor.fetchall():
+            out.setdefault(key, []).append(
+                {
+                    "claim_id": str(cid),
+                    "value": _json(value),
+                    "valid_from": vf.isoformat(),
+                    "chain_seq": int(seq),
+                    "source": hash12,
+                    "source_kind": kind,
+                    "reason": _json(why),
+                    "recorded_at": at.isoformat(),
+                    # A service name, or "staff" for a person (staff names stay private).
+                    "recorded_by": service or "staff",
+                }
+            )
+        return out
+
+    def search(self, kind: r.Kind, query: str, limit: int = MAX_LISTED) -> list[dict[str, Any]]:
+        """Records of a kind whose title (the value shown) contains the query."""
+        if not kind.title_field:
+            return []
+        pattern = "%" + re.sub(r"([%_\\])", r"\\\1", query.strip()) + "%"
+        self.ledger.cursor.execute(
+            "WITH shown AS (SELECT DISTINCT ON (c.entity_id) c.entity_id, c.value #>> '{}' "
+            "AS title FROM claim c JOIN entity e ON e.id = c.entity_id "
+            "WHERE e.entity_type_code = %s AND c.field_key = %s "
+            "ORDER BY c.entity_id, c.valid_from DESC, c.chain_seq DESC) "
+            "SELECT e.public_id, s.title, e.id FROM shown s JOIN entity e ON e.id = s.entity_id "
+            "WHERE s.title ILIKE %s ORDER BY s.title, e.public_id LIMIT %s",
+            (kind.code, kind.title_field, pattern, limit),
+        )
+        found = self.ledger.cursor.fetchall()
+        hidden = self._withdrawn_among([UUID(str(row[2])) for row in found])
+        return [
+            {"id": public_id, "title": title, "withdrawn": UUID(str(eid)) in hidden}
+            for public_id, title, eid in found
+        ]
+
+    def _withdrawn_among(self, entity_ids: list[UUID]) -> set[UUID]:
+        if not entity_ids:
+            return set()
+        self.ledger.cursor.execute(
+            "SELECT DISTINCT ON (entity_id) entity_id, value FROM claim "
+            "WHERE field_key = %s AND entity_id = ANY(%s) "
+            "ORDER BY entity_id, valid_from DESC, chain_seq DESC",
+            (WITHDRAWN, [str(i) for i in entity_ids]),
+        )
+        return {UUID(str(e)) for e, v in self.ledger.cursor.fetchall() if _json(v) is True}
+
+    # ------------------------------------------------------------ correcting fields
+
+    def patch(self, record: Record, body: Any, *, full: bool = False) -> dict[str, Any]:
+        """Correct the fields in body["values"]. `full` (PUT) needs every editable field."""
+        request = parse_request(body)
+        values = _as_dict(body.get("values"), "values")
+        if not values:
+            raise bad("give the fields to change in `values`")
+        return self.apply(record, values, request, full=full)
+
+    def clear(self, record: Record, field_key: str, body: Any) -> dict[str, Any]:
+        request = parse_request(body or {}, BODY_KEYS - {"values", "machine_translated"})
+        return self.apply(record, {field_key: None}, request)
+
+    def apply(
+        self, record: Record, values: dict[str, Any], request: Request, *, full: bool = False
+    ) -> dict[str, Any]:
+        kind = record.kind
+        names = {f.key for f in kind.fields}
+        unknown = sorted(set(values) - names)
+        if unknown:
+            raise EditError(
+                422 if WITHDRAWN in unknown else 400,
+                "unknown_field",
+                f"{kind.label} has no editable field {', '.join(map(repr, unknown))}"
+                + (" (use DELETE to withdraw a record)" if WITHDRAWN in unknown else ""),
+                {"editable": sorted(names)},
+            )
+        if full:
+            missing = sorted(names - set(values))
+            if missing:
+                raise bad(
+                    "PUT sets every editable field; these are missing (send null to clear one, "
+                    "or use PATCH): " + ", ".join(missing),
+                    {"missing": missing},
+                )
+        not_machine = sorted(request.machine_translated - names)
+        if not_machine:
+            raise bad(f"`machine_translated` names unknown fields: {', '.join(not_machine)}")
+        shown = self.claims(record)
+        if is_withdrawn(shown):
+            raise EditError(
+                409, "withdrawn", "This record is withdrawn; restore it before editing it."
+            )
+
+        # 1. Check every value (all problems at once).
+        cleaned: dict[str, Any] = {}
+        problems: dict[str, str] = {}
+        for key, raw in values.items():
+            f = kind.field(key)
+            if f is None:  # unknown keys were refused above
+                continue
+            if raw is None:
+                if f.required:
+                    problems[key] = "is required and cannot be cleared"
+                cleaned[key] = None
+                continue
+            value, problem = checks.check(f, raw, self._codes_in_use(kind, f))
+            if problem is None and f.type == r.REF:
+                value, problem = self._reference(f, value)
+            if problem:
+                problems[key] = problem
+            else:
+                cleaned[key] = value
+        if problems:
+            raise bad("Some values were refused.", {"fields": problems})
+
+        # 2. Rules over the record as it would be.
+        after = {k: s.value for k, s in shown.items()} | cleaned
+        broken = [p for rule in kind.rules for p in rule(after)]
+        broken += self.record_rules(record, after)
+        if broken:
+            raise EditError(
+                422, "rule_broken", "The record would break a rule.", {"fields": dict(broken)}
+            )
+
+        # 3. Stale edits: the claim the editor saw must still be the one shown.
+        stale = {
+            key: str(shown[key].claim_id) if key in shown else None
+            for key, seen in request.expected.items()
+            if key in cleaned and (str(shown[key].claim_id) if key in shown else None) != seen
+        }
+        if stale:
+            raise EditError(
+                409,
+                "changed_meanwhile",
+                "These fields changed since you opened the record; reload and try again.",
+                {"shown_now": stale},
+            )
+
+        # 4. Write one claim per changed field.
+        explicit = self.source(record, request.source) if request.source else None
+        changed, unchanged = [], []
+        for key, new in cleaned.items():
+            before = shown.get(key)
+            if _same(before, new, explicit):
+                unchanged.append(key)
+                continue
+            if new is None and (before is None or before.value is None):
+                unchanged.append(key)
+                continue
+            valid_from = self._valid_from(key, before, request)
+            source = explicit or self.editorial_source(record, before)
+            ref = self.ledger.correct(
+                record.entity_id,
+                record.state,
+                key,
+                new,
+                valid_from,
+                source,
+                self._locator(request),
+                request.reason,
+                machine_translated=key in request.machine_translated,
+            )
+            changed.append((key, before, new, ref["claim"], valid_from, source))
+
+        if changed:
+            self.after_change(record)
+            now = self.claims(record)
+            for key, *_rest, claim_id, _vf, _src in changed:
+                if key in now and str(now[key].claim_id) != claim_id:
+                    raise EditError(  # cannot happen when _valid_from holds; never store it
+                        409, "not_shown", f"The new value of {key} would not be shown."
+                    )
+        return {
+            "id": record.public_id,
+            "kind": kind.code,
+            "changed": [
+                {
+                    "field": key,
+                    "before": None
+                    if b is None
+                    else {"value": b.value, "claim_id": str(b.claim_id)},
+                    "after": {
+                        "value": new,
+                        "claim_id": claim_id,
+                        "valid_from": vf.isoformat(),
+                        "source": src.hash12 or None,
+                        "source_kind": src.kind,
+                        "verified": False,
+                    },
+                }
+                for key, b, new, claim_id, vf, src in changed
+            ],
+            "unchanged": unchanged,
+        }
+
+    def record_rules(self, record: Record, after: dict[str, Any]) -> list[tuple[str, str]]:
+        """Rules that need the database (one sitting holder per seat, and so on). Kinds add
+        theirs in later phases; none for the kinds registered so far."""
+        return []
+
+    def _valid_from(self, key: str, before: Shown | None, request: Request) -> date:
+        if request.valid_from is None:
+            return before.valid_from if before else _today()
+        if before and request.valid_from < before.valid_from:
+            raise EditError(
+                422,
+                "dated_too_early",
+                f"{key} shows a value dated {before.valid_from.isoformat()}; a new value dated "
+                f"{request.valid_from.isoformat()} would not show. Leave out `valid_from` to "
+                "correct that value, or give a date on or after it.",
+            )
+        return request.valid_from
+
+    def _locator(self, request: Request) -> dict[str, Any]:
+        locator: dict[str, Any] = {"via": "staff_console"}
+        page = (request.source or {}).get("page")
+        if isinstance(page, int) and not isinstance(page, bool) and page > 0:
+            locator["page"] = page
+        return locator
+
+    def _codes_in_use(self, kind: r.Kind, f: r.Field) -> set[str]:
+        if f.type != r.CODE:
+            return set()
+        key = (kind.code, f.key)
+        if key not in self._known_codes:
+            self.ledger.cursor.execute(
+                "SELECT DISTINCT c.value #>> '{}' FROM claim c "
+                "JOIN entity e ON e.id = c.entity_id WHERE e.entity_type_code = %s "
+                "AND c.field_key = %s AND jsonb_typeof(c.value) = 'string'",
+                (kind.code, f.key),
+            )
+            self._known_codes[key] = {row[0] for row in self.ledger.cursor.fetchall()}
+        return self._known_codes[key]
+
+    def _reference(self, f: r.Field, value: str) -> tuple[Any, str | None]:
+        """The public ID of the record a REF names: it exists, is of an allowed kind, is not
+        withdrawn, and a merged person is replaced by the person kept."""
+        try:
+            target = self.find_any(value)
+        except EditError as exc:
+            return None, exc.message
+        if target[2] not in f.targets:
+            return None, f"{value!r} is a {target[2]}, not a {' or '.join(f.targets)}"
+        if target[0] in self._withdrawn_among([target[0]]):
+            return None, f"{target[1]!r} is withdrawn"
+        return target[1], None
+
+    def find_any(self, ref: str) -> tuple[UUID, str, str, str]:
+        """(entity id, public id, kind, state) of any record, following person merges."""
+        column = "id" if _UUID.fullmatch(ref) else "public_id"
+        row = self.ledger.fetchone(
+            f"SELECT id, public_id, entity_type_code, state_code FROM entity WHERE {column} = %s",  # noqa: S608 - column is one of two names
+            (ref,),
+        )
+        if row is None:
+            raise EditError(404, "not_found", f"No record has the ID {ref!r}.")
+        target = self.ledger.fetchone(
+            "SELECT e.id, e.public_id, e.entity_type_code, e.state_code FROM person_redirect p "
+            "JOIN entity e ON e.id = p.target_person_id WHERE p.retired_person_id = %s",
+            (row[0],),
+        )
+        row = target or row
+        return UUID(str(row[0])), row[1], row[2], row[3]
+
+    # ------------------------------------------------------------ sources
+
+    def source(self, record: Record, given: dict[str, Any]) -> SourceRow:
+        """The source a request names: an existing source record, or a new web link."""
+        kind = given.get("kind", "official_document")
+        if kind not in SOURCE_KINDS:
+            raise bad(f"`source.kind` is one of: {', '.join(SOURCE_KINDS)}")
+        if given.get("id"):
+            ref = str(given["id"]).strip()
+            row = self.ledger.fetchone(
+                "SELECT c.entity_id, c.state_code, c.hash12, r.publishable FROM source_current c "
+                "JOIN source_record r ON r.id = c.entity_id AND r.state_code = c.state_code "
+                "WHERE c.hash12 = %s OR c.public_id = %s OR c.entity_id::text = %s LIMIT 2",
+                (ref, ref, ref),
+            )
+            if row is None:
+                raise bad(f"no source record has the ID {ref!r}")
+            return SourceRow(UUID(str(row[0])), row[1], row[2] or "", kind, bool(row[3]))
+        url, title = given.get("url"), given.get("title")
+        if not isinstance(url, str) or not isinstance(title, str) or not given.get("publisher"):
+            raise bad(
+                '`source` is either {"id": <source ID>} or a web link with `url`, `title` '
+                "and `publisher` (optional: `document_on`, `record_type`, `kind`, "
+                "`link_only`, `page`)"
+            )
+        link, problem = checks.check(r.Field("url", r.URL, "Link"), url)
+        if problem:
+            raise bad(f"`source.url` {problem}")
+        document_on = None
+        if given.get("document_on") is not None:
+            checked, problem = checks.check(
+                r.Field("document_on", r.DATE, "Date"), given["document_on"]
+            )
+            if problem:
+                raise bad(f"`source.document_on` {problem}")
+            document_on = date.fromisoformat(checked)
+        record_type = given.get("record_type", "web_page")
+        types = checks.allowed_codes(
+            r.Field("record_type", r.CODE, "Type", list_name="document_type")
+        )
+        if record_type not in types:
+            raise bad(f"`source.record_type` is one of: {', '.join(sorted(types))}")
+        for name in ("title", "publisher"):
+            if problem := text.personal_data_error(given[name]):
+                raise bad(f"`source.{name}` {problem}")
+        return self.ledger.source(
+            SourceDef(
+                key="staff",
+                title=checks.tidy(title),
+                publisher=checks.tidy(str(given["publisher"])),
+                url=link,
+                record_type_code=record_type,
+                document_on=document_on,
+                source_kind_code=kind,
+                publishable=not bool(given.get("link_only")),
+            ),
+            record.state,
+        )
+
+    def editorial_source(self, record: Record, before: Shown | None) -> SourceRow:
+        """An editorial fix cites the source of the value it corrects, or failing that the
+        source of the record's latest claim. A record with no claims needs a source."""
+        if before is not None:
+            source_id = before.source_id
+        else:
+            row = self.ledger.fetchone(
+                "SELECT source_record_id FROM claim WHERE state_code = %s AND entity_id = %s "
+                "ORDER BY created_at DESC, chain_seq DESC LIMIT 1",
+                (record.state, record.entity_id),
+            )
+            if row is None:
+                raise bad("this record cites no source yet: name one in `source`")
+            source_id = UUID(str(row[0]))
+        row = self.ledger.fetch_required(
+            "SELECT r.id, r.state_code, coalesce(c.hash12, ''), r.publishable FROM source_record r "
+            "LEFT JOIN source_current c ON c.entity_id = r.id WHERE r.id = %s",
+            (source_id,),
+        )
+        return SourceRow(UUID(str(row[0])), row[1], row[2], EDITORIAL, bool(row[3]))
+
+    # ------------------------------------------------------------ withdraw and restore
+
+    def withdraw(self, record: Record, body: Any) -> dict[str, Any]:
+        """Soft delete: a `withdrawn` claim with the reason. Refused while other records name
+        this one; its own children (identity-linked, e.g. a work's money events) are withdrawn
+        with it only when the request says cascade=true."""
+        body = body or {}
+        cascade = body.get("cascade", False) if isinstance(body, dict) else False
+        if not isinstance(cascade, bool):
+            raise bad("`cascade` is true or false")
+        request = parse_request(
+            {k: v for k, v in body.items() if k != "cascade"} if isinstance(body, dict) else body,
+            {"reason", "source"},
+        )
+        if is_withdrawn(self.claims(record)):
+            return {"id": record.public_id, "withdrawn": True, "changed": False, "also": []}
+        family = self.family(record)
+        if family and not cascade:
+            raise EditError(
+                409,
+                "has_children",
+                f"{len(family)} record(s) belong to this one. Withdraw them first, or send "
+                "cascade=true to withdraw them in the same request with the same reason.",
+                {"children": [c.public_id for c in family][:MAX_LISTED]},
+            )
+        leaving = {record.public_id, *(c.public_id for c in family)}
+        pointing = [
+            p for each in (record, *family) for p in self.referring(each) if p["id"] not in leaving
+        ]
+        if pointing:
+            raise EditError(
+                409,
+                "still_named",
+                f"{len(pointing)} record(s) name this one; change them first.",
+                {"named_by": pointing[:MAX_LISTED]},
+            )
+        explicit = self.source(record, request.source) if request.source else None
+        for each in (*family, record):
+            self.lock(each)
+            self.ledger.correct(
+                each.entity_id,
+                each.state,
+                WITHDRAWN,
+                True,
+                _today(),
+                explicit or self.editorial_source(each, None),
+                self._locator(request),
+                request.reason,
+            )
+            self.after_change(each)
+        return {
+            "id": record.public_id,
+            "withdrawn": True,
+            "changed": True,
+            "also": [c.public_id for c in family],
+        }
+
+    def family(self, record: Record, seen: set[UUID] | None = None) -> list[Record]:
+        """The live records attached to this one, and theirs, children first."""
+        seen = seen if seen is not None else {record.entity_id}
+        out: list[Record] = []
+        for child_id, public_id, kind_code, state in self.children(record):
+            if child_id in seen:
+                continue
+            seen.add(child_id)
+            kind = r.kind_of(kind_code) or r.Kind(kind_code, kind_code, ())
+            child = Record(child_id, public_id, kind, state)
+            out += [*self.family(child, seen), child]
+        return out
+
+    def restore(self, record: Record, body: Any) -> dict[str, Any]:
+        request = parse_request(body or {}, {"reason", "source"})
+        shown = self.claims(record)
+        if not is_withdrawn(shown):
+            return {"id": record.public_id, "withdrawn": False, "changed": False}
+        parents = self.withdrawn_parents(record)
+        if parents:
+            raise EditError(
+                409,
+                "parent_withdrawn",
+                "This record belongs to a withdrawn record; restore that first.",
+                {"withdrawn_parents": parents},
+            )
+        source = (
+            self.source(record, request.source)
+            if request.source
+            else self.editorial_source(record, shown[WITHDRAWN])
+        )
+        self.ledger.correct(
+            record.entity_id,
+            record.state,
+            WITHDRAWN,
+            False,
+            max(_today(), shown[WITHDRAWN].valid_from),
+            source,
+            self._locator(request),
+            request.reason,
+        )
+        self.after_change(record)
+        return {"id": record.public_id, "withdrawn": False, "changed": True}
+
+    def referring(self, record: Record) -> list[dict[str, str]]:
+        """Live records whose value shown for some field is this record's public ID."""
+        self.ledger.cursor.execute(
+            "WITH named AS (SELECT DISTINCT entity_id, field_key FROM claim "
+            "WHERE value = to_jsonb(%s::text)), "
+            "shown AS (SELECT DISTINCT ON (c.entity_id, c.field_key) c.entity_id, c.field_key, "
+            "c.value FROM claim c JOIN named n USING (entity_id, field_key) "
+            "ORDER BY c.entity_id, c.field_key, c.valid_from DESC, c.chain_seq DESC) "
+            "SELECT e.id, e.public_id, e.entity_type_code, s.field_key FROM shown s "
+            "JOIN entity e ON e.id = s.entity_id WHERE s.value = to_jsonb(%s::text) "
+            "ORDER BY e.public_id",
+            (record.public_id, record.public_id),
+        )
+        found = self.ledger.cursor.fetchall()
+        hidden = self._withdrawn_among([UUID(str(row[0])) for row in found])
+        return [
+            {"id": public_id, "kind": kind, "field": key}
+            for eid, public_id, kind, key in found
+            if UUID(str(eid)) not in hidden
+        ]
+
+    def children(self, record: Record) -> list[tuple[UUID, str, str, str]]:
+        """Live records attached to this one through an identity column."""
+        out: list[tuple[UUID, str, str, str]] = []
+        for dependent in record.kind.dependents:
+            self.ledger.cursor.execute(
+                "SELECT e.id, e.public_id, e.entity_type_code, e.state_code FROM entity e "  # noqa: S608 - SQL from the registry, not from a request
+                f"WHERE e.id IN ({dependent.query}) ORDER BY e.public_id",
+                (record.entity_id,),
+            )
+            out += [(UUID(str(a)), b, c, d) for a, b, c, d in self.ledger.cursor.fetchall()]
+        hidden = self._withdrawn_among([c[0] for c in out])
+        return [c for c in out if c[0] not in hidden]
+
+    def withdrawn_parents(self, record: Record) -> list[str]:
+        if not record.kind.parents_query:
+            return []
+        self.ledger.cursor.execute(
+            "SELECT e.id, e.public_id FROM entity e "  # noqa: S608 - SQL from the registry
+            f"WHERE e.id IN ({record.kind.parents_query})",
+            (record.entity_id,),
+        )
+        rows = self.ledger.cursor.fetchall()
+        hidden = self._withdrawn_among([UUID(str(row[0])) for row in rows])
+        return [public_id for eid, public_id in rows if UUID(str(eid)) in hidden]
+
+    # ------------------------------------------------------------ after a change
+
+    def after_change(self, record: Record) -> None:
+        """Rebuild the projection row and queue the record's pages for a refresh."""
+        self.projector.rebuild(record.entity_id)
+        self.ledger.cursor.execute(
+            "INSERT INTO publish_outbox (event_key, entity_id, action_code) "
+            "VALUES (%s, %s, 'refresh') ON CONFLICT DO NOTHING",
+            (f"staff:{timezone.now().isoformat()}", record.entity_id),
+        )
+
+
+def _same(before: Shown | None, new: Any, explicit: SourceRow | None) -> bool:
+    """Nothing to write: the value shown already is this one, from this source (or the
+    request names no source)."""
+    if before is None or before.value != new or new is None:
+        return False
+    return explicit is None or explicit.id == before.source_id
+
+
+def _json(value: Any) -> Any:
+    """jsonb as Python (Django's cursor may return it as text)."""
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    return value
