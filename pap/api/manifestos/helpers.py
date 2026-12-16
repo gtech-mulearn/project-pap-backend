@@ -15,7 +15,7 @@ from uuid import UUID
 
 from django.db.models import Q, QuerySet
 
-from pap.api.common.facts import EntityFacts, published_facts
+from pap.api.common.facts import EntityFacts, live, published_facts
 from pap.api.promises.helpers import PromiseRow, issuer_labels, promise_queryset, promise_rows
 from pap.db.models import ElectionCurrent, Entity, Manifesto, PlaceCurrent, PromisePlace, Topic
 from pap.util.response import not_found
@@ -47,7 +47,7 @@ class ManifestoRow:
 
 
 def manifesto_queryset() -> QuerySet[Manifesto]:
-    return Manifesto.objects.select_related("id")
+    return live(Manifesto.objects.all()).select_related("id")
 
 
 def filter_manifestos(
@@ -65,7 +65,7 @@ def filter_manifestos(
     if place_ids is not None:
         ids = list(place_ids)
         with_promise = promise_queryset().filter(
-            entity_id__in=PromisePlace.objects.filter(place_id__in=ids).values("promise_id")
+            entity_id__in=live(PromisePlace.objects.filter(place_id__in=ids)).values("promise_id")
         )
         rows = rows.filter(
             Q(scope_place_id__in=ids) | Q(id_id__in=with_promise.values("manifesto_id"))

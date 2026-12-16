@@ -1,0 +1,215 @@
+"""The staff edit API (/staff/v1/). Not part of the public read-only API.
+
+    GET    kinds                               every editable kind and its fields (form schema)
+    GET    kinds/{kind}/records?q=             find records of a kind by the value shown
+    GET    records/{id}                        every field: value shown, claim, verified, history
+    PATCH  records/{id}                        correct some fields
+    PUT    records/{id}                        set every editable field (none may be missing)
+    DELETE records/{id}                        withdraw (soft delete), with a reason
+    POST   kinds/{kind}/records                add a record (with a source; people are checked
+                                               against others of the same name)
+    POST   records/{id}/restore                undo a withdrawal
+    DELETE records/{id}/fields/{field}         clear one value
+
+{id} is the record's public ID (URL-encoded: it holds "/" and "#") or its entity UUID.
+
+A write's JSON body: `reason` (required), `values` (PATCH, PUT), and optionally `source`
+(an existing source `{"id": ...}` or a web link `{"url", "title", "publisher", ...}`; without
+one an editorial fix cites the source of the value it corrects), `valid_from`, `expected`
+(field -> the claim ID the editor saw; 409 if it changed meanwhile), `machine_translated`
+(fields whose text is machine translated) and, for DELETE, `cascade`.
+
+Add ?check=1 to any write to see the before/after it would make without saving anything.
+
+Answers: 200 with what changed; 400 a value or request refused (with every problem); 404 no
+such record; 409 changed meanwhile, still named by other records, or withdrawn; 422 a field
+that cannot be edited or a broken rule; 429 too many writes; 503 edits are off here.
+
+No sign-in yet (pap/staff/actor.py): every write is recorded as the staff console account,
+and the API is off unless STAFF_EDITS_ENABLED (dev server only).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from typing import Any
+from urllib.parse import unquote
+
+from django.conf import settings
+from django.db import DatabaseError, IntegrityError, connections, transaction
+from rest_framework.request import Request
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from pap.api.reports.throttles import ReportRateThrottle
+from pap.staff import registry as r
+from pap.staff.actor import actor
+from pap.staff.edits import EditError, Editor
+from pap.util.constants import NO_STORE
+from pap.util.response import ApiError, unavailable
+
+log = logging.getLogger(__name__)
+
+WRITE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+
+
+class EditRateThrottle(ReportRateThrottle):
+    """One bucket per connection; only writes count."""
+
+    scope = "staff_edits"
+
+    def allow_request(self, request: Any, view: Any) -> bool:
+        if request.method not in WRITE_METHODS:
+            return True
+        return bool(super(ReportRateThrottle, self).allow_request(request, view))
+
+
+def _alias() -> str:
+    if not settings.STAFF_EDITS_ENABLED:
+        raise unavailable("Editing is switched off on this server.")
+    alias = settings.STAFF_EDIT_DATABASE
+    if alias not in settings.DATABASES:
+        raise unavailable("Editing is not set up on this server.")
+    return str(alias)
+
+
+def _checking(request: Request) -> bool:
+    return str(request.query_params.get("check", "")).lower() in {"1", "true", "yes"}
+
+
+class _StaffView(APIView):
+    throttle_classes = [EditRateThrottle]
+
+    def run(self, request: Request, work: Callable[[Editor], Any], *, write: bool) -> Any:
+        """Run `work` in one transaction on the write alias; roll back reads and checks."""
+        alias = _alias()
+        check = write and _checking(request)
+        connection = connections[alias]
+        try:
+            with transaction.atomic(using=alias):
+                with connection.cursor() as cursor:
+                    editor = Editor(cursor, connection.connection, actor(request))
+                    result = work(editor)
+                if check or not write:
+                    transaction.set_rollback(True, using=alias)
+        except EditError as exc:
+            raise ApiError(exc.status, exc.code, exc.message, exc.details) from exc
+        except IntegrityError as exc:  # two edits of one field crossed
+            log.warning("staff edit conflict", extra={"error": str(exc)[:200]})
+            raise ApiError(
+                409, "changed_meanwhile", "Another edit was saved at the same time; try again."
+            ) from exc
+        except DatabaseError as exc:
+            log.exception("staff edit failed")
+            raise ApiError(
+                500, "server_error", "The edit could not be saved; nothing was changed."
+            ) from exc
+        if write:
+            log.info(
+                "staff edit",
+                extra={"method": request.method, "path": request.path, "check": check},
+            )
+        if isinstance(result, dict) and write:
+            result = {**result, "check": check, "saved": not check}
+        return result
+
+    def finalize_response(
+        self, request: Request, response: Response, *args: Any, **kwargs: Any
+    ) -> Response:
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response["Cache-Control"] = NO_STORE
+        origin = request.headers.get("Origin")
+        allowed = settings.STAFF_ALLOWED_ORIGINS
+        if origin and ("*" in allowed or origin in allowed):
+            response["Access-Control-Allow-Origin"] = "*" if "*" in allowed else origin
+            response["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            response["Access-Control-Allow-Headers"] = "Content-Type"
+            response["Access-Control-Max-Age"] = "600"
+            if "*" not in allowed:
+                response["Vary"] = "Origin"
+        return response
+
+    def options(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        """CORS preflight: no body."""
+        return Response(status=204)
+
+
+def _ref(raw: str) -> str:
+    """The record ID from the URL (a client may encode it once or twice)."""
+    return unquote(raw)
+
+
+class KindsView(_StaffView):
+    def get(self, request: Request) -> Response:
+        _alias()
+        return Response({"kinds": [k.describe() for k in r.KINDS.values()]})
+
+
+class KindRecordsView(_StaffView):
+    def get(self, request: Request, kind: str) -> Response:
+        found = r.kind_of(kind)
+        if found is None:
+            raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
+        query = str(request.query_params.get("q", "")).strip()
+        if len(query) < 2:
+            raise ApiError(400, "bad_request", "Give at least two letters in `q`.")
+        rows = self.run(request, lambda e: e.search(found, query), write=False)
+        return Response({"kind": kind, "records": rows})
+
+    def post(self, request: Request, kind: str) -> Response:
+        found = r.kind_of(kind)
+        if found is None:
+            raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
+        result = self.run(request, lambda e: e.create(found, request.data), write=True)
+        return Response(result, status=200 if result.get("check") else 201)
+
+
+class RecordView(_StaffView):
+    def get(self, request: Request, ref: str) -> Response:
+        def work(e: Editor) -> Any:
+            return e.describe(e.find(_ref(ref)))
+
+        return Response(self.run(request, work, write=False))
+
+    def _edit(self, request: Request, ref: str, full: bool) -> Response:
+        def work(e: Editor) -> Any:
+            record = e.find(_ref(ref))
+            e.lock(record)
+            return e.patch(record, request.data, full=full)
+
+        return Response(self.run(request, work, write=True))
+
+    def patch(self, request: Request, ref: str) -> Response:
+        return self._edit(request, ref, full=False)
+
+    def put(self, request: Request, ref: str) -> Response:
+        return self._edit(request, ref, full=True)
+
+    def delete(self, request: Request, ref: str) -> Response:
+        def work(e: Editor) -> Any:
+            record = e.find(_ref(ref))
+            e.lock(record)
+            return e.withdraw(record, request.data)
+
+        return Response(self.run(request, work, write=True))
+
+
+class RestoreView(_StaffView):
+    def post(self, request: Request, ref: str) -> Response:
+        def work(e: Editor) -> Any:
+            record = e.find(_ref(ref))
+            e.lock(record)
+            return e.restore(record, request.data)
+
+        return Response(self.run(request, work, write=True))
+
+
+class FieldView(_StaffView):
+    def delete(self, request: Request, ref: str, field_key: str) -> Response:
+        def work(e: Editor) -> Any:
+            record = e.find(_ref(ref))
+            e.lock(record)
+            return e.clear(record, field_key, request.data)
+
+        return Response(self.run(request, work, write=True))

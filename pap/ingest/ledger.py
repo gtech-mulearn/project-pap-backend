@@ -330,6 +330,11 @@ class Ledger:
             "r.collected_at",
             (entity_id,),
         )
+        if self.fetchone("SELECT 1 FROM claim WHERE entity_id = %s LIMIT 1", (entity_id,)):
+            # An editor corrected (or withdrew) this source: the row shows the corrections.
+            from pap.ingest.projector import Projector  # the projector imports the ledger
+
+            Projector(self).rebuild(entity_id)
         return SourceRow(
             entity_id,
             state_code,
@@ -426,10 +431,86 @@ class Ledger:
             (state_code, entity_id, field_key),
         )
 
-        chain_seq = 1 if latest is None else int(latest[2]) + 1
-        prev_hash = None if latest is None else bytes(latest[3])
+        claim_id = self._append(
+            entity_id,
+            state_code,
+            field_key,
+            value,
+            valid_from,
+            source,
+            locator,
+            None if latest is None else (latest[0], int(latest[2]), bytes(latest[3])),
+            {"en": "A newer source record gives a new value."},
+            scope_place_id,
+            machine_translated,
+        )
+        return {"claim": str(claim_id), "source": source.hash12}
+
+    def correct(
+        self,
+        entity_id: UUID,
+        state_code: str,
+        field_key: str,
+        value: Any,
+        valid_from: date,
+        source: SourceRow,
+        locator: dict[str, Any],
+        reason: dict[str, str],
+        machine_translated: bool = False,
+        scope_place_id: UUID | None = None,
+    ) -> dict[str, Any]:
+        """Append a claim that replaces the latest one for this field, with an editor's reason.
+
+        Unlike claim(), it always appends: the caller has already compared the new value with
+        the value shown. (claim() treats a value as unchanged when any earlier claim from the
+        same source held it, so putting back an older value would write nothing.) The new
+        claim keeps the scope place of the claim it replaces, and always carries the editor's
+        reason, also when it is the field's first claim (a withdrawal, a value added). A
+        field's first claim takes `scope_place_id` (a new work's seat, as the loader gives).
+        """
+        latest = self.fetchone(
+            "SELECT id, chain_seq, hash, scope_place_id FROM claim "
+            "WHERE state_code = %s AND entity_id = %s AND field_key = %s "
+            "ORDER BY chain_seq DESC LIMIT 1",
+            (state_code, entity_id, field_key),
+        )
+        claim_id = self._append(
+            entity_id,
+            state_code,
+            field_key,
+            value,
+            valid_from,
+            source,
+            locator,
+            None if latest is None else (latest[0], int(latest[1]), bytes(latest[2])),
+            reason,
+            scope_place_id if latest is None else latest[3],
+            machine_translated,
+            always_reason=True,
+        )
+        return {"claim": str(claim_id), "source": source.hash12}
+
+    def _append(
+        self,
+        entity_id: UUID,
+        state_code: str,
+        field_key: str,
+        value: Any,
+        valid_from: date,
+        source: SourceRow,
+        locator: dict[str, Any],
+        latest: tuple[Any, int, bytes] | None,
+        reason: dict[str, str],
+        scope_place_id: UUID | None,
+        machine_translated: bool,
+        always_reason: bool = False,
+    ) -> Any:
+        """Write one claim after `latest` (id, chain_seq, hash) in its field's chain. The
+        reason is kept when the claim supersedes another, or always when asked."""
+        chain_seq = 1 if latest is None else latest[1] + 1
+        prev_hash = None if latest is None else latest[2]
         supersedes = None if latest is None else latest[0]
-        reason = None if latest is None else {"en": "A newer source record gives a new value."}
+        why = reason if latest is not None or always_reason else None
         append_key = hashlib.sha256(
             _canonical([str(entity_id), field_key, chain_seq, value, str(source.id)]).encode()
         ).hexdigest()
@@ -470,7 +551,7 @@ class Ledger:
                 _canonical(locator),
                 source.kind,
                 supersedes,
-                _canonical(reason) if reason else None,
+                _canonical(why) if why else None,
                 SCHEMA_VERSION,
                 source.publishable,
                 machine_translated,
@@ -482,7 +563,7 @@ class Ledger:
         )
         self._count("claims added")
         self._seen(claim_id)
-        return {"claim": str(claim_id), "source": source.hash12}
+        return claim_id
 
     def _seen(self, claim_id: Any) -> None:
         if self.claims_seen is not None:
@@ -536,15 +617,22 @@ class Ledger:
         state_code: str,
         columns: dict[str, Any],
         fact_refs: dict[str, Any],
+        merge_refs: bool = True,
     ) -> None:
-        """Write the published projection row; fact_refs are merged with earlier ones."""
+        """Write the published projection row. fact_refs are merged with earlier ones, or
+        replace them when merge_refs is False (a full rebuild from the claims)."""
         values = {k: _canonical(v) if isinstance(v, dict) else v for k, v in columns.items()}
         names = ["state_code", "entity_id", "public_id", "as_of_date", "fact_refs", *values]
         update = [sql.SQL("{c} = EXCLUDED.{c}").format(c=sql.Identifier(c)) for c in values]
+        refs_update = (
+            "fact_refs = {t}.fact_refs || EXCLUDED.fact_refs"
+            if merge_refs
+            else "fact_refs = EXCLUDED.fact_refs"
+        )
         update.append(
-            sql.SQL(
-                "as_of_date = EXCLUDED.as_of_date, fact_refs = {t}.fact_refs || EXCLUDED.fact_refs"
-            ).format(t=sql.Identifier(table))
+            sql.SQL("as_of_date = EXCLUDED.as_of_date, " + refs_update).format(
+                t=sql.Identifier(table)
+            )
         )
         query = sql.SQL(
             "INSERT INTO {table} ({columns}) VALUES ({params}) "

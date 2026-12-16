@@ -87,3 +87,11 @@ PREFIX_FRONT_MEMBERSHIP = "pap-frontmember:"
 VERIFIED_EVENT = "verified"
 # The role whose holders may verify (bootstrap.sql).
 CHECKER_ROLE = "checker"
+
+# ---------------------------------------------------------------- soft delete
+# Claim field that withdraws a record (true) or restores it (false). Written only by the
+# staff edit API with a reason; the record's other claims stay in the ledger.
+WITHDRAWN = "withdrawn"
+# Posts several people hold at once: a standing committee's members share one post (each
+# member's term is keyed by the holder). Every other post has one holder at a time.
+SHARED_POSTS = frozenset({"standing_committee_member"})

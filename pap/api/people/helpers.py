@@ -17,7 +17,7 @@ from pap.api.common.constants import (
     LEVEL_BY_ROLE,
     STRIP_LEVELS,
 )
-from pap.api.common.facts import published_facts
+from pap.api.common.facts import live, published_facts
 from pap.api.common.filters import PeopleFilters, filter_terms
 from pap.api.elections.helpers import CandidateRow, ContestRow, contest_results, contest_rows
 from pap.api.people.holdings import (
@@ -120,6 +120,7 @@ def person_coverage(person: PersonCurrent) -> dict[str, str]:
     """
     has_works = WorkCurrent.objects.filter(proposed_by_person_id=person.entity_id).exists()
     has_promises = PromiseCurrent.objects.filter(
+        # A withdrawn manifesto goes with its promises, so their rows are already gone.
         manifesto_id__in=Manifesto.objects.filter(issuer_id=person.entity_id).values("id")
     ).exists()
     has_affidavits = AffidavitCurrent.objects.filter(
@@ -176,7 +177,7 @@ def profile_links(person: PersonCurrent) -> list[ProfileLink]:
 def person_sources(person: PersonCurrent) -> list[dict[str, Any]]:
     """Every publishable document cited by the person's record, offices, candidacies,
     affidavits and profile links, newest document first."""
-    candidacies = Candidacy.objects.filter(person_id=person.entity_id)
+    candidacies = live(Candidacy.objects.filter(person_id=person.entity_id))
     ids: list[UUID] = [person.entity_id]
     ids += OfficeTermCurrent.objects.filter(person_id=person.entity_id).values_list(
         "entity_id", flat=True

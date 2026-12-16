@@ -13,7 +13,7 @@ from typing import Any
 from uuid import UUID
 
 from pap.api.common.claims import source_cards, text_value
-from pap.api.common.facts import EntityFacts, published_facts
+from pap.api.common.facts import EntityFacts, live, published_facts
 from pap.api.promises.helpers import PromiseRow, link_evidence
 from pap.api.works.helpers import work_rows
 from pap.db.models import (
@@ -57,8 +57,10 @@ def _publishable() -> Any:
 def evidence_items(promise: PromiseRow) -> list[EvidenceItem]:
     """The promise's evidence documents, oldest first (undated last)."""
     links = list(
-        EvidenceLink.objects.filter(
-            promise_id=promise.entity_id, evidence_source_id__in=_publishable()
+        live(
+            EvidenceLink.objects.filter(
+                promise_id=promise.entity_id, evidence_source_id__in=_publishable()
+            )
         ).select_related("id")
     )
     found = published_facts(link.id_id for link in links)
