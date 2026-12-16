@@ -33,10 +33,15 @@ from pap.ingest.collection.constants import (
     STATE_CODES,
     TEMPLATE_ID,
     TEMPLATE_MAJOR,
+    VERIFY_AT,
+    VERIFY_BY,
+    VERIFY_COLUMNS,
+    VERIFY_TICK,
     WARD_POST_CODES,
 )
 from pap.ingest.collection.spec import Spec, Tab, load_spec
 from pap.ingest.constants import MAX_WORKBOOK_BYTES
+from pap.util.emails import is_email
 
 LEVELS = ("reject", "skip", "warn", "info")
 
@@ -207,6 +212,7 @@ def read_collection(path: Path, spec: Spec | None = None) -> Collection:
     _check_links(found)
     _check_duplicates(found)
     _check_consistency(found)
+    _check_verification(found)
     for name in found.rows:
         if name in NOT_STORED_TABS and found.ok(name):
             found.add(
@@ -291,7 +297,8 @@ def _read_tab(found: Collection, tab: Tab, ws: Any) -> None:
     rows = found.rows.setdefault(tab.name, [])
     header = [text.clean(c.value) for c in next(ws.iter_rows(min_row=ROW_KEYS, max_row=ROW_KEYS))]
     positions = {str(key): i for i, key in enumerate(header) if key}
-    missing = [c for c in tab.columns if c.key not in positions]
+    # The verification columns are optional: a file made before template 2.1 has none.
+    missing = [c for c in tab.columns if c.key not in positions and c.key not in VERIFY_COLUMNS]
     for column in missing:
         level = "skip" if _blocking(tab, column.key) else "warn"
         found.add(level, tab.name, None, "column is missing from row 2", column.key)
@@ -314,8 +321,10 @@ def _read_tab(found: Collection, tab: Tab, ws: Any) -> None:
             else None
             for c in tab.columns
         }
-        if all(v is None for k, v in raw.items() if k != "row_ref"):
-            continue  # a pre-filled row key with nothing else
+        # A pre-filled row key with nothing else is not a row. Every row of the sheet shows an
+        # unticked "Verified?" (FALSE), so the verification columns do not count as data.
+        if all(v is None for k, v in raw.items() if k != "row_ref" and k not in VERIFY_COLUMNS):
+            continue
         row = Row(tab.name, number, str(raw.get("row_ref") or ""), {})
         rows.append(row)
         if not row.key:
@@ -358,6 +367,41 @@ def _blocking(tab: Tab, key: str) -> bool:
     if key == "row_ref" or tab.column(key).kind == "Source row key":
         return True
     return key in IDENTITY_COLUMNS.get(tab.name, ())
+
+
+def _check_verification(found: Collection) -> None:
+    """A ticked row needs the checker's email; without one it loads unverified. The tick and
+    the email are kept only together: an email on an unticked row is dropped (it says nothing).
+    Whether the email belongs to a checker is decided against the database (importer)."""
+    for tab in found.spec.tabs.values():
+        if VERIFY_TICK not in {c.key for c in tab.columns}:
+            continue
+        for row in found.ok(tab.name):
+            ticked = row.get(VERIFY_TICK) is True
+            email = row.get(VERIFY_BY)
+            if not ticked:
+                row.values[VERIFY_BY] = None
+                row.values[VERIFY_AT] = None
+                continue
+            if email is None:
+                found.add(
+                    "warn",
+                    tab.name,
+                    row.number,
+                    "ticked as verified but 'Verified by' is empty; loaded unverified",
+                    VERIFY_BY,
+                )
+                row.values[VERIFY_TICK] = False
+            elif not is_email(str(email)):
+                found.add(
+                    "warn",
+                    tab.name,
+                    row.number,
+                    "'Verified by' is not an email address; loaded unverified",
+                    VERIFY_BY,
+                )
+                row.values[VERIFY_TICK] = False
+                row.values[VERIFY_BY] = None
 
 
 # ---------------------------------------------------------------- links between rows

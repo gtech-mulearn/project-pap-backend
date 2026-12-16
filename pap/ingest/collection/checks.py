@@ -26,6 +26,7 @@ from pap.ingest.ledger import chain_rows, check_chain
 # out: they record each upload, so a second upload is meant to add to them.
 ROW_TABLES = (
     "claim",
+    "claim_event",  # verifications from ticked rows of the sheet
     "external_id",
     "source_record",
     "entity_image",

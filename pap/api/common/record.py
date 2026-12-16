@@ -8,9 +8,9 @@ from uuid import UUID
 
 from django.db.models import Count, Max
 
-from pap.api.common.constants import VERIFIED_EVENT
 from pap.api.common.facts import published_facts
 from pap.db.models import Claim, ClaimEvent
+from pap.shared.constants import VERIFIED_EVENT
 
 
 def last_changed_at(entity_id: UUID) -> datetime | None:
