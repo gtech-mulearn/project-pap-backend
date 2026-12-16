@@ -314,7 +314,7 @@ def write(
     state: str | None = "Kerala",
     language: str | None = "Malayalam",
     template_id: str = "pap.collection",
-    version: str = "2.0",
+    version: str = "2.1",
     drop: frozenset[str] = frozenset(),
 ) -> Path:
     """A workbook in the template layout: Start here, then every tab of the spec, without

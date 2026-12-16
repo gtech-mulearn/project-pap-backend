@@ -98,7 +98,8 @@ def test_unticked_boxes_on_empty_rows_are_not_rows(tmp_path: Path) -> None:
 
 
 def test_a_file_from_the_older_template_reads_without_warnings(tmp_path: Path) -> None:
-    found = _read(tmp_path, factory.rows(), drop=frozenset(VERIFY_COLUMNS))
+    found = _read(tmp_path, factory.rows(), version="2.0", drop=frozenset(VERIFY_COLUMNS))
+    assert found.version == "2.0" and not found.rejected
     assert not any("verif" in i for i in _warnings(found))
     assert found.ok("Promises")[0].get("is_verified") is None
 
