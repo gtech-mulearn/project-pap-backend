@@ -25,6 +25,7 @@ from psycopg import sql
 from pap.ingest import ids
 from pap.ingest.constants import CHAIN_COLUMNS, HASH_VERSION, SCHEMA_VERSION
 from pap.ingest.workbooks import SourceDef
+from pap.shared.constants import VERIFIED_EVENT
 
 
 def _canonical(value: Any) -> str:
@@ -154,6 +155,9 @@ class Ledger:
         self.raw = raw_connection
         self.entity_cache: dict[str, UUID] = {}
         self.stats: dict[str, int] = {}
+        # When a list, every claim a write appends or finds unchanged is added to it (the
+        # collection importer collects a row's claims to verify them).
+        self.claims_seen: list[UUID] | None = None
 
     # ------------------------------------------------------------ helpers
 
@@ -178,7 +182,11 @@ class Ledger:
         row = self.fetchone('SELECT id FROM "user" WHERE service_key = %s', (service_key,))
         if row is None:
             raise RuntimeError(f"service account {service_key!r} missing: run bootstrap.sql")
-        self.cursor.execute("SELECT set_config('pap.user_id', %s, true)", (str(row[0]),))
+        self.act_as_user(UUID(str(row[0])))
+
+    def act_as_user(self, user_id: UUID) -> None:
+        """Record the following writes of this transaction as made by `user_id`."""
+        self.cursor.execute("SELECT set_config('pap.user_id', %s, true)", (str(user_id),))
 
     # ------------------------------------------------------------ registry and identity
 
@@ -409,6 +417,7 @@ class Ledger:
         )
         if same is not None:
             self._count("claims unchanged")
+            self._seen(same[0])
             return {"claim": str(same[0]), "source": source.hash12}
         latest = self.fetchone(
             "SELECT id, value, chain_seq, hash FROM claim "
@@ -472,7 +481,50 @@ class Ledger:
             ),
         )
         self._count("claims added")
+        self._seen(claim_id)
         return {"claim": str(claim_id), "source": source.hash12}
+
+    def _seen(self, claim_id: Any) -> None:
+        if self.claims_seen is not None:
+            self.claims_seen.append(UUID(str(claim_id)))
+
+    # ------------------------------------------------------------ verification
+
+    def verify(self, state_code: str, claim_ids: list[UUID], reason: dict[str, str]) -> int:
+        """Record a 'verified' event on each claim that is still current and not verified yet,
+        as the user the transaction acts as (act_as_user). Returns how many were recorded.
+
+        A claim superseded by a newer value is left alone (the database refuses to verify it:
+        the newer value is what a checker must look at). The event key is fixed per claim, so
+        verifying again adds nothing."""
+        recorded = 0
+        for claim_id in dict.fromkeys(claim_ids):  # keep order, drop repeats
+            current = self.fetchone(
+                "SELECT NOT EXISTS (SELECT 1 FROM claim WHERE state_code = %s "
+                "AND supersedes_claim_id = %s)",
+                (state_code, claim_id),
+            )
+            if not (current and current[0]):
+                self._count("claims not verified: superseded")
+                continue
+            self.cursor.execute(
+                "INSERT INTO claim_event "
+                "(state_code, claim_id, event_type_code, reason, event_key) "
+                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                (
+                    state_code,
+                    claim_id,
+                    VERIFIED_EVENT,
+                    _canonical(reason),
+                    f"{VERIFIED_EVENT}:{claim_id}",
+                ),
+            )
+            if self.cursor.rowcount:
+                recorded += 1
+                self._count("claims verified")
+            else:
+                self._count("claims already verified")
+        return recorded
 
     # ------------------------------------------------------------ projections
 

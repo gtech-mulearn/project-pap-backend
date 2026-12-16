@@ -314,9 +314,11 @@ def write(
     state: str | None = "Kerala",
     language: str | None = "Malayalam",
     template_id: str = "pap.collection",
-    version: str = "2.0",
+    version: str = "2.1",
+    drop: frozenset[str] = frozenset(),
 ) -> Path:
-    """A workbook in the template layout: Start here, then every tab of the spec."""
+    """A workbook in the template layout: Start here, then every tab of the spec, without
+    the column keys in `drop` (a file made from an older template)."""
     data = copy.deepcopy(rows() if data is None else data)
     spec = load_spec()
     workbook = openpyxl.Workbook()
@@ -335,10 +337,11 @@ def write(
     )
     for tab in spec.tabs.values():
         ws = workbook.create_sheet(tab.name)
-        ws.append([c.label + (" *" if c.required else "") for c in tab.columns])
-        ws.append([c.key for c in tab.columns])
-        ws.append(["help" for _ in tab.columns])
+        columns = [c for c in tab.columns if c.key not in drop]
+        ws.append([c.label + (" *" if c.required else "") for c in columns])
+        ws.append([c.key for c in columns])
+        ws.append(["help" for _ in columns])
         for record in data.get(tab.name, []):
-            ws.append([record.get(c.key) for c in tab.columns])
+            ws.append([record.get(c.key) for c in columns])
     workbook.save(path)
     return path

@@ -51,7 +51,7 @@ def test_spec_holds_every_tab_of_the_template() -> None:
 
 def test_clean_workbook_has_nothing_to_skip(tmp_path: Path) -> None:
     found = _read(tmp_path)
-    assert (found.state_code, found.language, found.version) == ("kl", "ml", "2.0")
+    assert (found.state_code, found.language, found.version) == ("kl", "ml", "2.1")
     assert _issues(found, "reject") == []
     assert _issues(found, "skip") == []
     assert len(found.ok("Candidates")) == 2

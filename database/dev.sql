@@ -2831,8 +2831,11 @@ CREATE TABLE public."user" (
     is_active boolean DEFAULT true NOT NULL,
     last_sign_in_at timestamp with time zone,
     deactivated_at timestamp with time zone,
+    email_sha256 text,
     CONSTRAINT user_account_kind_code_check CHECK ((account_kind_code = ANY (ARRAY['human'::text, 'service'::text]))),
     CONSTRAINT user_check1 CHECK ((((account_kind_code = 'service'::text) AND (service_key IS NOT NULL) AND (auth_issuer IS NULL) AND (auth_subject IS NULL)) OR ((account_kind_code = 'human'::text) AND (service_key IS NULL) AND (auth_issuer IS NOT NULL) AND (auth_subject IS NOT NULL)))),
+    CONSTRAINT user_email_sha256_check CHECK ((email_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT user_email_sha256_human_check CHECK (((email_sha256 IS NULL) OR (account_kind_code = 'human'::text))),
     CONSTRAINT user_service_key_check CHECK ((service_key ~ '^[a-z][a-z0-9_]*$'::text))
 );
 
@@ -2840,7 +2843,13 @@ CREATE TABLE public."user" (
 -- Name: TABLE "user"; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public."user" IS 'Private. One person or service account that signs in to the backend or writes rows. No email, phone or password.';
+COMMENT ON TABLE public."user" IS 'Private. One person or service account that signs in to the backend or writes rows. No email (only email_sha256, a one-way hash), phone or password.';
+
+--
+-- Name: COLUMN "user".email_sha256; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public."user".email_sha256 IS 'Lower-case hex SHA-256 of the trimmed, lower-cased sign-in email (never the email). Matches "Verified by" in the collection sheet to a checker. Human accounts only.';
 
 --
 -- Name: user_link_role; Type: TABLE; Schema: public; Owner: -
@@ -4971,6 +4980,12 @@ CREATE INDEX source_record_issuer_org_id_idx ON ONLY public.source_record USING 
 --
 
 CREATE INDEX topic_organisation_organisation_id_idx ON public.topic_organisation USING btree (organisation_id);
+
+--
+-- Name: user_email_sha256_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX user_email_sha256_key ON public."user" USING btree (email_sha256) WHERE (email_sha256 IS NOT NULL);
 
 --
 -- Name: user_link_role_active_key; Type: INDEX; Schema: public; Owner: -
@@ -9993,3 +10008,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0014', 'per
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0015', 'person_search_key', '6bb768c686513f19398a437697063bef7aab7d95f99aeaf2b6c066920d9bcd61');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0016', 'review_fixes', '4c3a1be0563a08f1000e1f6880925326c0f12da6d78cba3e92711be41e068e84');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0017', 'page_read_grants', '69bff4efe31d1156efd211d32e62dcfefcbaa54f6248dbd965273b467dd216ed');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0018', 'staff_email_hash', '8203b7b17e59b999fe0b3606df8d6d3ee0665d051f6a6e774381fad6ebf7df25');

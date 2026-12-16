@@ -8,16 +8,46 @@ dropped with a warning.
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from pap.ingest import text
-from pap.ingest.collection.constants import DATA_LISTS, SCRIPT_RANGES
+from pap.ingest.collection.constants import DATA_LISTS, SCRIPT_RANGES, SHEET_UTC_OFFSET_MINUTES
 from pap.ingest.collection.spec import Column, Spec
 
 Parsed = tuple[Any, str | None]
 _LATIN = re.compile(r"[A-Za-z]")
 _URL = re.compile(r"https?://[^\s]+")
+_TRUE_WORDS = frozenset({"true", "yes", "y", "1"})
+_FALSE_WORDS = frozenset({"false", "no", "n", "0"})
+_SHEET_ZONE = timezone(timedelta(minutes=SHEET_UTC_OFFSET_MINUTES))
+
+
+def tick(value: Any) -> Parsed:
+    """A tick box: TRUE/FALSE as the sheet exports it, or yes/no typed by hand."""
+    if isinstance(value, bool):
+        return value, None
+    word = str(value).strip().lower()
+    if word in _TRUE_WORDS:
+        return True, None
+    if word in _FALSE_WORDS:
+        return False, None
+    return None, f"expected a tick (TRUE or FALSE), got {value!r}"
+
+
+def date_time(value: Any) -> Parsed:
+    """A moment, e.g. 2026-12-16T10:30:00+05:30; with no offset it is India time."""
+    if isinstance(value, datetime):
+        moment = value
+    else:
+        try:
+            moment = datetime.fromisoformat(str(value).strip().replace(" ", "T", 1))
+        except ValueError:
+            return None, f"expected a date and time like 2026-12-16T10:30:00+05:30, got {value!r}"
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=_SHEET_ZONE)
+    return moment, None
 
 
 def local_script_problem(value: str, language: str) -> str | None:
@@ -60,6 +90,10 @@ def parse(column: Column, value: Any, spec: Spec, language: str) -> Parsed:
         return link, None
     if kind == "Date":
         return text.as_date(value)
+    if kind == "Date and time":
+        return date_time(value)
+    if kind == "Tick box":
+        return tick(value)
     if kind == "Year":
         year, problem = text.whole_number(value, minimum=1900)
         if problem is None and year is not None and year > 2100:

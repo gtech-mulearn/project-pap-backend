@@ -38,6 +38,9 @@ from pap.ingest.collection.constants import (
     START_KINDS,
     STATE_POSTS,
     TEMPLATE_ID,
+    VERIFY_AT,
+    VERIFY_BY,
+    VERIFY_TICK,
     WARD_POST_CODES,
 )
 from pap.ingest.collection.reader import Collection, Row
@@ -47,6 +50,7 @@ from pap.ingest.ledger import Ledger, SourceRow
 from pap.ingest.photos import PhotoFile, find_photo
 from pap.ingest.workbooks import SourceDef
 from pap.shared.constants import (
+    CHECKER_ROLE,
     INDEPENDENT,
     PLACE_ASSEMBLY,
     PLACE_LOCAL_BODY,
@@ -54,6 +58,7 @@ from pap.shared.constants import (
     PLACE_WARD,
 )
 from pap.util import names
+from pap.util.emails import email_sha256
 
 Refs = dict[str, Any]
 _LATIN = re.compile(r"[A-Za-z]")
@@ -110,6 +115,7 @@ class CollectionImporter:
         self.done: dict[tuple[str, str], Done] = {}
         self.result = LoadResult()
         self._sheet_ids: dict[str, UUID] = {}
+        self._checkers: dict[str, UUID | None] = {}
 
     # ------------------------------------------------------------ entry point
 
@@ -222,6 +228,7 @@ class CollectionImporter:
         report bad rows, do not reject the file). Any other error is a bug in the loader and
         stops the whole upload, so it is never hidden as a skipped row."""
         memory = self._memory()
+        self.ledger.claims_seen = []
         try:
             with transaction.atomic():
                 done = writer(row)
@@ -232,6 +239,10 @@ class CollectionImporter:
             message = f"could not be stored: {type(exc).__name__}: {str(exc).splitlines()[0]}"
             self._skipped(tab, row, message, memory)
             return
+        finally:
+            claims, self.ledger.claims_seen = self.ledger.claims_seen, None
+        if row.get(VERIFY_TICK) is True and claims:
+            self._verify(tab, row, claims)
         if done is not None:
             self.done[(tab, row.key)] = done
             if done.is_entity:
@@ -262,6 +273,61 @@ class CollectionImporter:
         self.result.skipped[tab] = self.result.skipped.get(tab, 0) + 1
         if self.audit:
             self._audit_row(tab, row, None, "skipped")
+
+    # ------------------------------------------------------------ verification in the sheet
+
+    def _verify(self, tab: str, row: Row, claims: list[UUID]) -> None:
+        """The row was ticked in the sheet: record 'verified' on its claims in the checker's
+        name. The row stays loaded whatever happens here; it only stays unverified (and goes to
+        the review console) when the email is not a checker's or the event cannot be stored."""
+        checker = self._checker(str(row.get(VERIFY_BY) or ""))
+        if checker is None:
+            self.found.add(
+                "warn",
+                tab,
+                row.number,
+                "'Verified by' is not an active checker for this state on the platform; "
+                "loaded unverified",
+                VERIFY_BY,
+            )
+            return
+        when = row.get(VERIFY_AT)
+        reason = {
+            "en": "Checked against its source in the collection sheet"
+            + (f" at {when.isoformat()}." if when else ".")
+        }
+        try:
+            with transaction.atomic():
+                self.ledger.act_as_user(checker)
+                self.ledger.verify(self.state, claims, reason)
+        except DatabaseError as exc:
+            self.found.add(
+                "warn",
+                tab,
+                row.number,
+                "loaded, but the verification could not be recorded: "
+                f"{type(exc).__name__}: {str(exc).splitlines()[0]}",
+                VERIFY_TICK,
+            )
+        finally:
+            self.ledger.act_as("importer")
+
+    def _checker(self, email: str) -> UUID | None:
+        """The active human account whose email hash matches and that holds the checker role
+        for the whole state of this upload (a district-only checker is not matched: a sheet row
+        is not tied to one district). The email itself is never sent to the database."""
+        if email not in self._checkers:
+            found = self.ledger.fetchone(
+                'SELECT u.id FROM "user" u WHERE u.email_sha256 = %s '
+                "AND u.account_kind_code = 'human' AND u.is_active AND EXISTS ("
+                " SELECT 1 FROM user_link_role l JOIN roles r ON r.id = l.role_id"
+                " WHERE l.user_id = u.id AND r.code = %s AND l.state_code = %s"
+                " AND l.district_id IS NULL AND l.revoked_at IS NULL AND l.starts_at <= now()"
+                " AND (l.expires_at IS NULL OR l.expires_at > now()))",
+                (email_sha256(email), CHECKER_ROLE, self.state),
+            )
+            self._checkers[email] = UUID(str(found[0])) if found else None
+        return self._checkers[email]
 
     def _check_partition(self) -> None:
         row = self.ledger.fetchone("SELECT to_regclass(%s)", (f"public.claim_{self.state}",))

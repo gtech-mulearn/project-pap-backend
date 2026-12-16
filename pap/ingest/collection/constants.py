@@ -36,6 +36,17 @@ DATA_LISTS = frozenset(
     }
 )
 
+# Verification in the sheet (template 2.1, 16 Dec 2026): a checker ticks "Verified?" after
+# checking the row against its source, with the email they sign in with in "Verified by";
+# the sheet's script stamps "Verified at". On upload the row's claims get a 'verified' event
+# in that checker's name (importer.py). Optional: files without these columns load as before.
+VERIFY_TICK = "is_verified"
+VERIFY_BY = "verified_by"
+VERIFY_AT = "verified_at"
+VERIFY_COLUMNS = (VERIFY_TICK, VERIFY_BY, VERIFY_AT)
+# A "Verified at" with no UTC offset is read as India time (the sheet's script writes +05:30).
+SHEET_UTC_OFFSET_MINUTES = 330
+
 # Tabs that hold private working data: loaded, never published (RTI tracking).
 PRIVATE_TABS = frozenset({"RTI requests", "RTI replies", "Coverage"})
 # Tabs read and checked but not written: the storage is not decided yet.

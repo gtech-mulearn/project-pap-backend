@@ -110,11 +110,12 @@ def with_importer(databases: dict[str, Any]) -> dict[str, Any]:
 
 DATABASES = with_importer(DATABASES)
 
-# Staff upload of the v2 collection template (POST /staff/v1/collection-uploads). Off
-# (503) unless the database alias exists and the token is set (at least 32 characters).
-# The token is a stop-gap until staff sign-in with 2FA is built; keep it in a secret store.
+# Upload of the v2 collection template from the website (POST /staff/v1/collection-uploads
+# and .../check). No sign-in (owner decision, 16 Dec 2026). Off (503) unless the database
+# alias exists, which needs POSTGRES_IMPORTER_USER (staff process only). Browsers on these
+# origins may call it (comma separated; "*" for any).
 UPLOAD_DATABASE = env("PAP_UPLOAD_DATABASE", "importer")
-UPLOAD_TOKEN = env("PAP_UPLOAD_TOKEN", "")
+UPLOAD_ALLOWED_ORIGINS = env_list("PAP_UPLOAD_ALLOWED_ORIGINS", "*")
 
 
 class DisableMigrations(dict[str, None]):
@@ -149,7 +150,7 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
     "DEFAULT_AUTHENTICATION_CLASSES": [],
     "UNAUTHENTICATED_USER": None,
-    "DEFAULT_THROTTLE_RATES": {"reports": "10/hour"},
+    "DEFAULT_THROTTLE_RATES": {"reports": "10/hour", "uploads": "60/hour"},
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }
 

@@ -107,7 +107,6 @@ ELECTION_TYPES = tuple(BODY_BY_TYPE)
 
 # ---------------------------------------------------------------- facts (verification)
 PLATFORM = "platform"
-VERIFIED_EVENT = "verified"
 
 
 def level_of(role_code: str | None) -> str:

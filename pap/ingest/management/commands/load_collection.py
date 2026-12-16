@@ -13,6 +13,11 @@ Every run checks before and after the upload (pap/ingest/collection/checks.py):
 
 Rows with problems are skipped or loaded with a warning, and every problem is listed;
 --check runs the whole load and then rolls it back, so it shows exactly what would change.
+
+A row ticked "Verified?" (template 2.1) loads verified in the name of the checker whose
+email is in "Verified by": the account is found by the email's SHA-256 (user.email_sha256)
+and must hold the checker role for the file's state. Any other ticked row loads unverified
+with a warning. The email itself is never stored.
 """
 
 from __future__ import annotations

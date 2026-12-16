@@ -80,3 +80,10 @@ PREFIX_PROMISE_PLACE = "pap-promiseplace:"
 PREFIX_EVIDENCE = "pap-evidence:"
 PREFIX_GOVERNMENT_CLAIM = "pap-govclaim:"
 PREFIX_FRONT_MEMBERSHIP = "pap-frontmember:"
+
+# ---------------------------------------------------------------- verification
+# claim_event type of a checker's one-click verification (at most one per claim, alter 0013).
+# Written by the review console and by the collection loader for rows ticked in the sheet.
+VERIFIED_EVENT = "verified"
+# The role whose holders may verify (bootstrap.sql).
+CHECKER_ROLE = "checker"
