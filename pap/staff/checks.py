@@ -46,10 +46,7 @@ def tidy(value: str) -> str:
 def allowed_codes(field: r.Field, known: set[str] | frozenset[str] = frozenset()) -> set[str]:
     """Codes accepted for a CODE field: its fixed codes, its template list, and the codes
     already stored for it (older loaders wrote some before the template existed)."""
-    codes = set(field.codes) | set(known)
-    if field.list_name:
-        codes |= set(load_spec().lists.get(field.list_name, {}).values())
-    return codes
+    return field.allowed() | set(known)
 
 
 def check(field: r.Field, value: Any, known: set[str] | frozenset[str] = frozenset()) -> Checked:

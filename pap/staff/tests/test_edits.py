@@ -131,6 +131,11 @@ def test_kinds_list_editable_fields_only(client: Client) -> None:
     assert person["name.en"]["required"] is True
     assert person["name.ml"]["language"] == "ml"
     assert "withdrawn" not in person and "status" not in person
+    # A code field lists its choices: fixed codes, or its template list's codes.
+    assert "Dr." in person["honorific"]["codes"] and person["honorific"]["list"] is None
+    gender = person["gender_code"]
+    assert gender["list"] and gender["codes"] and gender["codes"] == sorted(gender["codes"])
+    assert "codes" not in person["name.en"]
 
 
 @override_settings(**ON)

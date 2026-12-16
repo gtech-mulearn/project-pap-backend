@@ -528,6 +528,7 @@ class Editor:
 
         if changed:
             self.add_aliases(record, before_values, after)
+            self.tighten_licence(record, after)
             self.after_change(record)
             now = self.claims(record)
             for key, *_rest, claim_id, _vf, _src in changed:
@@ -557,6 +558,16 @@ class Editor:
             ],
             "unchanged": unchanged,
         }
+
+    def tighten_licence(self, record: Record, after: dict[str, Any]) -> None:
+        """A source marked link-only is link-only everywhere at once (the loaders' rule):
+        every claim that cites it stops being published."""
+        key = record.kind.extra.get("only_tightens")
+        if key and after.get(key) is False:
+            self.ledger.cursor.execute(
+                "UPDATE source_record SET publishable = false WHERE id = %s AND state_code = %s",
+                (record.entity_id, record.state),
+            )
 
     def check_document(self, kind: r.Kind, keys: set[str], source: SourceRow) -> None:
         """Some facts stand only on one kind of document: what a candidate declared (assets,
@@ -631,6 +642,15 @@ class Editor:
             key = f"promise_text.{language[0]}" if language and language[0] else None
             if key and before.get(key) is not None and after.get(key) is None:
                 problems.append((key, "the text in the manifesto's own language cannot be cleared"))
+        tightens = record.kind.extra.get("only_tightens")
+        if tightens and after.get(tightens) is True and before.get(tightens) is not True:
+            stored = self.ledger.fetchone(
+                "SELECT publishable FROM source_record WHERE id = %s", (record.entity_id,)
+            )
+            if stored is not None and stored[0] is False:
+                problems.append(
+                    (tightens, "a link-only source stays link-only (its licence was checked)")
+                )
         alias = record.kind.extra.get("external_key")
         if alias:
             key, system, scope_field = alias
@@ -877,6 +897,8 @@ class Editor:
         needed."""
         if before is not None:
             source_id = before.source_id
+        elif record.kind.extra.get("cites_itself"):
+            source_id = record.entity_id  # a correction of a source cites that source
         else:
             row = None
             for each in (record, fallback):

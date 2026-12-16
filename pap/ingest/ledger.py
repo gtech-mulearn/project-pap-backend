@@ -330,6 +330,11 @@ class Ledger:
             "r.collected_at",
             (entity_id,),
         )
+        if self.fetchone("SELECT 1 FROM claim WHERE entity_id = %s LIMIT 1", (entity_id,)):
+            # An editor corrected (or withdrew) this source: the row shows the corrections.
+            from pap.ingest.projector import Projector  # the projector imports the ledger
+
+            Projector(self).rebuild(entity_id)
         return SourceRow(
             entity_id,
             state_code,

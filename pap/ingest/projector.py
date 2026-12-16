@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -258,9 +258,28 @@ class Projector:
                 "search_key": names.search_key(name.get("en")),
                 "gender_code": gender,
                 "links": json.dumps(links) if links else None,
+                "photo_file": self._portrait(entity_id, kept.get("photo_file")),
             },
             refs,
         )
+
+    def _portrait(self, person_id: UUID, kept: Any) -> Any:
+        """The media file of the person's newest live portrait. A person with no portrait
+        record keeps the file the row has (written before portraits were records)."""
+        self.ledger.cursor.execute(
+            "SELECT i.id, i.state_code, s.archive_key FROM entity_image i "
+            "JOIN source_record s ON s.id = i.source_record_id AND s.state_code = i.state_code "
+            "WHERE i.subject_id = %s AND i.image_role_code = 'portrait' "
+            "ORDER BY i.created_at DESC, i.id DESC",
+            (person_id,),
+        )
+        found = self.ledger.cursor.fetchall()
+        if not found:
+            return kept
+        for image_id, image_state, archive_key in found:
+            if not is_withdrawn(shown_claims(self.ledger, UUID(str(image_id)), image_state)):
+                return archive_key
+        return None
 
     def office_term(
         self,
@@ -737,11 +756,75 @@ class Projector:
             },
         )
 
+    def source(
+        self,
+        entity_id: UUID,
+        public_id: str,
+        state: str,
+        claims: dict[str, Shown],
+        kept: dict[str, Any],
+    ) -> None:
+        """source_current: the stored file's facts (hash, size, type, link) as the row has
+        them, never changed; an editor's corrections to its title, issuer, reference, date,
+        type and page count from the claims. A source with no row is left to the loaders."""
+        if not kept.get("hash12"):
+            return
+        row = {column: kept.get(column) for column in SOURCE_COLUMNS}
+        refs: dict[str, Any] = {}
+        for column in ("title", "issuer_name"):
+            row[column] = _json_map(row[column]) or None
+            if any(key.startswith(f"{column}.") for key in claims):
+                texts, text_refs = text_map(claims, column)
+                row[column] = texts or None
+                refs |= text_refs
+        for column in ("official_reference", "record_type_code", "page_count"):
+            if column in claims:
+                row[column] = value(claims, column)
+                refs[column] = ref(claims, column)
+        row["document_on"] = as_date(row["document_on"])
+        if "document_on" in claims:
+            row["document_on"] = as_date(value(claims, "document_on"))
+            refs["document_on"] = ref(claims, "document_on")
+        for column in ("collected_at", "last_unchanged_at"):
+            stamp = row[column]
+            if isinstance(stamp, str):  # saved in a withdrawal claim as text
+                row[column] = datetime.fromisoformat(stamp)
+        self.write(
+            "source_current",
+            entity_id,
+            public_id,
+            state,
+            row,
+            {k: v for k, v in refs.items() if v is not None},
+        )
+
     def _entity_of(self, public_id: Any) -> UUID | None:
         found = self.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (public_id,))
         return UUID(str(found[0])) if found else None
 
 
+SOURCE_COLUMNS = (
+    "hash12",
+    "record_type_code",
+    "title",
+    "issuer_name",
+    "official_reference",
+    "document_on",
+    "original_url",
+    "page_count",
+    "language_tags",
+    "licence_code",
+    "public_copy_key",
+    "sha256_hex",
+    "media_type",
+    "size_bytes",
+    "issuer_org_id",
+    "attribution",
+    "collected_at",
+    "last_unchanged_at",
+    "has_searchable_text",
+    "is_archived",
+)
 WORK_COLUMNS = (
     "title",
     "category_code",
@@ -822,7 +905,8 @@ def as_date(raw: Any) -> date | None:
 
 
 BUILDERS: dict[str, Target] = {
-    "person": Target("person_current", Projector.person),
+    "person": Target("person_current", Projector.person, ("photo_file",)),
+    "source_record": Target("source_current", Projector.source, SOURCE_COLUMNS),
     "office_term": Target(
         "office_term_current", Projector.office_term, ("legislature_term_id", "party_id")
     ),

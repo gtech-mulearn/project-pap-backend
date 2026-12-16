@@ -64,6 +64,15 @@ class Field:
             return None
         return self.key.partition(".")[2] or None
 
+    def allowed(self) -> set[str]:
+        """The codes a CODE field offers: its fixed codes and its template list's codes."""
+        from pap.ingest.collection.spec import load_spec  # loads the template file once
+
+        codes = set(self.codes)
+        if self.list_name:
+            codes |= set(load_spec().lists.get(self.list_name, {}).values())
+        return codes
+
     def describe(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "key": self.key,
@@ -75,6 +84,7 @@ class Field:
             out["language"] = self.language
         if self.type == CODE:
             out["list"] = self.list_name
+            out["codes"] = sorted(self.allowed())
         if self.type == REF:
             out["targets"] = list(self.targets)
             if self.literals:
@@ -543,6 +553,7 @@ _TEXT_SEARCH = {
     "affidavit_case": "case_number",
     "fund_scheme": "name.",
     "loan": "lender_name.",
+    "entity_image": "alt.",
 }
 
 
@@ -1489,5 +1500,71 @@ register(
             end_not_before_start("start_on", "balance_as_of"),
         ),
         extra={"dated_by": "balance_as_of"},
+    )
+)
+
+
+# ---------------------------------------------------------------- sources and images
+# A source record is a stored document or link. Its file, hash and link are its identity and
+# never change (rule 2); an editor corrects what we wrote about it (title, issuer, reference,
+# date, type, pages). A licence only tightens: a link-only source never becomes publishable
+# here (rule 10). A source cited by any live record cannot be withdrawn (rule 1).
+
+register(
+    Kind(
+        code="source_record",
+        label="Source (document or link)",
+        projection="source_current",
+        search_query=(
+            "SELECT e.public_id, coalesce(r.title ->> 'en', '') || ' · ' || "
+            "coalesce(r.original_url, ''), e.id FROM source_record r "
+            "JOIN entity e ON e.id = r.id "
+            "WHERE r.title ->> 'en' ILIKE %s OR e.public_id ILIKE %s ORDER BY 2 LIMIT %s"
+        ),
+        fields=(
+            Field("title.en", TEXT, "Title (English)", required=True),
+            Field("title.ml", TEXT, "Title (Malayalam)"),
+            Field("issuer_name.en", TEXT, "Published by"),
+            Field("official_reference", PLAIN, "Official number (G.O., circular)"),
+            Field("document_on", DATE, "Dated"),
+            Field("record_type_code", CODE, "Type", list_name="document_type"),
+            Field("page_count", WHOLE, "Pages"),
+            Field("publishable", BOOL, "May be republished (false: link only)"),
+        ),
+        rules=(at_least("page_count", 1),),
+        extra={"cites_itself": True, "only_tightens": "publishable"},
+        blockers=(
+            Dependent(
+                "claim",
+                "SELECT c.entity_id FROM claim c WHERE c.source_record_id = %s "
+                "AND c.field_key <> 'withdrawn' AND c.entity_id <> c.source_record_id",
+                "records citing it",
+            ),
+            _uses("evidence_link", "evidence_source_id", "promise evidence"),
+            _uses("government_claim", "source_record_id", "government statements"),
+            _uses("entity_image", "source_record_id", "images"),
+            Dependent(
+                "field_observation",
+                "SELECT observation_id FROM field_observation_source WHERE source_record_id = %s",
+                "field observations",
+            ),
+        ),
+    )
+)
+
+register(
+    Kind(
+        code="entity_image",
+        label="Image (portrait, picture, symbol)",
+        search_query=_text_search("entity_image"),
+        parents_query="SELECT subject_id FROM entity_image WHERE id = %s",
+        # A person's page shows their newest live portrait: withdrawing one rebuilds it.
+        refresh_parents=True,
+        fields=(
+            Field("alt.en", TEXT, "Description (English)"),
+            Field("alt.ml", TEXT, "Description (Malayalam)"),
+            Field("credit", PLAIN, "Credit"),
+            Field("licence_code", CODE, "Licence", list_name="licence"),
+        ),
     )
 )
