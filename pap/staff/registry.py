@@ -513,6 +513,25 @@ def _named_search(entity_type: str) -> str:
     )
 
 
+_TEXT_SEARCH = {"promise": "promise_text.", "government_claim": "statement."}
+
+
+def _text_search(entity_type: str) -> str:
+    """Records by the text their claims show (any language), or by ID. A withdrawn record is
+    found too, so it can be restored. Takes (pattern, pattern, limit)."""
+    prefix = _TEXT_SEARCH[entity_type]  # a literal from the table above, never user input
+    return (
+        "WITH shown AS (SELECT DISTINCT ON (c.entity_id, c.field_key) c.entity_id, "  # noqa: S608 - literals from _TEXT_SEARCH
+        "c.value #>> '{}' AS v FROM claim c JOIN entity e ON e.id = c.entity_id "
+        f"WHERE e.entity_type_code = '{entity_type}' AND c.field_key LIKE '{prefix}%%' "
+        "ORDER BY c.entity_id, c.field_key, c.valid_from DESC, c.chain_seq DESC) "
+        "SELECT e.public_id, coalesce(string_agg(s.v, ' · ' ORDER BY s.v), e.public_id), e.id "
+        f"FROM entity e LEFT JOIN shown s ON s.entity_id = e.id "
+        f"WHERE e.entity_type_code = '{entity_type}' GROUP BY e.id, e.public_id "
+        "HAVING bool_or(s.v ILIKE %s) OR e.public_id ILIKE %s ORDER BY 1 LIMIT %s"
+    )
+
+
 # Records that name a party or front through an identity column (not a claim).
 _ISSUED = Dependent("manifesto", "SELECT id FROM manifesto WHERE issuer_id = %s", "manifestos")
 
@@ -771,5 +790,196 @@ register(
         ),
         dependents=(_PLACE_IMAGES,),
         blockers=(_uses("local_body_district", "district_id", "local bodies"), *_PLACE_USES),
+    )
+)
+
+
+# ---------------------------------------------------------------- manifestos and promises
+# A promise's status is never a field: it is worked out from its evidence links (rule 6).
+
+
+_PLACE_KINDS = ("state", "district", "constituency", "local_body", "ward")
+
+register(
+    Kind(
+        code="manifesto",
+        label="Manifesto",
+        search_query=(
+            "SELECT e.public_id, coalesce(i.short_name ->> 'en', p.name ->> 'en', '') || ' · ' "
+            "|| coalesce(ec.name ->> 'en', ''), e.id FROM manifesto m "
+            "JOIN entity e ON e.id = m.id "
+            "LEFT JOIN party_current i ON i.entity_id = m.issuer_id "
+            "LEFT JOIN person_current p ON p.entity_id = m.issuer_id "
+            "LEFT JOIN election_current ec ON ec.entity_id = m.election_id "
+            "WHERE coalesce(i.short_name ->> 'en', p.name ->> 'en') ILIKE %s "
+            "OR e.public_id ILIKE %s ORDER BY 2, 1 LIMIT %s"
+        ),
+        parents_query=(
+            "SELECT v.parent FROM manifesto m, LATERAL (VALUES (m.election_id), (m.issuer_id)) "
+            "v(parent) WHERE m.id = %s"
+        ),
+        fields=(
+            Field("title.en", TEXT, "Title (English)"),
+            Field("title.ml", TEXT, "Title (Malayalam)"),
+            Field("issued_on", DATE, "Released on"),
+            Field("page_count", WHOLE, "Pages"),
+            Field("how_obtained_code", CODE, "How we got it", list_name="manifesto_how"),
+        ),
+        dependents=(_uses("promise", "manifesto_id", "promises"),),
+    )
+)
+
+register(
+    Kind(
+        code="promise",
+        label="Promise",
+        projection="promise_current",
+        search_query=_text_search("promise"),
+        parents_query="SELECT manifesto_id FROM promise WHERE id = %s",
+        refresh_parents=True,
+        fields=(
+            Field("promise_text.en", TEXT, "Promise (English)"),
+            Field("promise_text.ml", TEXT, "Promise (Malayalam)"),
+            Field(
+                "translation_method_code",
+                CODE,
+                "How it was translated",
+                list_name="translation_method",
+            ),
+            Field("topic_code", CODE, "Topic", list_name="topic"),
+            Field("department_id", REF, "Department", targets=("organisation",)),
+            Field("department_name.en", TEXT, "Department (as written, when not on record)"),
+            Field("target_quantity", NUMBER, "Target (number)"),
+            Field("target_unit_code", CODE, "Target unit", list_name="target_unit"),
+            Field("due_on", DATE, "Due by"),
+        ),
+        dependents=(
+            _uses("promise_place", "promise_id", "places"),
+            _uses("evidence_link", "promise_id", "evidence"),
+            _uses("government_claim", "subject_id", "government statements"),
+        ),
+        extra={
+            "go_together": {
+                "target_quantity": ("target_unit_code", "a target needs both a number and a unit")
+            },
+            "one_of": {
+                "department_id": (
+                    "department_name.en",
+                    "name the department either as a record or as written, not both",
+                )
+            },
+            "original_text": (
+                "SELECT m.manifesto_key FROM promise p JOIN manifesto m ON m.id = p.manifesto_id "
+                "WHERE p.id = %s"
+            ),
+        },
+    )
+)
+
+register(
+    Kind(
+        code="promise_place",
+        label="Place a promise applies to",
+        can_create=True,
+        search_query=(
+            "SELECT e.public_id, coalesce(pc.name ->> 'en', '') || ' · ' || pe.public_id, e.id "
+            "FROM promise_place x JOIN entity e ON e.id = x.id "
+            "JOIN entity pe ON pe.id = x.promise_id "
+            "LEFT JOIN place_current pc ON pc.entity_id = x.place_id "
+            "WHERE pc.name ->> 'en' ILIKE %s OR e.public_id ILIKE %s ORDER BY 2 LIMIT %s"
+        ),
+        parents_query=(
+            "SELECT v.parent FROM promise_place x, "
+            "LATERAL (VALUES (x.promise_id), (x.place_id)) v(parent) WHERE x.id = %s"
+        ),
+        fields=(
+            Field(
+                "promise_id",
+                REF,
+                "Promise",
+                required=True,
+                targets=("promise",),
+                create_only=True,
+                identity=True,
+            ),
+            # Part of the ID, and a claim like the loader's.
+            Field("place_id", REF, "Place", required=True, targets=_PLACE_KINDS, create_only=True),
+        ),
+    )
+)
+
+register(
+    Kind(
+        code="evidence_link",
+        label="Evidence for a promise",
+        can_create=True,
+        search_query=(
+            "SELECT e.public_id, x.evidence_key, e.id FROM evidence_link x "
+            "JOIN entity e ON e.id = x.id "
+            "WHERE x.evidence_key ILIKE %s OR e.public_id ILIKE %s "
+            "ORDER BY e.public_id LIMIT %s"
+        ),
+        parents_query=(
+            "SELECT v.parent FROM evidence_link x, "
+            "LATERAL (VALUES (x.promise_id), (x.work_id)) v(parent) "
+            "WHERE x.id = %s AND v.parent IS NOT NULL"
+        ),
+        fields=(
+            Field(
+                "promise_id",
+                REF,
+                "Promise",
+                required=True,
+                targets=("promise",),
+                create_only=True,
+                identity=True,
+            ),
+            # The kind and date of the document's event and the work it names are part of the
+            # link (its ID names them, and pages read the work from the link): to change one,
+            # withdraw the link and add the right one.
+            Field(
+                "event_type_code",
+                CODE,
+                "What the document records",
+                required=True,
+                list_name="evidence_event",
+                create_only=True,
+            ),
+            Field("event_on", DATE, "Dated", required=True, create_only=True),
+            Field("work_id", REF, "Work it names", targets=("work",), create_only=True),
+            Field("documented_quantity", NUMBER, "Quantity it documents"),
+            Field("order_target", NUMBER, "Target in the order"),
+            Field("is_cumulative", BOOL, "Quantity is a running total"),
+        ),
+        extra={
+            "dated_by": "event_on",  # as the loader: the link holds from the event
+            # A link added again after a withdrawal gets ~2, ~3: only one of them may be live.
+            "twins": (
+                "SELECT o.id, oe.public_id FROM evidence_link x JOIN evidence_link o "
+                "ON o.promise_id = x.promise_id AND o.evidence_source_id = x.evidence_source_id "
+                "AND split_part(o.evidence_key, '~', 1) = split_part(x.evidence_key, '~', 1) "
+                "AND o.id <> x.id JOIN entity oe ON oe.id = o.id WHERE x.id = %s"
+            ),
+        },
+    )
+)
+
+register(
+    Kind(
+        code="government_claim",
+        label="Government statement",
+        search_query=_text_search("government_claim"),
+        parents_query="SELECT subject_id FROM government_claim WHERE id = %s",
+        fields=(
+            Field("issued_by.en", TEXT, "Issued by"),
+            Field("statement.en", TEXT, "Statement (English)"),
+            Field("statement.ml", TEXT, "Statement (Malayalam)"),
+            Field("issued_on", DATE, "Issued on"),
+            Field("period_from", DATE, "Period from"),
+            Field("period_to", DATE, "Period to"),
+            Field("stated_figure", NUMBER, "Figure it states"),
+            Field("stated_total", NUMBER, "Total it states"),
+        ),
+        rules=(end_not_before_start("period_from", "period_to"),),
     )
 )

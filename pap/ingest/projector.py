@@ -462,6 +462,50 @@ class Projector:
             {k: v for k, v in refs.items() if v is not None},
         )
 
+    def promise(
+        self,
+        entity_id: UUID,
+        public_id: str,
+        state: str,
+        claims: dict[str, Shown],
+        kept: dict[str, Any],
+    ) -> None:
+        """promise_current: the manifesto from the identity row, everything else from the
+        claims. The status is not stored: it is worked out from the evidence when asked."""
+        manifesto_id, original = self.ledger.fetch_required(
+            "SELECT p.manifesto_id, m.manifesto_key FROM promise p "
+            "JOIN manifesto m ON m.id = p.manifesto_id WHERE p.id = %s",
+            (entity_id,),
+        )
+        texts, text_refs = text_map(claims, "promise_text")
+        department = value(claims, "department_id")
+        refs = {
+            "promise_text": text_refs.get(f"promise_text_{original}")
+            or text_refs.get("promise_text_en"),
+            **text_refs,
+            "topic_code": ref(claims, "topic_code"),
+            "department_id": ref(claims, "department_id"),
+            "target_quantity": ref(claims, "target_quantity"),
+            "target_unit_code": ref(claims, "target_unit_code"),
+            "due_on": ref(claims, "due_on"),
+        }
+        self.write(
+            "promise_current",
+            entity_id,
+            public_id,
+            state,
+            {
+                "manifesto_id": manifesto_id,
+                "promise_text": texts or None,
+                "topic_code": value(claims, "topic_code"),
+                "department_id": self._entity_of(department) if department else None,
+                "target_quantity": value(claims, "target_quantity"),
+                "target_unit_code": value(claims, "target_unit_code"),
+                "due_on": as_date(value(claims, "due_on")),
+            },
+            {k: v for k, v in refs.items() if v is not None},
+        )
+
     def _entity_of(self, public_id: Any) -> UUID | None:
         found = self.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (public_id,))
         return UUID(str(found[0])) if found else None
@@ -540,6 +584,7 @@ BUILDERS: dict[str, Target] = {
         kind: Target("place_current", Projector.place, PLACE_COLUMNS)
         for kind in ("constituency", "local_body", "ward", "district")
     },
+    "promise": Target("promise_current", Projector.promise),
     "election": Target(
         "election_current",
         Projector.election,

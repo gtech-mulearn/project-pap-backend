@@ -158,10 +158,68 @@ def front_membership(
     return Record(entity_id, public_id, kind, state)
 
 
+def promise_place(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A place a promise applies to (ID = promise + place, as the loader)."""
+    promise, place = editor.find_any(values["promise_id"]), editor.find_any(values["place_id"])
+    public_id = ids.promise_place(promise[1], place[1])
+    _taken(editor, public_id, "place link")
+    entity_id = editor.ledger.entity(public_id, "promise_place", promise[3])
+    editor.ledger.identity(
+        "promise_place",
+        entity_id,
+        {"state_code": promise[3], "promise_id": promise[0], "place_id": place[0]},
+    )
+    return Record(entity_id, public_id, kind, promise[3])
+
+
+def evidence_link(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A document that records progress on a promise. The ID names the promise, the event,
+    its date and the document (as the loader mints it); the document is the request's source.
+    A link already on record is refused; one that was withdrawn (a wrong work, say) is left
+    withdrawn and the new link gets the next free ID (~2, ~3), so a reload of the sheet finds
+    the withdrawn one and nothing is counted twice."""
+    source = editor.creating_source
+    if source is None or not source.hash12:
+        raise EditError(400, "bad_request", "evidence needs a document: name its source")
+    promise = editor.find_any(values["promise_id"])
+    work = editor.find_any(values["work_id"]) if values.get("work_id") else None
+    base = f"{values['event_type_code']}@{values['event_on']}#{source.hash12}"
+    key = base
+    for attempt in range(2, 100):
+        public_id = ids.evidence(promise[1], key)
+        found = editor.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (public_id,))
+        if found is None:
+            break
+        if UUID(str(found[0])) not in editor.withdrawn_among([UUID(str(found[0]))]):
+            raise EditError(409, "exists", "This evidence is already recorded.", {"id": public_id})
+        key = f"{base}~{attempt}"
+    else:
+        raise EditError(409, "exists", "Too many withdrawn links for this document.")
+    entity_id = editor.ledger.entity(public_id, "evidence_link", promise[3])
+    editor.ledger.identity(
+        "evidence_link",
+        entity_id,
+        {
+            "state_code": promise[3],
+            "promise_id": promise[0],
+            "work_id": work[0] if work else None,
+            "evidence_source_id": source.id,
+            "evidence_key": key,
+        },
+    )
+    return Record(entity_id, public_id, kind, promise[3])
+
+
 CREATORS: dict[str, Creator] = {
     "person": person,
     "person_link": person_link,
     "party": _party_like,
     "front": _party_like,
     "front_membership": front_membership,
+    "promise_place": promise_place,
+    "evidence_link": evidence_link,
 }

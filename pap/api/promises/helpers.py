@@ -47,7 +47,7 @@ from pap.api.common.constants import (
     STATUS_NO_RECORD,
     STATUS_STALLED,
 )
-from pap.api.common.facts import EntityFacts, published_facts
+from pap.api.common.facts import EntityFacts, live, published_facts
 from pap.api.promises.constants import MOVING
 from pap.api.works.helpers import work_statuses
 from pap.db.models import (
@@ -161,7 +161,9 @@ def promise_queryset() -> QuerySet[PromiseCurrent]:
 def promises_in(place_ids: Iterable[UUID]) -> QuerySet[PromiseCurrent]:
     """Published promises that apply to any of the given places."""
     return promise_queryset().filter(
-        entity_id__in=PromisePlace.objects.filter(place_id__in=list(place_ids)).values("promise_id")
+        entity_id__in=live(PromisePlace.objects.filter(place_id__in=list(place_ids))).values(
+            "promise_id"
+        )
     )
 
 
@@ -172,9 +174,11 @@ def promise_rows(promises: Sequence[PromiseCurrent]) -> list[PromiseRow]:
     ids = [p.entity_id for p in promises]
     # Only links whose own cited document is publishable count, like every public fact.
     links = list(
-        EvidenceLink.objects.filter(
-            promise_id__in=ids,
-            evidence_source_id__in=SourceRecord.objects.filter(publishable=True).values("id"),
+        live(
+            EvidenceLink.objects.filter(
+                promise_id__in=ids,
+                evidence_source_id__in=SourceRecord.objects.filter(publishable=True).values("id"),
+            )
         ).order_by("id_id")
     )
     kinds = published_facts(link.id_id for link in links)

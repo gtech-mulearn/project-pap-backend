@@ -139,6 +139,8 @@ class Editor:
 
     def __init__(self, cursor: Any, raw_connection: Any, actor: str = STAFF_CONSOLE) -> None:
         self.ledger = Ledger(cursor, raw_connection)
+        # The source of the record being created (an evidence link's ID names its document).
+        self.creating_source: SourceRow | None = None
         try:
             self.ledger.act_as(actor)
         except RuntimeError as exc:
@@ -346,6 +348,7 @@ class Editor:
                 422, "rule_broken", "The record would break a rule.", {"fields": dict(broken)}
             )
         source = self.source(state, request.source)
+        self.creating_source = source
         record = creator(self, kind, cleaned, state, force_new)
         self.lock(record)
         broken = self.record_rules(record, {}, cleaned)
@@ -354,6 +357,9 @@ class Editor:
                 422, "rule_broken", "The record would break a rule.", {"fields": dict(broken)}
             )
         valid_from = request.valid_from or _today()
+        dated_by = kind.extra.get("dated_by")  # evidence holds from its document's date
+        if request.valid_from is None and dated_by and cleaned.get(dated_by):
+            valid_from = min(date.fromisoformat(str(cleaned[dated_by])), _today())
         written = {}
         for f in kind.fields:
             if f.identity or cleaned.get(f.key) is None:
@@ -567,6 +573,23 @@ class Editor:
             )[0]
             if seat_type != "ac":
                 problems.append(("parent_pc_id", "only an Assembly seat lies in a Lok Sabha seat"))
+        for key, (other, message) in record.kind.extra.get("go_together", {}).items():
+            if (after.get(key) is None) != (after.get(other) is None) and (
+                (before.get(key) is None) == (before.get(other) is None) or not before
+            ):
+                missing = other if after.get(other) is None else key
+                problems.append((missing, message))
+        for key, (other, message) in record.kind.extra.get("one_of", {}).items():
+            both = after.get(key) is not None and after.get(other) is not None
+            known = before.get(key) is not None and before.get(other) is not None
+            if both and not known:
+                problems.append((other, message))
+        original = record.kind.extra.get("original_text")
+        if original:
+            language = self.ledger.fetchone(original, (record.entity_id,))
+            key = f"promise_text.{language[0]}" if language and language[0] else None
+            if key and before.get(key) is not None and after.get(key) is None:
+                problems.append((key, "the text in the manifesto's own language cannot be cleared"))
         for key in record.kind.extra.get("not_itself", ()):
             if after.get(key) == record.public_id and before.get(key) != record.public_id:
                 problems.append((key, "a record cannot name itself here"))
@@ -917,6 +940,20 @@ class Editor:
                 "This record belongs to a withdrawn record; restore that first.",
                 {"withdrawn_parents": parents},
             )
+        twins_query = record.kind.extra.get("twins")  # records that hold the same identity
+        if twins_query:
+            self.ledger.cursor.execute(twins_query, (record.entity_id,))
+            twins = self.ledger.cursor.fetchall()
+            hidden = self.withdrawn_among([UUID(str(t[0])) for t in twins])
+            live_twins = sorted(t[1] for t in twins if UUID(str(t[0])) not in hidden)
+            if live_twins:
+                raise EditError(
+                    409,
+                    "twin_live",
+                    "Another record holds the same fact; withdraw it first, or it would count "
+                    "twice.",
+                    {"twins": live_twins},
+                )
         source = (
             self.source(record.state, request.source)
             if request.source

@@ -120,6 +120,7 @@ def person_coverage(person: PersonCurrent) -> dict[str, str]:
     """
     has_works = WorkCurrent.objects.filter(proposed_by_person_id=person.entity_id).exists()
     has_promises = PromiseCurrent.objects.filter(
+        # A withdrawn manifesto goes with its promises, so their rows are already gone.
         manifesto_id__in=Manifesto.objects.filter(issuer_id=person.entity_id).values("id")
     ).exists()
     has_affidavits = AffidavitCurrent.objects.filter(
