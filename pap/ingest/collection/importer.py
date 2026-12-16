@@ -1111,13 +1111,33 @@ class CollectionImporter:
         ) or self.ledger.find_external(
             self.state, "eci_result_row", raw_key, scope=contest.public_id
         )
+        if found is None and self._one_candidate_named(row, name):
+            # The same candidacy loaded earlier under another key, such as a key that kept a
+            # title in the name ("Advocate A.m.ariff"): the one candidate of this name on this
+            # same ballot. Two of one name on the ballot (namesakes) never match this way.
+            same = self.resolve.candidacy_named(contest.entity_id, name)
+            found = same[2] if same else None
         # A candidacy row carries no father's name, so it is never matched to a person
         # recorded elsewhere (CLAUDE.md: name + father's name + age + district, else the merge
-        # queue). The key above only finds this same candidacy again on a re-upload.
+        # queue). The keys above only find this same candidacy again.
         if found is None:
             found = self._mint_or_queue(row, name, place.id)[0]
         self.ledger.external_id(found, self.state, "eci_result_row", key, scope=contest.public_id)
         return found, self._public(found)
+
+    def _one_candidate_named(self, row: Row, name: str) -> bool:
+        """True when no other Candidates row of this contest has the same name."""
+        key = name_key(text.person_name(name))
+        return (
+            sum(
+                1
+                for other in self.found.rows.get("Candidates", [])
+                if not other.skipped
+                and other.get("contest_ref") == row.get("contest_ref")
+                and name_key(text.person_name(other.get("ballot_name_en") or "")) == key
+            )
+            == 1
+        )
 
     def _public(self, entity_id: UUID) -> str:
         return str(

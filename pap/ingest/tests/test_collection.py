@@ -401,6 +401,29 @@ def test_a_namesake_at_the_same_place_goes_to_the_merge_queue(tmp_path: Path) ->
 
 @pytest.mark.db
 @pytest.mark.django_db
+def test_a_candidate_loaded_under_an_older_key_is_found_on_the_same_ballot(
+    tmp_path: Path,
+) -> None:
+    """An earlier load kept the title in the name and in the key ("Advocate A.m.ariff");
+    the sheet gives the name without it. The one candidate of that name on the same ballot
+    is the same candidacy: no second person, nothing for the merge queue."""
+    _load(factory.write(tmp_path / "a.xlsx"))
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE external_id SET external_key = 'ac-77:advocate test candidate one' "
+            "WHERE system_code = 'eci_result_row' AND external_key = 'ac-77:test candidate one'"
+        )
+    people = _count("SELECT count(*) FROM entity WHERE entity_type_code = 'person'")
+    data = factory.rows()
+    data["Candidates"][0]["ballot_name_en"] = "Adv, Test Candidate One"
+    output = _load(factory.write(tmp_path / "b.xlsx", data), "--all")
+    assert "no new duplicate records" in output
+    assert _count("SELECT count(*) FROM entity WHERE entity_type_code = 'person'") == people
+    assert _count("SELECT count(*) FROM merge_queue_item") == 0
+
+
+@pytest.mark.db
+@pytest.mark.django_db
 def test_a_link_only_source_stays_link_only(tmp_path: Path) -> None:
     _load(factory.write(tmp_path / "a.xlsx"))
     data = factory.rows()

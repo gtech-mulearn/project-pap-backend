@@ -18,7 +18,10 @@ _LATIN = re.compile(r"[A-Za-z]")
 # Indian mobile numbers (optionally +91 / 0 prefixed) and email addresses: never stored.
 _PHONE = re.compile(r"(?<![\d/])(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?![\d/])")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_HONORIFIC = re.compile(r"^(?:shri|smt|sri|kum|dr|adv)(?:\.\s*|\s+)", re.IGNORECASE)
+# Longer titles first; "Adv, Name" (comma) occurs in ECI candidate lists.
+_HONORIFIC = re.compile(
+    r"^(?:shri|smt|sri|kum|dr|advocate|adv|professor|prof)(?:[.,]\s*|\s+)", re.IGNORECASE
+)
 
 
 def clean(value: Any) -> Any:
@@ -115,7 +118,7 @@ def as_date(value: Any) -> tuple[date | None, str | None]:
 
 
 def person_name(value: str) -> str:
-    """Name as written, without a leading courtesy title (Shri, Smt., Adv., Dr.)."""
+    """Name as written, without a leading courtesy title (Shri, Smt., Adv., Dr., Prof.)."""
     previous = None
     while previous != value:
         previous = value
