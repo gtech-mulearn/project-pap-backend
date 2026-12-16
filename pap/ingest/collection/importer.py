@@ -515,7 +515,11 @@ class CollectionImporter:
         columns: dict[str, Any],
         refs: Refs,
     ) -> None:
+        """Write the row, then rebuild it from the claims when the projector knows the kind:
+        the page then shows the claim shown (a staff correction survives a reload), and the
+        row keeps the columns no claim backs (written here first)."""
         self.ledger.upsert_current(table, entity_id, public_id, state, columns, refs)
+        Projector(self.ledger).rebuild(entity_id)
 
     def warn(self, row: Row, message: str, column: str | None = None) -> None:
         self.found.add("warn", row.tab, row.number, message, column)

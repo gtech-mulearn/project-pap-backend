@@ -8,6 +8,10 @@ order as pap/api/common/facts.py).
 
 A withdrawn record (its `withdrawn` claim says true) has no projection row: the row is a copy,
 and the ledger keeps every claim. Restoring the record rebuilds the row.
+
+A few columns are not backed by any claim (an office term's House term, set by the loader from
+the sheet's House terms tab). A rebuild keeps them from the row it replaces; a withdrawal saves
+them in its claim's locator (`kept`), so a restore can put them back.
 """
 
 from __future__ import annotations
@@ -105,7 +109,17 @@ def ref(claims: dict[str, Shown], key: str) -> dict[str, Any] | None:
     return found.ref if found and found.value is not None else None
 
 
-Builder = Callable[["Projector", UUID, str, str, dict[str, Shown]], None]
+Builder = Callable[["Projector", UUID, str, str, dict[str, Shown], dict[str, Any]], None]
+
+
+@dataclass(frozen=True)
+class Target:
+    """Where a kind's projection row lives and how it is built. `kept` are the columns no
+    claim backs: a rebuild keeps them from the row it replaces."""
+
+    table: str
+    build: Builder
+    kept: tuple[str, ...] = ()
 
 
 class Projector:
@@ -121,15 +135,60 @@ class Projector:
             (entity_id,),
         )
         public_id, kind, state = row
-        builder = BUILDERS.get(kind)
-        if builder is None:
+        target = BUILDERS.get(kind)
+        if target is None:
             return
-        table, build = builder
         claims = shown_claims(self.ledger, entity_id, state)
         if is_withdrawn(claims):
-            self.remove(table, entity_id, state)
+            self.remove(target.table, entity_id, state)
             return
-        build(self, entity_id, public_id, state, claims)
+        kept = self.current_kept(target, entity_id, state)
+        if kept is None:
+            kept = self.saved_kept(target, entity_id, state)
+        target.build(self, entity_id, public_id, state, claims, kept)
+
+    def kept_for_withdrawal(self, entity_id: UUID) -> dict[str, Any]:
+        """The row's unclaimed columns, as JSON, for the withdrawal claim to save."""
+        row = self.ledger.fetch_required(
+            "SELECT entity_type_code, state_code FROM entity WHERE id = %s", (entity_id,)
+        )
+        target = BUILDERS.get(row[0])
+        if target is None or not target.kept:
+            return {}
+        kept = self.current_kept(target, entity_id, row[1]) or {}
+        return {k: str(v) if isinstance(v, UUID) else v for k, v in kept.items() if v is not None}
+
+    def current_kept(self, target: Target, entity_id: UUID, state: str) -> dict[str, Any] | None:
+        """The unclaimed columns of the row there now (None when there is no row)."""
+        if not target.kept:
+            return {}
+        found = self.ledger.fetchone(
+            self.ledger._sql(
+                sql.SQL("SELECT {c} FROM {t} WHERE entity_id = %s AND state_code = %s").format(
+                    c=sql.SQL(", ").join(map(sql.Identifier, target.kept)),
+                    t=sql.Identifier(target.table),
+                )
+            ),
+            (entity_id, state),
+        )
+        return dict(zip(target.kept, found, strict=True)) if found else None
+
+    def saved_kept(self, target: Target, entity_id: UUID, state: str) -> dict[str, Any]:
+        """The unclaimed columns the last withdrawal saved (a restored record has no row)."""
+        if not target.kept:
+            return {}
+        found = self.ledger.fetchone(
+            "SELECT source_locator -> 'kept' FROM claim WHERE state_code = %s "
+            "AND entity_id = %s AND field_key = %s AND source_locator ? 'kept' "
+            "ORDER BY chain_seq DESC LIMIT 1",
+            (state, entity_id, WITHDRAWN),
+        )
+        saved = found[0] if found else None
+        if isinstance(saved, str):
+            saved = json.loads(saved)
+        if not isinstance(saved, dict):
+            return {}
+        return {k: saved.get(k) for k in target.kept}
 
     def remove(self, table: str, entity_id: UUID, state: str) -> None:
         self.ledger.cursor.execute(
@@ -158,7 +217,14 @@ class Projector:
 
     # ------------------------------------------------------------ builders
 
-    def person(self, entity_id: UUID, public_id: str, state: str, claims: dict[str, Shown]) -> None:
+    def person(
+        self,
+        entity_id: UUID,
+        public_id: str,
+        state: str,
+        claims: dict[str, Shown],
+        kept: dict[str, Any],
+    ) -> None:
         """person_current: name, gender, slug, search key and the live profile links."""
         name, refs = text_map(claims, "name")
         gender = value(claims, "gender_code")
@@ -195,7 +261,68 @@ class Projector:
             refs,
         )
 
+    def office_term(
+        self,
+        entity_id: UUID,
+        public_id: str,
+        state: str,
+        claims: dict[str, Shown],
+        kept: dict[str, Any],
+    ) -> None:
+        """office_term_current: holder and post from the identity row, the place from the
+        post, everything else from the claims shown. The House term (legislature_term_id) is
+        not a claim: the loader sets it and a rebuild keeps it. So is the party of a minister's
+        term from the MP and MLA workbook, which has no party claim: kept until one is made."""
+        post_id, person_id, place_id = self.ledger.fetch_required(
+            "SELECT t.post_id, t.person_id, p.place_id FROM office_term t "
+            "JOIN post p ON p.id = t.post_id WHERE t.id = %s",
+            (entity_id,),
+        )
+        party = value(claims, "party_id")
+        party_id = None if "party_id" in claims else kept.get("party_id")
+        if party and party != shared.INDEPENDENT:
+            found = self.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (party,))
+            party_id = found[0] if found else None
+        portfolio = value(claims, "portfolio.en")
+        refs = {
+            "person": ref(claims, "person_id"),
+            "party": ref(claims, "party_id"),
+            "start_on": ref(claims, "start_on"),
+            "end_on": ref(claims, "end_on"),
+            "end_kind": ref(claims, "end_kind_code"),
+            "portfolio": ref(claims, "portfolio.en"),
+        }
+        self.write(
+            "office_term_current",
+            entity_id,
+            public_id,
+            state,
+            {
+                "post_id": post_id,
+                "person_id": person_id,
+                "place_id": place_id,
+                "party_id": party_id,
+                "start_on": as_date(value(claims, "start_on")),
+                "end_on": as_date(value(claims, "end_on")),
+                "start_kind_code": value(claims, "start_kind_code"),
+                "end_kind_code": value(claims, "end_kind_code"),
+                "portfolio": {"en": portfolio} if portfolio else None,
+                "legislature_term_id": kept.get("legislature_term_id"),
+            },
+            {k: v for k, v in refs.items() if v is not None},
+        )
 
-BUILDERS: dict[str, tuple[str, Builder]] = {
-    "person": ("person_current", Projector.person),
+
+def as_date(raw: Any) -> date | None:
+    """A date claim (stored as YYYY-MM-DD text) as a date."""
+    if raw is None or isinstance(raw, date):
+        return raw
+    return date.fromisoformat(str(raw))
+
+
+BUILDERS: dict[str, Target] = {
+    "person": Target("person_current", Projector.person),
+    "office_term": Target(
+        "office_term_current", Projector.office_term, ("legislature_term_id", "party_id")
+    ),
 }

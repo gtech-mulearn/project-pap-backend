@@ -32,9 +32,9 @@ from django.utils import timezone
 
 from pap.ingest import text
 from pap.ingest.ledger import Ledger, SourceRow
-from pap.ingest.projector import Projector, Shown, is_withdrawn, shown_claims
+from pap.ingest.projector import Projector, Shown, as_date, is_withdrawn, shown_claims
 from pap.ingest.workbooks import SourceDef
-from pap.shared.constants import WITHDRAWN
+from pap.shared.constants import SHARED_POSTS, WITHDRAWN
 from pap.staff import checks
 from pap.staff import registry as r
 from pap.staff.actor import STAFF_CONSOLE
@@ -268,9 +268,21 @@ class Editor:
 
     def search(self, kind: r.Kind, query: str, limit: int = MAX_LISTED) -> list[dict[str, Any]]:
         """Records of a kind whose title (the value shown) contains the query."""
-        if not kind.title_field:
-            return []
         pattern = "%" + re.sub(r"([%_\\])", r"\\\1", query.strip()) + "%"
+        if kind.search_query:
+            self.ledger.cursor.execute(kind.search_query, (pattern, pattern, limit))
+        elif not kind.title_field:
+            return []
+        else:
+            self._search_title(kind, pattern, limit)
+        found = self.ledger.cursor.fetchall()
+        hidden = self.withdrawn_among([UUID(str(row[2])) for row in found])
+        return [
+            {"id": public_id, "title": title, "withdrawn": UUID(str(eid)) in hidden}
+            for public_id, title, eid in found
+        ]
+
+    def _search_title(self, kind: r.Kind, pattern: str, limit: int) -> None:
         self.ledger.cursor.execute(
             "WITH shown AS (SELECT DISTINCT ON (c.entity_id) c.entity_id, c.value #>> '{}' "
             "AS title FROM claim c JOIN entity e ON e.id = c.entity_id "
@@ -280,12 +292,6 @@ class Editor:
             "WHERE s.title ILIKE %s ORDER BY s.title, e.public_id LIMIT %s",
             (kind.code, kind.title_field, pattern, limit),
         )
-        found = self.ledger.cursor.fetchall()
-        hidden = self.withdrawn_among([UUID(str(row[2])) for row in found])
-        return [
-            {"id": public_id, "title": title, "withdrawn": UUID(str(eid)) in hidden}
-            for public_id, title, eid in found
-        ]
 
     def withdrawn_among(self, entity_ids: list[UUID]) -> set[UUID]:
         if not entity_ids:
@@ -339,7 +345,7 @@ class Editor:
         source = self.source(state, request.source)
         record = creator(self, kind, cleaned, state, force_new)
         self.lock(record)
-        broken = self.record_rules(record, cleaned)
+        broken = self.record_rules(record, {}, cleaned)
         if broken:
             raise EditError(
                 422, "rule_broken", "The record would break a rule.", {"fields": dict(broken)}
@@ -455,10 +461,13 @@ class Editor:
         cleaned: dict[str, Any] = {k: None for k, v in values.items() if v is None}
         cleaned |= self.check_values(kind, {k: v for k, v in values.items() if v is not None})
 
-        # 2. Rules over the record as it would be.
-        after = {k: s.value for k, s in shown.items()} | cleaned
-        broken = [p for rule in kind.rules for p in rule(after)]
-        broken += self.record_rules(record, after)
+        # 2. Rules over the record as it would be. Only problems this edit brings are refused:
+        # an older record that already breaks a rule can still have other fields corrected.
+        before_values = {k: s.value for k, s in shown.items()}
+        after = before_values | cleaned
+        known = [p for rule in kind.rules for p in rule(before_values)]
+        broken = [p for rule in kind.rules for p in rule(after) if p not in known]
+        broken += self.record_rules(record, before_values, after)
         if broken:
             raise EditError(
                 422, "rule_broken", "The record would break a rule.", {"fields": dict(broken)}
@@ -535,10 +544,62 @@ class Editor:
             "unchanged": unchanged,
         }
 
-    def record_rules(self, record: Record, after: dict[str, Any]) -> list[tuple[str, str]]:
-        """Rules that need the database (one sitting holder per seat, and so on). Kinds add
-        theirs in later phases; none for the kinds registered so far."""
-        return []
+    def record_rules(
+        self, record: Record, before: dict[str, Any], after: dict[str, Any]
+    ) -> list[tuple[str, str]]:
+        """Rules that need the database. Like the kind rules, only problems the change brings
+        count."""
+        problems: list[tuple[str, str]] = []
+        if record.kind.extra.get("one_sitting_holder"):
+            problems += self._overlapping_terms(record, before, after)
+        return problems
+
+    def _overlapping_terms(
+        self, record: Record, before: dict[str, Any], after: dict[str, Any]
+    ) -> list[tuple[str, str]]:
+        """A post has one holder at a time: a term's dates may not come to overlap another
+        live term of the same post (one ending on the day the next begins is fine). A
+        committee's member post is shared, so it is left out."""
+        span_before = (as_date(before.get("start_on")), as_date(before.get("end_on")))
+        span_after = (as_date(after.get("start_on")), as_date(after.get("end_on")))
+        if span_before == span_after:
+            return []
+        role = self.ledger.fetch_required(
+            "SELECT p.role_code FROM office_term t JOIN post p ON p.id = t.post_id WHERE t.id = %s",
+            (record.entity_id,),
+        )[0]
+        if role in SHARED_POSTS:
+            return []
+        self.ledger.cursor.execute(
+            "SELECT c.entity_id, c.public_id, c.start_on, c.end_on FROM office_term_current c "
+            "JOIN office_term t ON t.id = c.entity_id "
+            "WHERE t.post_id = (SELECT post_id FROM office_term WHERE id = %s) "
+            "AND c.entity_id <> %s ORDER BY c.start_on NULLS FIRST, c.public_id",
+            (record.entity_id, record.entity_id),
+        )
+        rows = self.ledger.cursor.fetchall()
+        hidden = self.withdrawn_among([UUID(str(row[0])) for row in rows])
+        others = [
+            (public_id, start, end)
+            for eid, public_id, start, end in rows
+            if UUID(str(eid)) not in hidden
+        ]
+
+        def clashes(span: tuple[date | None, date | None]) -> list[str]:
+            return [pid for pid, start, end in others if _overlap(span, (start, end))]
+
+        new = [pid for pid in clashes(span_after) if pid not in clashes(span_before)]
+        if not new:
+            return []
+        field = "end_on" if span_before[1] != span_after[1] else "start_on"
+        return [
+            (
+                field,
+                "these dates overlap another term of the same post ("
+                + ", ".join(new[:5])
+                + "); a post has one holder at a time, so correct or end that term first",
+            )
+        ]
 
     def _valid_from(self, key: str, before: Shown | None, request: Request) -> date:
         if request.valid_from is None:
@@ -577,6 +638,8 @@ class Editor:
     def _reference(self, f: r.Field, value: str) -> tuple[Any, str | None]:
         """The public ID of the record a REF names: it exists, is of an allowed kind, is not
         withdrawn, and a merged person is replaced by the person kept."""
+        if value in f.literals:
+            return value, None
         try:
             target = self.find_any(value)
         except EditError as exc:
@@ -740,6 +803,11 @@ class Editor:
         explicit = self.source(record.state, request.source) if request.source else None
         for each in (*family, record):
             self.lock(each)
+            locator = self._locator(request)
+            kept = self.projector.kept_for_withdrawal(each.entity_id)
+            if kept:
+                # Columns no claim backs (a term's House term): saved so a restore keeps them.
+                locator["kept"] = kept
             self.ledger.correct(
                 each.entity_id,
                 each.state,
@@ -747,7 +815,7 @@ class Editor:
                 True,
                 _today(),
                 explicit or self.editorial_source(each, None, fallback=record),
-                self._locator(request),
+                locator,
                 request.reason,
             )
             self.after_change(each)
@@ -882,6 +950,13 @@ class Editor:
                 "VALUES (%s, %s, 'refresh') ON CONFLICT DO NOTHING",
                 (f"staff:{stamp}", entity_id),
             )
+
+
+def _overlap(a: tuple[date | None, date | None], b: tuple[date | None, date | None]) -> bool:
+    """Two date spans share a day beyond a handover (no start: always; no end: still on)."""
+    low = max(a[0] or date.min, b[0] or date.min)
+    high = min(a[1] or date.max, b[1] or date.max)
+    return low < high
 
 
 def _same(before: Shown | None, new: Any, explicit: SourceRow | None) -> bool:

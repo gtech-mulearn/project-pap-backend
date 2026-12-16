@@ -656,6 +656,7 @@ class Importer:
                 "portfolio": refs.get("portfolio.en"),
             },
         )
+        Projector(self.ledger).rebuild(term_id)
 
     def _state_place(self) -> tuple[UUID, str]:
         """The state as a place, so state-level posts (Chief Minister, ministers) can sit on it."""
@@ -728,6 +729,7 @@ class Importer:
             },
             {"start_on": refs.get("start_on"), "portfolio": refs.get("portfolio.en")},
         )
+        Projector(self.ledger).rebuild(term_id)
 
     def _portraits(self) -> None:
         """Attach each supplied photo to the sitting member it is named for (unpublished)."""
@@ -981,6 +983,7 @@ class Importer:
             },
             {"person": refs.get("person_id"), "party": refs.get("party_id")},
         )
+        Projector(self.ledger).rebuild(term_id)
 
 
 def _financial_year_start(day: date) -> int:

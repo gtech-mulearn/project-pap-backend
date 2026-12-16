@@ -42,8 +42,10 @@ class Field:
     # CODE: the template pick list, and/or fixed codes when the template has none.
     list_name: str | None = None
     codes: tuple[str, ...] = ()
-    # REF: the record kinds (entity types) the value may name.
+    # REF: the record kinds (entity types) the value may name, and plain words it may hold
+    # instead (a term's party is "independent" when there is none).
     targets: tuple[str, ...] = ()
+    literals: tuple[str, ...] = ()
     # Tidy a value before it is checked and stored (for example a person's name).
     normalise: Callable[[Any], Any] | None = None
     # Part of the record's ID (a link's URL): given when the record is created, never
@@ -72,6 +74,8 @@ class Field:
             out["list"] = self.list_name
         if self.type == REF:
             out["targets"] = list(self.targets)
+            if self.literals:
+                out["literals"] = list(self.literals)
         if self.create_only:
             out["create_only"] = True
         return out
@@ -112,6 +116,9 @@ class Kind:
     rules: tuple[Rule, ...] = ()
     # Text shown in lists: the field whose value names the record.
     title_field: str | None = None
+    # Finding records when no single field names them: SQL taking (pattern, pattern, limit)
+    # and giving (public_id, title, entity id).
+    search_query: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     def field(self, key: str) -> Field | None:
@@ -230,3 +237,65 @@ register(
     )
 )
 
+
+# ---------------------------------------------------------------- offices
+
+
+def end_kind_needs_end(values: dict[str, Any]) -> list[tuple[str, str]]:
+    """A term that ended says when and how; one that did not says neither."""
+    if values.get("end_kind_code") and not values.get("end_on"):
+        return [("end_on", "give the end date when the term has an end kind")]
+    if values.get("end_on") and not values.get("end_kind_code"):
+        return [("end_kind_code", "give how the term ended (term_end, resigned, died, ...)")]
+    return []
+
+
+START_KINDS = ("elected", "by_election", "nominated", "elected_by_council")
+
+register(
+    Kind(
+        code="office_term",
+        label="Office term",
+        projection="office_term_current",
+        # The holder and the post's place: their pages list the term, and a term cannot be
+        # restored while either is withdrawn.
+        parents_query=(
+            "SELECT v.parent FROM office_term t JOIN post p ON p.id = t.post_id, "
+            "LATERAL (VALUES (t.person_id), (p.place_id)) v(parent) WHERE t.id = %s"
+        ),
+        refresh_parents=True,
+        search_query=(
+            "SELECT e.public_id, coalesce(pc.name ->> 'en', '') || ' · ' || e.public_id, e.id "
+            "FROM office_term t JOIN entity e ON e.id = t.id "
+            "LEFT JOIN person_current pc ON pc.entity_id = t.person_id "
+            "WHERE pc.name ->> 'en' ILIKE %s OR e.public_id ILIKE %s "
+            "ORDER BY pc.name ->> 'en', e.public_id LIMIT %s"
+        ),
+        fields=(
+            Field(
+                "person_id",
+                REF,
+                "Person",
+                required=True,
+                targets=("person",),
+                create_only=True,
+            ),
+            Field(
+                "party_id",
+                REF,
+                "Party",
+                targets=("party",),
+                literals=("independent",),
+            ),
+            Field("start_on", DATE, "Start date"),
+            Field("start_kind_code", CODE, "How it began", codes=START_KINDS),
+            Field("end_on", DATE, "End date"),
+            Field("end_kind_code", CODE, "How it ended", list_name="end_kind"),
+            Field("portfolio.en", TEXT, "Portfolio (English)"),
+            Field("age_at_election", WHOLE, "Age when elected"),
+            Field("age_at_start", WHOLE, "Age at the start"),
+        ),
+        rules=(end_not_before_start("start_on", "end_on"), end_kind_needs_end),
+        extra={"one_sitting_holder": True},
+    )
+)

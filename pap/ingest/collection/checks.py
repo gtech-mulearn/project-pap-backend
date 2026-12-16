@@ -21,6 +21,7 @@ from django.db.backends.utils import CursorWrapper
 from pap.ingest import text
 from pap.ingest.constants import CHAIN_COLUMNS
 from pap.ingest.ledger import chain_rows, check_chain
+from pap.shared.constants import SHARED_POSTS
 
 # Tables the loader writes outside the entity registry. The import_* audit tables are left
 # out: they record each upload, so a second upload is meant to add to them.
@@ -126,14 +127,16 @@ def duplicate_scan(cursor: CursorWrapper, state: str) -> list[str]:
             f"person {name!r} at one place under {len(members)} IDs: {sorted(members.values())}"
         )
 
-    # Posts: one post held by two people over the same start date.
+    # Posts: one post held by two people over the same start date (a committee's members
+    # share their post, so they are left out).
     for post, start, holders in _rows(
         cursor,
         "SELECT e.public_id, c.start_on, array_agg(DISTINCT c.person_id::text) "
         "FROM office_term_current c JOIN entity e ON e.id = c.post_id "
-        "WHERE c.state_code = %s AND c.start_on IS NOT NULL "
+        "JOIN post p ON p.id = c.post_id "
+        "WHERE c.state_code = %s AND c.start_on IS NOT NULL AND p.role_code <> ALL(%s) "
         "GROUP BY e.public_id, c.start_on HAVING count(DISTINCT c.person_id) > 1",
-        (state,),
+        (state, sorted(SHARED_POSTS)),
     ):
         found.append(f"post {post} has {len(holders)} holders starting {start}")
 
