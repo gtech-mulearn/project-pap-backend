@@ -6,6 +6,8 @@
     PATCH  records/{id}                        correct some fields
     PUT    records/{id}                        set every editable field (none may be missing)
     DELETE records/{id}                        withdraw (soft delete), with a reason
+    POST   kinds/{kind}/records                add a record (with a source; people are checked
+                                               against others of the same name)
     POST   records/{id}/restore                undo a withdrawal
     DELETE records/{id}/fields/{field}         clear one value
 
@@ -154,6 +156,13 @@ class KindRecordsView(_StaffView):
             raise ApiError(400, "bad_request", "Give at least two letters in `q`.")
         rows = self.run(request, lambda e: e.search(found, query), write=False)
         return Response({"kind": kind, "records": rows})
+
+    def post(self, request: Request, kind: str) -> Response:
+        found = r.kind_of(kind)
+        if found is None:
+            raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
+        result = self.run(request, lambda e: e.create(found, request.data), write=True)
+        return Response(result, status=200 if result.get("check") else 201)
 
 
 class RecordView(_StaffView):

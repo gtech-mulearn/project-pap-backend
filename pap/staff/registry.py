@@ -12,6 +12,7 @@ collection_v2.json), so the sheet and the console accept the same codes.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -45,6 +46,11 @@ class Field:
     targets: tuple[str, ...] = ()
     # Tidy a value before it is checked and stored (for example a person's name).
     normalise: Callable[[Any], Any] | None = None
+    # Part of the record's ID (a link's URL): given when the record is created, never
+    # edited afterwards (IDs never change). To change it, withdraw the record and add another.
+    create_only: bool = False
+    # Kept only in the record's identity row (a link's person), not as a claim.
+    identity: bool = False
 
     @property
     def language(self) -> str | None:
@@ -66,6 +72,8 @@ class Field:
             out["list"] = self.list_name
         if self.type == REF:
             out["targets"] = list(self.targets)
+        if self.create_only:
+            out["create_only"] = True
         return out
 
 
@@ -90,9 +98,17 @@ class Kind:
     label: str
     fields: tuple[Field, ...]
     projection: str | None = None  # the *_current table rebuilt after an edit
+    # Its own children: withdrawn with it when the request says cascade=true.
     dependents: tuple[Dependent, ...] = ()
+    # Records that hang on it but are not its own (a person's terms and candidacies): while
+    # one is live the record cannot be withdrawn, cascade or not.
+    blockers: tuple[Dependent, ...] = ()
     # The records this one hangs under (it cannot be restored while one is withdrawn).
     parents_query: str | None = None
+    # The parents' projection rows include this record (a person's links): rebuild them.
+    refresh_parents: bool = False
+    # Records of this kind can be created through the API (pap/staff/creators.py).
+    can_create: bool = False
     rules: tuple[Rule, ...] = ()
     # Text shown in lists: the field whose value names the record.
     title_field: str | None = None
@@ -106,8 +122,13 @@ class Kind:
             "kind": self.code,
             "label": self.label,
             "fields": [f.describe() for f in self.fields],
-            "can_create": False,
+            "can_create": self.can_create,
         }
+
+    @property
+    def editable(self) -> tuple[Field, ...]:
+        """Fields PATCH and PUT may change (not the ones inside the record's ID)."""
+        return tuple(f for f in self.fields if not f.create_only)
 
 
 def end_not_before_start(start: str, end: str) -> Rule:
@@ -135,6 +156,21 @@ def kind_of(code: str) -> Kind | None:
 # ---------------------------------------------------------------- people
 
 HONORIFICS = ("Adv.", "Dr.", "Prof.", "Shri", "Smt.")
+_TITLE_EN = re.compile(
+    r"^(?:shri|smt|sri|kum|dr|advocate|adv|professor|prof)(?:[.,]\s*|\s+)", re.IGNORECASE
+)
+_TITLE_ML = re.compile(r"^(?:അഡ്വ|ഡോ|പ്രൊഫ|ശ്രീ|ശ്രീമതി)\s*\.")
+
+
+def name_without_title(values: dict[str, Any]) -> list[tuple[str, str]]:
+    """A courtesy title goes in `honorific`, never in the name (as the loaders store it)."""
+    problems = []
+    for key, pattern in (("name.en", _TITLE_EN), ("name.ml", _TITLE_ML)):
+        value = values.get(key)
+        if isinstance(value, str) and pattern.match(value):
+            problems.append((key, "starts with a title; put the title in `honorific` instead"))
+    return problems
+
 
 register(
     Kind(
@@ -142,11 +178,55 @@ register(
         label="Person",
         projection="person_current",
         title_field="name.en",
+        can_create=True,
         fields=(
             Field("name.en", TEXT, "Name (English)", required=True),
             Field("name.ml", TEXT, "Name (Malayalam)"),
             Field("honorific", CODE, "Title", codes=HONORIFICS),
             Field("gender_code", CODE, "Gender", list_name="gender"),
         ),
+        rules=(name_without_title,),
+        dependents=(
+            Dependent("person_link", "SELECT id FROM person_link WHERE person_id = %s", "links"),
+            Dependent(
+                "entity_image", "SELECT id FROM entity_image WHERE subject_id = %s", "photos"
+            ),
+        ),
+        blockers=(
+            Dependent("office_term", "SELECT id FROM office_term WHERE person_id = %s", "terms"),
+            Dependent("candidacy", "SELECT id FROM candidacy WHERE person_id = %s", "candidacies"),
+        ),
     )
 )
+
+register(
+    Kind(
+        code="person_link",
+        label="Profile link",
+        title_field="url",
+        can_create=True,
+        parents_query="SELECT person_id FROM person_link WHERE id = %s",
+        refresh_parents=True,
+        fields=(
+            Field(
+                "person_id",
+                REF,
+                "Person",
+                required=True,
+                targets=("person",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "link_kind_code",
+                CODE,
+                "Kind of link",
+                required=True,
+                list_name="link_type",
+                create_only=True,
+            ),
+            Field("url", URL, "Link", required=True, create_only=True),
+        ),
+    )
+)
+

@@ -41,6 +41,7 @@ from pap.staff.actor import STAFF_CONSOLE
 
 SOURCE_KINDS = ("official_api", "official_document", "community_data", "observation", "editorial")
 EDITORIAL = "editorial"
+DEFAULT_STATE = "kl"  # the pilot state; a request may name another
 MAX_REASON = 1000
 MAX_LISTED = 50
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
@@ -280,13 +281,13 @@ class Editor:
             (kind.code, kind.title_field, pattern, limit),
         )
         found = self.ledger.cursor.fetchall()
-        hidden = self._withdrawn_among([UUID(str(row[2])) for row in found])
+        hidden = self.withdrawn_among([UUID(str(row[2])) for row in found])
         return [
             {"id": public_id, "title": title, "withdrawn": UUID(str(eid)) in hidden}
             for public_id, title, eid in found
         ]
 
-    def _withdrawn_among(self, entity_ids: list[UUID]) -> set[UUID]:
+    def withdrawn_among(self, entity_ids: list[UUID]) -> set[UUID]:
         if not entity_ids:
             return set()
         self.ledger.cursor.execute(
@@ -296,6 +297,98 @@ class Editor:
             (WITHDRAWN, [str(i) for i in entity_ids]),
         )
         return {UUID(str(e)) for e, v in self.ledger.cursor.fetchall() if _json(v) is True}
+
+    # ------------------------------------------------------------ creating
+
+    def create(self, kind: r.Kind, body: Any) -> dict[str, Any]:
+        """A new record: its identity (pap/staff/creators.py), then one claim per value, all
+        citing the source the request names (a new fact needs a document, rule 1)."""
+        from pap.staff.creators import CREATORS
+
+        creator = CREATORS.get(kind.code)
+        if not kind.can_create or creator is None:
+            raise EditError(422, "not_creatable", f"{kind.label} records cannot be added here.")
+        if not isinstance(body, dict):
+            raise bad("send a JSON object")
+        force_new = body.get("force_new", False)
+        if not isinstance(force_new, bool):
+            raise bad("`force_new` is true or false")
+        state = body.get("state", DEFAULT_STATE)
+        if (
+            not isinstance(state, str)
+            or self.ledger.fetchone("SELECT 1 FROM state WHERE state_code = %s", (state,)) is None
+        ):
+            raise bad(f"`state` {state!r} is not a known state code")
+        request = parse_request({k: v for k, v in body.items() if k not in ("force_new", "state")})
+        if not request.source:
+            raise bad("a new record needs a `source` (the document that records it)")
+        values = _as_dict(body.get("values"), "values")
+        names = {f.key for f in kind.fields}
+        unknown = sorted(set(values) - names)
+        if unknown:
+            raise bad(f"{kind.label} has no field {', '.join(map(repr, unknown))}")
+        missing = sorted(f.key for f in kind.fields if f.required and values.get(f.key) is None)
+        if missing:
+            raise bad("these fields are required: " + ", ".join(missing), {"missing": missing})
+        cleaned = self.check_values(kind, {k: v for k, v in values.items() if v is not None})
+        broken = [p for rule in kind.rules for p in rule(cleaned)]
+        if broken:
+            raise EditError(
+                422, "rule_broken", "The record would break a rule.", {"fields": dict(broken)}
+            )
+        source = self.source(state, request.source)
+        record = creator(self, kind, cleaned, state, force_new)
+        self.lock(record)
+        broken = self.record_rules(record, cleaned)
+        if broken:
+            raise EditError(
+                422, "rule_broken", "The record would break a rule.", {"fields": dict(broken)}
+            )
+        valid_from = request.valid_from or _today()
+        written = {}
+        for f in kind.fields:
+            if f.identity or cleaned.get(f.key) is None:
+                continue
+            ref = self.ledger.correct(
+                record.entity_id,
+                record.state,
+                f.key,
+                cleaned[f.key],
+                valid_from,
+                source,
+                self._locator(request),
+                request.reason,
+                machine_translated=f.key in request.machine_translated,
+            )
+            written[f.key] = {"value": cleaned[f.key], "claim_id": ref["claim"]}
+        self.after_change(record)
+        return {
+            "id": record.public_id,
+            "kind": kind.code,
+            "created": True,
+            "values": written,
+            "source": source.hash12 or None,
+            "valid_from": valid_from.isoformat(),
+        }
+
+    def check_values(self, kind: r.Kind, values: dict[str, Any]) -> dict[str, Any]:
+        """Every value checked against its field (all problems reported at once)."""
+        cleaned: dict[str, Any] = {}
+        problems: dict[str, str] = {}
+        for key, raw in values.items():
+            f = kind.field(key)
+            if f is None:
+                continue
+            value, problem = checks.check(f, raw, self._codes_in_use(kind, f))
+            if problem is None and f.type == r.REF:
+                value, problem = self._reference(f, value)
+            if problem:
+                problems[key] = problem
+            else:
+                cleaned[key] = value
+        if problems:
+            raise bad("Some values were refused.", {"fields": problems})
+        return cleaned
 
     # ------------------------------------------------------------ correcting fields
 
@@ -315,7 +408,15 @@ class Editor:
         self, record: Record, values: dict[str, Any], request: Request, *, full: bool = False
     ) -> dict[str, Any]:
         kind = record.kind
-        names = {f.key for f in kind.fields}
+        fixed = sorted(set(values) & {f.key for f in kind.fields if f.create_only})
+        if fixed:
+            raise EditError(
+                422,
+                "part_of_id",
+                f"{', '.join(fixed)} is part of this record's ID and cannot change; withdraw "
+                "the record and add a new one instead.",
+            )
+        names = {f.key for f in kind.editable}
         unknown = sorted(set(values) - names)
         if unknown:
             raise EditError(
@@ -343,26 +444,16 @@ class Editor:
             )
 
         # 1. Check every value (all problems at once).
-        cleaned: dict[str, Any] = {}
-        problems: dict[str, str] = {}
-        for key, raw in values.items():
-            f = kind.field(key)
-            if f is None:  # unknown keys were refused above
-                continue
-            if raw is None:
-                if f.required:
-                    problems[key] = "is required and cannot be cleared"
-                cleaned[key] = None
-                continue
-            value, problem = checks.check(f, raw, self._codes_in_use(kind, f))
-            if problem is None and f.type == r.REF:
-                value, problem = self._reference(f, value)
-            if problem:
-                problems[key] = problem
-            else:
-                cleaned[key] = value
-        if problems:
-            raise bad("Some values were refused.", {"fields": problems})
+        required = sorted(
+            k for k, v in values.items() if v is None and (f := kind.field(k)) and f.required
+        )
+        if required:
+            raise bad(
+                "Some values were refused.",
+                {"fields": dict.fromkeys(required, "is required and cannot be cleared")},
+            )
+        cleaned: dict[str, Any] = {k: None for k, v in values.items() if v is None}
+        cleaned |= self.check_values(kind, {k: v for k, v in values.items() if v is not None})
 
         # 2. Rules over the record as it would be.
         after = {k: s.value for k, s in shown.items()} | cleaned
@@ -388,7 +479,7 @@ class Editor:
             )
 
         # 4. Write one claim per changed field.
-        explicit = self.source(record, request.source) if request.source else None
+        explicit = self.source(record.state, request.source) if request.source else None
         changed, unchanged = [], []
         for key, new in cleaned.items():
             before = shown.get(key)
@@ -492,7 +583,7 @@ class Editor:
             return None, exc.message
         if target[2] not in f.targets:
             return None, f"{value!r} is a {target[2]}, not a {' or '.join(f.targets)}"
-        if target[0] in self._withdrawn_among([target[0]]):
+        if target[0] in self.withdrawn_among([target[0]]):
             return None, f"{target[1]!r} is withdrawn"
         return target[1], None
 
@@ -515,7 +606,7 @@ class Editor:
 
     # ------------------------------------------------------------ sources
 
-    def source(self, record: Record, given: dict[str, Any]) -> SourceRow:
+    def source(self, state: str, given: dict[str, Any]) -> SourceRow:
         """The source a request names: an existing source record, or a new web link."""
         kind = given.get("kind", "official_document")
         if kind not in SOURCE_KINDS:
@@ -569,20 +660,28 @@ class Editor:
                 source_kind_code=kind,
                 publishable=not bool(given.get("link_only")),
             ),
-            record.state,
+            state,
         )
 
-    def editorial_source(self, record: Record, before: Shown | None) -> SourceRow:
+    def editorial_source(
+        self, record: Record, before: Shown | None, fallback: Record | None = None
+    ) -> SourceRow:
         """An editorial fix cites the source of the value it corrects, or failing that the
-        source of the record's latest claim. A record with no claims needs a source."""
+        source of the record's latest claim (or of `fallback`, the parent being withdrawn,
+        for a child with no claims of its own, such as a photo). Otherwise a source is
+        needed."""
         if before is not None:
             source_id = before.source_id
         else:
-            row = self.ledger.fetchone(
-                "SELECT source_record_id FROM claim WHERE state_code = %s AND entity_id = %s "
-                "ORDER BY created_at DESC, chain_seq DESC LIMIT 1",
-                (record.state, record.entity_id),
-            )
+            row = None
+            for each in (record, fallback):
+                if each is None or row is not None:
+                    continue
+                row = self.ledger.fetchone(
+                    "SELECT source_record_id FROM claim WHERE state_code = %s "
+                    "AND entity_id = %s ORDER BY created_at DESC, chain_seq DESC LIMIT 1",
+                    (each.state, each.entity_id),
+                )
             if row is None:
                 raise bad("this record cites no source yet: name one in `source`")
             source_id = UUID(str(row[0]))
@@ -618,6 +717,15 @@ class Editor:
                 "cascade=true to withdraw them in the same request with the same reason.",
                 {"children": [c.public_id for c in family][:MAX_LISTED]},
             )
+        blocking = [b for each in (record, *family) for b in self.blockers(each)]
+        if blocking:
+            raise EditError(
+                409,
+                "still_used",
+                f"{len(blocking)} record(s) depend on this one (terms, candidacies, ...); "
+                "withdraw or correct them first.",
+                {"used_by": blocking[:MAX_LISTED]},
+            )
         leaving = {record.public_id, *(c.public_id for c in family)}
         pointing = [
             p for each in (record, *family) for p in self.referring(each) if p["id"] not in leaving
@@ -629,7 +737,7 @@ class Editor:
                 f"{len(pointing)} record(s) name this one; change them first.",
                 {"named_by": pointing[:MAX_LISTED]},
             )
-        explicit = self.source(record, request.source) if request.source else None
+        explicit = self.source(record.state, request.source) if request.source else None
         for each in (*family, record):
             self.lock(each)
             self.ledger.correct(
@@ -638,7 +746,7 @@ class Editor:
                 WITHDRAWN,
                 True,
                 _today(),
-                explicit or self.editorial_source(each, None),
+                explicit or self.editorial_source(each, None, fallback=record),
                 self._locator(request),
                 request.reason,
             )
@@ -677,7 +785,7 @@ class Editor:
                 {"withdrawn_parents": parents},
             )
         source = (
-            self.source(record, request.source)
+            self.source(record.state, request.source)
             if request.source
             else self.editorial_source(record, shown[WITHDRAWN])
         )
@@ -708,7 +816,7 @@ class Editor:
             (record.public_id, record.public_id),
         )
         found = self.ledger.cursor.fetchall()
-        hidden = self._withdrawn_among([UUID(str(row[0])) for row in found])
+        hidden = self.withdrawn_among([UUID(str(row[0])) for row in found])
         return [
             {"id": public_id, "kind": kind, "field": key}
             for eid, public_id, kind, key in found
@@ -725,8 +833,27 @@ class Editor:
                 (record.entity_id,),
             )
             out += [(UUID(str(a)), b, c, d) for a, b, c, d in self.ledger.cursor.fetchall()]
-        hidden = self._withdrawn_among([c[0] for c in out])
+        hidden = self.withdrawn_among([c[0] for c in out])
         return [c for c in out if c[0] not in hidden]
+
+    def blockers(self, record: Record) -> list[dict[str, str]]:
+        """Live records that depend on this one and are not its own children."""
+        found: list[tuple[UUID, str, str]] = []
+        for blocker in record.kind.blockers:
+            self.ledger.cursor.execute(
+                "SELECT e.id, e.public_id, e.entity_type_code FROM entity e "  # noqa: S608 - SQL from the registry
+                f"WHERE e.id IN ({blocker.query}) ORDER BY e.public_id",
+                (record.entity_id,),
+            )
+            found += [(UUID(str(a)), b, c) for a, b, c in self.ledger.cursor.fetchall()]
+        hidden = self.withdrawn_among([f[0] for f in found])
+        return [{"id": b, "kind": c} for a, b, c in found if a not in hidden]
+
+    def parents(self, record: Record) -> list[UUID]:
+        if not record.kind.parents_query:
+            return []
+        self.ledger.cursor.execute(record.kind.parents_query, (record.entity_id,))
+        return [UUID(str(row[0])) for row in self.ledger.cursor.fetchall()]
 
     def withdrawn_parents(self, record: Record) -> list[str]:
         if not record.kind.parents_query:
@@ -737,19 +864,24 @@ class Editor:
             (record.entity_id,),
         )
         rows = self.ledger.cursor.fetchall()
-        hidden = self._withdrawn_among([UUID(str(row[0])) for row in rows])
+        hidden = self.withdrawn_among([UUID(str(row[0])) for row in rows])
         return [public_id for eid, public_id in rows if UUID(str(eid)) in hidden]
 
     # ------------------------------------------------------------ after a change
 
     def after_change(self, record: Record) -> None:
         """Rebuild the projection row and queue the record's pages for a refresh."""
-        self.projector.rebuild(record.entity_id)
-        self.ledger.cursor.execute(
-            "INSERT INTO publish_outbox (event_key, entity_id, action_code) "
-            "VALUES (%s, %s, 'refresh') ON CONFLICT DO NOTHING",
-            (f"staff:{timezone.now().isoformat()}", record.entity_id),
-        )
+        touched = [record.entity_id]
+        if record.kind.refresh_parents:
+            touched += self.parents(record)
+        stamp = timezone.now().isoformat()
+        for entity_id in touched:
+            self.projector.rebuild(entity_id)
+            self.ledger.cursor.execute(
+                "INSERT INTO publish_outbox (event_key, entity_id, action_code) "
+                "VALUES (%s, %s, 'refresh') ON CONFLICT DO NOTHING",
+                (f"staff:{stamp}", entity_id),
+            )
 
 
 def _same(before: Shown | None, new: Any, explicit: SourceRow | None) -> bool:

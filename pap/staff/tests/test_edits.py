@@ -440,10 +440,10 @@ def test_clearing_a_field(client: Client, loaded: None) -> None:
 
 @override_settings(**ON)
 def test_a_named_record_cannot_be_withdrawn(client: Client, loaded: None) -> None:
-    pid = person_id("Test Councillor Three")  # office terms name this person
+    pid = person_id("Test Councillor Three")  # office terms hang on this person
     response = send(client, "delete", url(pid), {"reason": REASON})
     assert response.status_code == 409
-    assert response.json()["error"]["code"] == "still_named"
+    assert response.json()["error"]["code"] == "still_used"
     assert current(pid)
 
 
