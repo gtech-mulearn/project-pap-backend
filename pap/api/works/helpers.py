@@ -43,7 +43,7 @@ from pap.api.common.constants import (
     STATUS_NO_RECORD,
     STATUS_STALLED,
 )
-from pap.api.common.facts import published_facts
+from pap.api.common.facts import live, published_facts
 from pap.api.elections.helpers import as_int
 from pap.api.works.constants import (
     COMPLETION_EVENTS,
@@ -254,7 +254,7 @@ def work_rows(works: Sequence[WorkCurrent]) -> list[WorkRow]:
     ids = [w.entity_id for w in works]
     events = load_events(ids)
     places: dict[UUID, list[UUID]] = defaultdict(list)
-    for work_id, place_id in WorkPlace.objects.filter(work_id__in=ids).values_list(
+    for work_id, place_id in live(WorkPlace.objects.filter(work_id__in=ids)).values_list(
         "work_id", "place_id"
     ):
         places[work_id].append(place_id)
@@ -321,7 +321,7 @@ def work_rows(works: Sequence[WorkCurrent]) -> list[WorkRow]:
 def works_in(place_ids: Iterable[UUID]) -> QuerySet[WorkCurrent]:
     """Published works located in any of the given places."""
     return WorkCurrent.objects.filter(
-        entity_id__in=WorkPlace.objects.filter(place_id__in=list(place_ids)).values("work_id")
+        entity_id__in=live(WorkPlace.objects.filter(place_id__in=list(place_ids))).values("work_id")
     )
 
 

@@ -11,6 +11,7 @@ from typing import Any
 
 from rest_framework import generics
 
+from pap.api.common.facts import live
 from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
 from pap.api.common.pagination import read_paging
 from pap.api.observations import helpers
@@ -40,7 +41,7 @@ class ObservationListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
             rows = rows.filter(work_id=work.entity_id)
         elif params.get("place"):
             place_ids = descendant_ids(get_place(params["place"]))
-            works = WorkPlace.objects.filter(place_id__in=place_ids).values("work_id")
+            works = live(WorkPlace.objects.filter(place_id__in=place_ids)).values("work_id")
             rows = rows.filter(ward_id__in=place_ids) | rows.filter(work_id__in=works)
         else:
             raise bad_request("work or place is required")

@@ -72,6 +72,7 @@ class Record:
     kind: r.Kind
     state: str
     redirected_from: str | None = None
+    scope: UUID | None = None  # the place a new record's claims are scoped to (a work's seat)
 
 
 @dataclass
@@ -374,6 +375,7 @@ class Editor:
                 self._locator(request),
                 request.reason,
                 machine_translated=f.key in request.machine_translated,
+                scope_place_id=record.scope,
             )
             written[f.key] = {"value": cleaned[f.key], "claim_id": ref["claim"]}
         self.after_change(record)
@@ -523,6 +525,7 @@ class Editor:
             changed.append((key, before, new, ref["claim"], valid_from, source))
 
         if changed:
+            self.add_aliases(record, before_values, after)
             self.after_change(record)
             now = self.claims(record)
             for key, *_rest, claim_id, _vf, _src in changed:
@@ -552,6 +555,20 @@ class Editor:
             ],
             "unchanged": unchanged,
         }
+
+    def add_aliases(self, record: Record, before: dict[str, Any], after: dict[str, Any]) -> None:
+        """A corrected official number (a work's order number) is added as an alias, so a
+        later upload that names the work by it finds this record. The old number stays an
+        alias too: identifiers are never deleted."""
+        alias = record.kind.extra.get("external_key")
+        if not alias:
+            return
+        key, system, scope_field = alias
+        new = after.get(key)
+        if new and new != before.get(key):
+            self.ledger.external_id(
+                record.entity_id, record.state, system, str(new), str(after.get(scope_field) or "")
+            )
 
     def record_rules(
         self, record: Record, before: dict[str, Any], after: dict[str, Any]
@@ -590,6 +607,19 @@ class Editor:
             key = f"promise_text.{language[0]}" if language and language[0] else None
             if key and before.get(key) is not None and after.get(key) is None:
                 problems.append((key, "the text in the manifesto's own language cannot be cleared"))
+        alias = record.kind.extra.get("external_key")
+        if alias:
+            key, system, scope_field = alias
+            new = after.get(key)
+            if new and new != before.get(key):
+                holder = self.ledger.find_external(
+                    record.state, system, str(new), str(after.get(scope_field) or "")
+                )
+                if holder is not None and holder != record.entity_id:
+                    other = self.ledger.fetch_required(
+                        "SELECT public_id FROM entity WHERE id = %s", (holder,)
+                    )
+                    problems.append((key, f"{new} is already the number of {other[0]}"))
         for key in record.kind.extra.get("not_itself", ()):
             if after.get(key) == record.public_id and before.get(key) != record.public_id:
                 problems.append((key, "a record cannot name itself here"))

@@ -141,6 +141,16 @@ class Kind:
         return tuple(f for f in self.fields if not f.create_only)
 
 
+def at_most(key: str, limit: int) -> Rule:
+    def rule(values: dict[str, Any]) -> list[tuple[str, str]]:
+        found = values.get(key)
+        if found is not None and float(found) > limit:
+            return [(key, f"{key} ({found}) is more than {limit}")]
+        return []
+
+    return rule
+
+
 def end_not_before_start(start: str, end: str) -> Rule:
     def rule(values: dict[str, Any]) -> list[tuple[str, str]]:
         first, last = values.get(start), values.get(end)
@@ -513,7 +523,12 @@ def _named_search(entity_type: str) -> str:
     )
 
 
-_TEXT_SEARCH = {"promise": "promise_text.", "government_claim": "statement."}
+_TEXT_SEARCH = {
+    "promise": "promise_text.",
+    "government_claim": "statement.",
+    "work": "title.",
+    "field_observation": "observation.",
+}
 
 
 def _text_search(entity_type: str) -> str:
@@ -981,5 +996,169 @@ register(
             Field("stated_total", NUMBER, "Total it states"),
         ),
         rules=(end_not_before_start("period_from", "period_to"),),
+    )
+)
+
+
+# ---------------------------------------------------------------- works and money
+# A work's status and its sanctioned, released and spent totals are never fields: they are
+# worked out from its money events (rules 5 and 6).
+
+_IS_AC = (
+    "SELECT 1 FROM place_current WHERE public_id = %s AND seat_type_code = 'ac'",
+    "is not an Assembly seat",
+)
+AMOUNT_BASES = ("transaction", "cumulative", "revised_total")
+
+register(
+    Kind(
+        code="work",
+        label="Work (project)",
+        projection="work_current",
+        can_create=True,
+        search_query=_text_search("work"),
+        parents_query="SELECT place_id FROM work_place WHERE work_id = %s",
+        fields=(
+            Field("title.en", TEXT, "Title (English)", required=True),
+            Field("title.ml", TEXT, "Title (Malayalam)"),
+            # The fund and the seat are part of the work's ID (as the loader mints it).
+            Field(
+                "scheme_id",
+                REF,
+                "Fund scheme",
+                required=True,
+                targets=("fund_scheme",),
+                create_only=True,
+            ),
+            Field(
+                "assembly_seat_id",
+                REF,
+                "Assembly seat",
+                required=True,
+                targets=("constituency",),
+                target_check=_IS_AC,
+                create_only=True,
+                identity=True,
+            ),
+            Field("sanction_financial_year_start", CODE, "Year sanctioned", list_name="fy"),
+            Field("project_reference", PLAIN, "Order number"),
+            Field("implementing_office_name.en", TEXT, "Carried out by (office)"),
+            Field("location_description.en", TEXT, "Where (as written)"),
+            Field("proposed_by_name", PLAIN, "Proposed by (as written)"),
+            Field("is_multi_seat", BOOL, "Spans several seats (left out of seat totals)"),
+            Field("planned_start_on", DATE, "Planned start"),
+            Field("due_on", DATE, "Due by"),
+        ),
+        rules=(end_not_before_start("planned_start_on", "due_on"),),
+        # One work per order number within a fund (the loader's alias).
+        extra={"external_key": ("project_reference", "work_order_reference", "scheme_id")},
+        dependents=(
+            _uses("money_event", "work_id", "money events"),
+            _uses("work_place", "work_id", "places"),
+            _uses("field_observation", "work_id", "site checks"),
+        ),
+        blockers=(_uses("evidence_link", "work_id", "promise evidence"),),
+    )
+)
+
+register(
+    Kind(
+        code="money_event",
+        label="Money event (order, release, bill, certificate)",
+        can_create=True,
+        search_query=(
+            "SELECT e.public_id, x.event_key, e.id FROM money_event x "
+            "JOIN entity e ON e.id = x.id "
+            "WHERE x.event_key ILIKE %s OR e.public_id ILIKE %s ORDER BY e.public_id LIMIT %s"
+        ),
+        parents_query="SELECT work_id FROM money_event WHERE id = %s",
+        fields=(
+            Field(
+                "work_id",
+                REF,
+                "Work",
+                required=True,
+                targets=("work",),
+                create_only=True,
+                identity=True,
+            ),
+            # The kind of step, its date and its order are the event's identity (a corrected
+            # amount supersedes; it is never a second step): to change one, withdraw the
+            # event and add the right one.
+            Field(
+                "event_type_code",
+                CODE,
+                "Step",
+                required=True,
+                list_name="event_type",
+                create_only=True,
+            ),
+            Field("event_on", DATE, "Dated", required=True, create_only=True),
+            Field("order_reference", PLAIN, "Order number", create_only=True),
+            Field("amount_paise", PAISE, "Amount (paise)"),
+            Field("amount_basis_code", CODE, "The amount is", codes=AMOUNT_BASES),
+            Field("stage_in_record_code", CODE, "Stage the record names", list_name="stage"),
+        ),
+        extra={
+            "dated_by": "event_on",
+            "twins": (
+                "SELECT o.id, oe.public_id FROM money_event x JOIN money_event o "
+                "ON o.work_id = x.work_id "
+                "AND split_part(o.event_key, '~', 1) = split_part(x.event_key, '~', 1) "
+                "AND o.id <> x.id JOIN entity oe ON oe.id = o.id WHERE x.id = %s"
+            ),
+        },
+    )
+)
+
+register(
+    Kind(
+        code="work_place",
+        label="Place a work is in",
+        can_create=True,
+        search_query=(
+            "SELECT e.public_id, coalesce(pc.name ->> 'en', '') || ' · ' || we.public_id, e.id "
+            "FROM work_place x JOIN entity e ON e.id = x.id "
+            "JOIN entity we ON we.id = x.work_id "
+            "LEFT JOIN place_current pc ON pc.entity_id = x.place_id "
+            "WHERE pc.name ->> 'en' ILIKE %s OR e.public_id ILIKE %s ORDER BY 2 LIMIT %s"
+        ),
+        parents_query=(
+            "SELECT v.parent FROM work_place x, "
+            "LATERAL (VALUES (x.work_id), (x.place_id)) v(parent) WHERE x.id = %s"
+        ),
+        fields=(
+            Field(
+                "work_id",
+                REF,
+                "Work",
+                required=True,
+                targets=("work",),
+                create_only=True,
+                identity=True,
+            ),
+            Field("place_id", REF, "Place", required=True, targets=_PLACE_KINDS, create_only=True),
+        ),
+    )
+)
+
+register(
+    Kind(
+        code="field_observation",
+        label="Field observation (site check, ward sabha visit)",
+        search_query=_text_search("field_observation"),
+        parents_query=("SELECT coalesce(work_id, ward_id) FROM field_observation WHERE id = %s"),
+        # Seen by the team, never an official figure (it is shown beside one, never
+        # instead). The day and the words are its identity.
+        fields=(
+            Field("observation.en", TEXT, "What was seen (English)"),
+            Field("observation.ml", TEXT, "What was seen (Malayalam)"),
+            Field("how_known_code", CODE, "How it is known", list_name="how_known"),
+            Field("stage_seen_code", CODE, "Stage seen", list_name="stage"),
+            Field("work_done_pct", NUMBER, "Work done (%)"),
+            Field("amount_spent_stated_paise", PAISE, "Amount spent, as told (paise)"),
+            Field("expected_on", DATE, "Expected to finish"),
+        ),
+        rules=(at_most("work_done_pct", 100),),
     )
 )

@@ -452,6 +452,7 @@ class Ledger:
         locator: dict[str, Any],
         reason: dict[str, str],
         machine_translated: bool = False,
+        scope_place_id: UUID | None = None,
     ) -> dict[str, Any]:
         """Append a claim that replaces the latest one for this field, with an editor's reason.
 
@@ -459,7 +460,8 @@ class Ledger:
         the value shown. (claim() treats a value as unchanged when any earlier claim from the
         same source held it, so putting back an older value would write nothing.) The new
         claim keeps the scope place of the claim it replaces, and always carries the editor's
-        reason, also when it is the field's first claim (a withdrawal, a value added).
+        reason, also when it is the field's first claim (a withdrawal, a value added). A
+        field's first claim takes `scope_place_id` (a new work's seat, as the loader gives).
         """
         latest = self.fetchone(
             "SELECT id, chain_seq, hash, scope_place_id FROM claim "
@@ -477,7 +479,7 @@ class Ledger:
             locator,
             None if latest is None else (latest[0], int(latest[1]), bytes(latest[2])),
             reason,
-            None if latest is None else latest[3],
+            scope_place_id if latest is None else latest[3],
             machine_translated,
             always_reason=True,
         )

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pap.ingest import ids, text
 from pap.ingest.collection.resolve import name_key
@@ -186,19 +186,9 @@ def evidence_link(
     if source is None or not source.hash12:
         raise EditError(400, "bad_request", "evidence needs a document: name its source")
     promise = editor.find_any(values["promise_id"])
-    work = editor.find_any(values["work_id"]) if values.get("work_id") else None
+    linked = editor.find_any(values["work_id"]) if values.get("work_id") else None
     base = f"{values['event_type_code']}@{values['event_on']}#{source.hash12}"
-    key = base
-    for attempt in range(2, 100):
-        public_id = ids.evidence(promise[1], key)
-        found = editor.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (public_id,))
-        if found is None:
-            break
-        if UUID(str(found[0])) not in editor.withdrawn_among([UUID(str(found[0]))]):
-            raise EditError(409, "exists", "This evidence is already recorded.", {"id": public_id})
-        key = f"{base}~{attempt}"
-    else:
-        raise EditError(409, "exists", "Too many withdrawn links for this document.")
+    key, public_id = _free_id(editor, base, lambda k: ids.evidence(promise[1], k), "evidence")
     entity_id = editor.ledger.entity(public_id, "evidence_link", promise[3])
     editor.ledger.identity(
         "evidence_link",
@@ -206,12 +196,137 @@ def evidence_link(
         {
             "state_code": promise[3],
             "promise_id": promise[0],
-            "work_id": work[0] if work else None,
+            "work_id": linked[0] if linked else None,
             "evidence_source_id": source.id,
             "evidence_key": key,
         },
     )
     return Record(entity_id, public_id, kind, promise[3])
+
+
+def _free_id(editor: Editor, base: str, make: Callable[[str], str], what: str) -> tuple[str, str]:
+    """(key, public ID) for a record keyed by what its document says. One already live is
+    refused; one that was withdrawn (a wrong amount or work, say) stays withdrawn and the
+    new record gets the next free key (~2, ~3), so a reload of the sheet finds the withdrawn
+    one and nothing counts twice. Restoring a withdrawn twin is refused while one is live."""
+    key = base
+    for attempt in range(2, 100):
+        public_id = make(key)
+        found = editor.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (public_id,))
+        if found is None:
+            return key, public_id
+        if UUID(str(found[0])) not in editor.withdrawn_among([UUID(str(found[0]))]):
+            raise EditError(409, "exists", f"This {what} is already recorded.", {"id": public_id})
+        key = f"{base}~{attempt}"
+    raise EditError(409, "exists", f"Too many withdrawn records of this {what}.")
+
+
+def _seat_of(editor: Editor, work_id: UUID) -> UUID | None:
+    """The Assembly seat a work's claims are scoped to (the loader scopes them so)."""
+    found = editor.ledger.fetchone(
+        "SELECT scope_place_id FROM claim WHERE entity_id = %s AND scope_place_id IS NOT NULL "
+        "ORDER BY chain_seq LIMIT 1",
+        (work_id,),
+    )
+    return UUID(str(found[0])) if found else None
+
+
+def work(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A new work, keyed like the loader's: by its order number within its fund, else by a
+    fresh key. One already on record under that order number is refused; a work in the same
+    seat and fund with the same title is a likely duplicate (force_new to add it anyway).
+    The work is linked to its Assembly seat, as the loader links it."""
+    scheme = editor.find_any(values["scheme_id"])
+    seat = editor.find_any(values["assembly_seat_id"])
+    if seat[3] != state:
+        raise EditError(400, "bad_request", f"the seat is in state {seat[3]!r}, not {state!r}")
+    code = editor.ledger.fetchone(
+        "SELECT scheme_code FROM fund_scheme_current WHERE entity_id = %s", (scheme[0],)
+    )
+    if code is None or not code[0]:
+        raise EditError(400, "bad_request", "the fund scheme has no code on record")
+    order = values.get("project_reference")
+    if order:
+        holder = editor.ledger.find_external(state, "work_order_reference", str(order), scheme[1])
+        if holder is not None:
+            found = editor.ledger.fetch_required(
+                "SELECT public_id FROM entity WHERE id = %s", (holder,)
+            )
+            raise EditError(
+                409, "exists", "A work with this order number is recorded.", {"id": found[0]}
+            )
+    editor.ledger.cursor.execute(
+        "SELECT w.public_id, w.title ->> 'en' FROM work_current w "
+        "JOIN work_place wp ON wp.work_id = w.entity_id "
+        "WHERE w.scheme_id = %s AND wp.place_id = %s ORDER BY w.public_id",
+        (scheme[0], seat[0]),
+    )
+    wanted = name_key(values["title.en"])
+    same = [
+        {"id": pid, "title": title}
+        for pid, title in editor.ledger.cursor.fetchall()
+        if name_key(title) == wanted
+    ]
+    if same and not force_new:
+        raise EditError(
+            409,
+            "possible_duplicate",
+            "A work with this title is recorded in this seat and fund. If it is that one, "
+            "edit it; if not, send force_new=true.",
+            {"same_title": same},
+        )
+    key = text.slugify(str(order))[:80] if order else f"staff-{uuid4().hex[:12]}"
+    public_id = ids.work(state, str(code[0]), key)
+    _taken(editor, public_id, "work")
+    entity_id = editor.ledger.entity(public_id, "work", state)
+    editor.ledger.identity("work", entity_id, {"state_code": state})
+    if order:
+        editor.ledger.external_id(
+            entity_id, state, "work_order_reference", str(order), scope=scheme[1]
+        )
+    link = ids.work_place(public_id, seat[1])
+    link_id = editor.ledger.entity(link, "work_place", state)
+    editor.ledger.identity(
+        "work_place", link_id, {"state_code": state, "work_id": entity_id, "place_id": seat[0]}
+    )
+    return Record(entity_id, public_id, kind, state, scope=seat[0])
+
+
+def money_event(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """One step on a work's money trail, keyed like the loader's: the step, its date and its
+    order number (else a fresh key). Never the amount: a corrected amount supersedes."""
+    owner = editor.find_any(values["work_id"])
+    order = values.get("order_reference")
+    anchor = name_key(order) or f"staff:{uuid4().hex}"
+    base = f"{values['event_type_code']}@{values['event_on']}#{ids.key_hash(anchor)[:8]}"
+    key, public_id = _free_id(editor, base, lambda k: ids.money_event(owner[1], k), "step")
+    entity_id = editor.ledger.entity(public_id, "money_event", owner[3])
+    editor.ledger.identity(
+        "money_event",
+        entity_id,
+        {"state_code": owner[3], "work_id": owner[0], "event_key": key},
+    )
+    return Record(entity_id, public_id, kind, owner[3], scope=_seat_of(editor, owner[0]))
+
+
+def work_place(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A place a work is in (ID = work + place, as the loader)."""
+    owner, place = editor.find_any(values["work_id"]), editor.find_any(values["place_id"])
+    public_id = ids.work_place(owner[1], place[1])
+    _taken(editor, public_id, "place link")
+    entity_id = editor.ledger.entity(public_id, "work_place", owner[3])
+    editor.ledger.identity(
+        "work_place",
+        entity_id,
+        {"state_code": owner[3], "work_id": owner[0], "place_id": place[0]},
+    )
+    return Record(entity_id, public_id, kind, owner[3], scope=_seat_of(editor, owner[0]))
 
 
 CREATORS: dict[str, Creator] = {
@@ -222,4 +337,7 @@ CREATORS: dict[str, Creator] = {
     "front_membership": front_membership,
     "promise_place": promise_place,
     "evidence_link": evidence_link,
+    "work": work,
+    "money_event": money_event,
+    "work_place": work_place,
 }

@@ -506,9 +506,80 @@ class Projector:
             {k: v for k, v in refs.items() if v is not None},
         )
 
+    def work(
+        self,
+        entity_id: UUID,
+        public_id: str,
+        state: str,
+        claims: dict[str, Shown],
+        kept: dict[str, Any],
+    ) -> None:
+        """work_current: the claims give the title, fund, year, order number, office,
+        location, multi-seat flag and dates; a column never claimed (a department, a
+        proposer on record, a category) keeps the row's value. Status and money are not
+        stored: they are worked out from the money events when asked."""
+        row = {column: kept.get(column) for column in WORK_COLUMNS}
+        for column in ("title", "implementing_office_name", "location_description"):
+            row[column] = _json_map(row[column]) or None
+        for column in ("planned_start_on", "due_on"):
+            row[column] = as_date(row[column])
+        refs: dict[str, Any] = {}
+        for column in ("title", "implementing_office_name", "location_description"):
+            if any(key.startswith(f"{column}.") for key in claims):
+                texts, text_refs = text_map(claims, column)
+                row[column] = texts or None
+                refs |= text_refs
+        refs["title"] = refs.get("title_en")
+        if "scheme_id" in claims:
+            scheme = value(claims, "scheme_id")
+            row["scheme_id"] = self._entity_of(scheme) if scheme else None
+        refs["scheme"] = ref(claims, "scheme_id")
+        if "sanction_financial_year_start" in claims:
+            year = value(claims, "sanction_financial_year_start")
+            row["sanction_financial_year_start"] = int(year) if year is not None else None
+        for column in ("is_multi_seat", "project_reference"):
+            if column in claims:
+                row[column] = value(claims, column)
+        for column in ("planned_start_on", "due_on"):
+            if column in claims:
+                row[column] = as_date(value(claims, column))
+        for key in (
+            "sanction_financial_year_start",
+            "is_multi_seat",
+            "project_reference",
+            "planned_start_on",
+            "due_on",
+        ):
+            refs[key] = ref(claims, key)
+        self.write(
+            "work_current",
+            entity_id,
+            public_id,
+            state,
+            row,
+            {k: v for k, v in refs.items() if v is not None},
+        )
+
     def _entity_of(self, public_id: Any) -> UUID | None:
         found = self.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (public_id,))
         return UUID(str(found[0])) if found else None
+
+
+WORK_COLUMNS = (
+    "title",
+    "category_code",
+    "scheme_id",
+    "department_id",
+    "implementing_org_id",
+    "implementing_office_name",
+    "proposed_by_person_id",
+    "planned_start_on",
+    "due_on",
+    "is_multi_seat",
+    "project_reference",
+    "location_description",
+    "sanction_financial_year_start",
+)
 
 
 PLACE_COLUMNS = (
@@ -585,6 +656,7 @@ BUILDERS: dict[str, Target] = {
         for kind in ("constituency", "local_body", "ward", "district")
     },
     "promise": Target("promise_current", Projector.promise),
+    "work": Target("work_current", Projector.work, WORK_COLUMNS),
     "election": Target(
         "election_current",
         Projector.election,
