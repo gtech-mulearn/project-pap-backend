@@ -300,6 +300,7 @@ class Importer:
                 },
                 {"short_name": refs.get("short_name.en"), "name": refs.get("short_name.en")},
             )
+            Projector(self.ledger).rebuild(entity_id)
         return entity_id, public_id
 
     # ------------------------------------------------------------ people

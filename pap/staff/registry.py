@@ -469,3 +469,153 @@ register(
         ),
     )
 )
+
+
+# ---------------------------------------------------------------- parties and fronts
+
+_COLOUR = re.compile(r"#?([0-9A-Fa-f]{6})")
+
+
+def tidy_colour(value: Any) -> Any:
+    """`#1A2B3C`, `1a2b3c` -> `#1a2b3c` (the loader's form); anything else is left for the
+    colour rule to refuse."""
+    found = _COLOUR.fullmatch(value.strip()) if isinstance(value, str) else None
+    return f"#{found.group(1).lower()}" if found else value
+
+
+def colour_format(values: dict[str, Any]) -> list[tuple[str, str]]:
+    colour = values.get("colour_hex")
+    if colour is not None and not (
+        isinstance(colour, str) and re.fullmatch(r"#[0-9a-f]{6}", colour)
+    ):
+        return [("colour_hex", f"a colour is six hex digits such as #1a2b3c, got {colour!r}")]
+    return []
+
+
+def _named_search(entity_type: str) -> str:
+    """Parties and fronts by short or full name as their claims show them (a withdrawn one is
+    found too, so it can be restored), or by ID. Takes (pattern, pattern, limit)."""
+    if entity_type not in ("party", "front"):
+        raise ValueError(entity_type)
+    return (
+        "WITH shown AS (SELECT DISTINCT ON (c.entity_id, c.field_key) c.entity_id, "  # noqa: S608 - entity_type is one of two literals, checked above
+        "c.field_key, c.value #>> '{}' AS v FROM claim c JOIN entity e ON e.id = c.entity_id "
+        f"WHERE e.entity_type_code = '{entity_type}' "
+        "AND c.field_key IN ('name.en', 'short_name.en') "
+        "ORDER BY c.entity_id, c.field_key, c.valid_from DESC, c.chain_seq DESC) "
+        "SELECT e.public_id, coalesce(max(s.v) FILTER (WHERE s.field_key = 'short_name.en'), "
+        "'') || ' · ' || coalesce(max(s.v) FILTER (WHERE s.field_key = 'name.en'), ''), e.id "
+        "FROM shown s JOIN entity e ON e.id = s.entity_id GROUP BY e.id, e.public_id "
+        "HAVING bool_or(s.v ILIKE %s) OR e.public_id ILIKE %s ORDER BY 2, 1 LIMIT %s"
+    )
+
+
+# Records that name a party or front through an identity column (not a claim).
+_ISSUED = Dependent("manifesto", "SELECT id FROM manifesto WHERE issuer_id = %s", "manifestos")
+
+register(
+    Kind(
+        code="party",
+        label="Party",
+        projection="party_current",
+        can_create=True,
+        search_query=_named_search("party"),
+        fields=(
+            Field("short_name.en", TEXT, "Short name (English)", required=True),
+            Field("name.en", TEXT, "Full name (English)"),
+            Field("name.ml", TEXT, "Full name (Malayalam)"),
+            Field("recognition_code", CODE, "Recognition", list_name="recognition"),
+            Field("colour_hex", PLAIN, "Colour", normalise=tidy_colour),
+            Field("symbol.en", TEXT, "Symbol (English)"),
+            Field("symbol.ml", TEXT, "Symbol (Malayalam)"),
+        ),
+        rules=(colour_format,),
+        dependents=(
+            Dependent(
+                "front_membership",
+                "SELECT id FROM front_membership WHERE party_id = %s",
+                "front memberships",
+            ),
+        ),
+        blockers=(
+            _ISSUED,
+            Dependent(
+                "party_position",
+                "SELECT id FROM party_position WHERE party_id = %s",
+                "party positions",
+            ),
+        ),
+        extra={"state": "in"},
+    )
+)
+
+register(
+    Kind(
+        code="front",
+        label="Front (alliance)",
+        projection="party_current",
+        can_create=True,
+        search_query=_named_search("front"),
+        fields=(
+            Field("short_name.en", TEXT, "Short name (English)", required=True),
+            Field("name.en", TEXT, "Full name (English)"),
+            Field("name.ml", TEXT, "Full name (Malayalam)"),
+        ),
+        dependents=(
+            Dependent(
+                "front_membership",
+                "SELECT id FROM front_membership WHERE front_id = %s",
+                "members",
+            ),
+        ),
+        blockers=(_ISSUED,),
+        extra={"state": "in"},
+    )
+)
+
+register(
+    Kind(
+        code="front_membership",
+        label="Party in a front",
+        can_create=True,
+        search_query=(
+            "SELECT e.public_id, coalesce(p.short_name ->> 'en', '') || ' in ' "
+            "|| coalesce(f.short_name ->> 'en', '') || ' from ' || m.membership_key, e.id "
+            "FROM front_membership m JOIN entity e ON e.id = m.id "
+            "LEFT JOIN party_current p ON p.entity_id = m.party_id "
+            "LEFT JOIN party_current f ON f.entity_id = m.front_id "
+            "WHERE p.short_name ->> 'en' ILIKE %s OR f.short_name ->> 'en' ILIKE %s "
+            "ORDER BY 2 LIMIT %s"
+        ),
+        parents_query=(
+            "SELECT v.parent FROM front_membership m, "
+            "LATERAL (VALUES (m.front_id), (m.party_id)) v(parent) WHERE m.id = %s"
+        ),
+        refresh_parents=True,
+        fields=(
+            Field(
+                "front_id",
+                REF,
+                "Front",
+                required=True,
+                targets=("front",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "party_id",
+                REF,
+                "Party",
+                required=True,
+                targets=("party",),
+                create_only=True,
+                identity=True,
+            ),
+            # Part of the ID (a party may leave and rejoin), and a claim like the loader's.
+            Field("from_on", DATE, "Joined on", required=True, create_only=True),
+            Field("to_on", DATE, "Left on"),
+        ),
+        rules=(end_not_before_start("from_on", "to_on"),),
+        extra={"state": "in", "one_front_at_a_time": True},
+    )
+)

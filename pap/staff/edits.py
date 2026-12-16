@@ -319,7 +319,10 @@ class Editor:
         force_new = body.get("force_new", False)
         if not isinstance(force_new, bool):
             raise bad("`force_new` is true or false")
-        state = body.get("state", DEFAULT_STATE)
+        national = kind.extra.get("state")  # parties and fronts are national records
+        state = body.get("state", national or DEFAULT_STATE)
+        if national and state != national:
+            raise bad(f"{kind.label} records are national: `state` is {national!r}")
         if (
             not isinstance(state, str)
             or self.ledger.fetchone("SELECT 1 FROM state WHERE state_code = %s", (state,)) is None
@@ -552,7 +555,53 @@ class Editor:
         problems: list[tuple[str, str]] = []
         if record.kind.extra.get("one_sitting_holder"):
             problems += self._overlapping_terms(record, before, after)
+        if record.kind.extra.get("one_front_at_a_time"):
+            problems += self._overlapping_memberships(record, before, after)
         return problems
+
+    def _overlapping_memberships(
+        self, record: Record, before: dict[str, Any], after: dict[str, Any]
+    ) -> list[tuple[str, str]]:
+        """A party is in one front at a time: a membership's dates may not come to overlap
+        another live membership of the same party (in any front)."""
+        span_before = (as_date(before.get("from_on")), as_date(before.get("to_on")))
+        span_after = (as_date(after.get("from_on")), as_date(after.get("to_on")))
+        if span_before == span_after:
+            return []
+        self.ledger.cursor.execute(
+            "SELECT e.id, e.public_id, e.state_code FROM front_membership m "
+            "JOIN entity e ON e.id = m.id "
+            "WHERE m.party_id = (SELECT party_id FROM front_membership WHERE id = %s) "
+            "AND m.id <> %s ORDER BY e.public_id",
+            (record.entity_id, record.entity_id),
+        )
+        rows = self.ledger.cursor.fetchall()
+        hidden = self.withdrawn_among([UUID(str(row[0])) for row in rows])
+        others = []
+        for eid, public_id, state in rows:
+            if UUID(str(eid)) in hidden:
+                continue
+            shown = shown_claims(self.ledger, UUID(str(eid)), state)
+            start = as_date(shown["from_on"].value) if "from_on" in shown else None
+            end = as_date(shown["to_on"].value) if "to_on" in shown else None
+            others.append((public_id, (start, end)))
+
+        def clashes(span: tuple[date | None, date | None]) -> list[str]:
+            return [pid for pid, other in others if _overlap(span, other)]
+
+        known = clashes(span_before) if before else []  # a new record has no clashes yet
+        new = [pid for pid in clashes(span_after) if pid not in known]
+        if not new:
+            return []
+        field = "to_on" if span_before[1] != span_after[1] else "from_on"
+        return [
+            (
+                field,
+                "these dates overlap another membership of this party ("
+                + ", ".join(new[:5])
+                + "); a party is in one front at a time, so end that membership first",
+            )
+        ]
 
     def _overlapping_terms(
         self, record: Record, before: dict[str, Any], after: dict[str, Any]
@@ -588,7 +637,8 @@ class Editor:
         def clashes(span: tuple[date | None, date | None]) -> list[str]:
             return [pid for pid, start, end in others if _overlap(span, (start, end))]
 
-        new = [pid for pid in clashes(span_after) if pid not in clashes(span_before)]
+        known = clashes(span_before) if before else []  # a new record has no clashes yet
+        new = [pid for pid in clashes(span_after) if pid not in known]
         if not new:
             return []
         field = "end_on" if span_before[1] != span_after[1] else "start_on"

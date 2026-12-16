@@ -362,6 +362,48 @@ class Projector:
             {k: v for k, v in refs.items() if v is not None},
         )
 
+    def party(
+        self,
+        entity_id: UUID,
+        public_id: str,
+        state: str,
+        claims: dict[str, Shown],
+        kept: dict[str, Any],
+    ) -> None:
+        """party_current, for parties and fronts alike: names, colour, recognition and symbol
+        from the claims. A party known only by its abbreviation is named by it (as the loaders
+        write it), and the slug follows the short name. The symbol image is not a claim."""
+        short, short_refs = text_map(claims, "short_name")
+        name, name_refs = text_map(claims, "name")
+        if not name and short.get("en"):
+            name = {"en": short["en"]}
+        refs: dict[str, Any] = {
+            "name": name_refs.pop("name_en", None) or short_refs.get("short_name_en"),
+            "short_name": short_refs.pop("short_name_en", None),
+            **name_refs,
+            **short_refs,
+        }
+        symbol, symbol_refs = text_map(claims, "symbol")
+        refs |= symbol_refs
+        for key in ("colour_hex", "recognition_code"):
+            refs[key] = ref(claims, key)
+        self.write(
+            "party_current",
+            entity_id,
+            public_id,
+            state,
+            {
+                "name": name or None,
+                "short_name": short or None,
+                "slug": text.slugify(short.get("en") or name.get("en") or "party"),
+                "colour_hex": value(claims, "colour_hex"),
+                "recognition_code": value(claims, "recognition_code"),
+                "symbol": symbol or None,
+                "symbol_image_id": kept.get("symbol_image_id"),
+            },
+            {k: v for k, v in refs.items() if v is not None},
+        )
+
 
 def _jsonable(raw: Any) -> Any:
     """A column value as JSON, for a withdrawal claim to save."""
@@ -393,6 +435,8 @@ BUILDERS: dict[str, Target] = {
     "office_term": Target(
         "office_term_current", Projector.office_term, ("legislature_term_id", "party_id")
     ),
+    "party": Target("party_current", Projector.party, ("symbol_image_id",)),
+    "front": Target("party_current", Projector.party, ("symbol_image_id",)),
     "election": Target(
         "election_current",
         Projector.election,
