@@ -185,6 +185,7 @@ class Importer:
             },
             {"name": refs.get("name.en")},
         )
+        Projector(self.ledger).rebuild(entity_id)
         return entity_id, public_id
 
     def local_body(self, body: LocalBodyRef, name_cite: Cite) -> tuple[UUID, str]:
@@ -219,6 +220,7 @@ class Importer:
             },
             {"name": refs.get("name.en"), "lgd_code": refs.get("lgd_code")},
         )
+        Projector(self.ledger).rebuild(entity_id)
         for number in body.assembly_seats:
             seat_public = ids.constituency(STATE, "ac", AC_DELIMITATION, number)
             row = self.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (seat_public,))
@@ -269,6 +271,7 @@ class Importer:
             },
             {"ward_number": refs.get("ward_number")},
         )
+        Projector(self.ledger).rebuild(entity_id)
         return entity_id, public_id
 
     # ------------------------------------------------------------ parties

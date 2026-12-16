@@ -404,9 +404,108 @@ class Projector:
             {k: v for k, v in refs.items() if v is not None},
         )
 
+    def place(
+        self,
+        entity_id: UUID,
+        public_id: str,
+        state: str,
+        claims: dict[str, Shown],
+        kept: dict[str, Any],
+    ) -> None:
+        """place_current for seats, local bodies, wards and districts. Most columns come from
+        the place's ID (type, ECI number, LGD code, ward number, delimitation year, body) and
+        are kept as the row has them; the claims give the name, reservation, parent seat,
+        districts and dates. The MP and MLA workbook writes some of those with no claim (a
+        seat's parent, a ward with no name): a field never claimed keeps the row's value.
+        A place with no row to start from is left alone (the loaders write it first)."""
+        if not kept.get("place_type_code"):
+            return
+        row = {column: kept.get(column) for column in PLACE_COLUMNS}
+        row["name"] = _json_map(row["name"]) or None
+        for column in ("effective_from", "effective_to"):
+            row[column] = as_date(row[column])
+        row["district_ids"] = [UUID(str(i)) for i in row["district_ids"] or []] or None
+        refs: dict[str, Any] = {}
+        name, name_refs = text_map(claims, "name")
+        if any(key.startswith("name.") for key in claims):
+            row["name"] = name or None
+            refs["name"] = name_refs.pop("name_en", None)
+            refs |= name_refs
+        if "reservation_code" in claims:
+            row["reservation_code"] = value(claims, "reservation_code")
+        for column in ("effective_from", "effective_to"):
+            if column in claims:
+                row[column] = as_date(value(claims, column))
+        if "parent_pc_id" in claims:
+            parent = value(claims, "parent_pc_id")
+            row["parent_pc_id"] = self._entity_of(parent) if parent else None
+        if "district_ids" in claims:
+            found = [self._entity_of(d) for d in value(claims, "district_ids") or []]
+            row["district_ids"] = [d for d in found if d is not None] or None
+        for key in (
+            "reservation_code",
+            "lgd_code",
+            "ward_number",
+            "parent_pc_id",
+            "district_ids",
+            "effective_from",
+            "effective_to",
+        ):
+            refs[key] = ref(claims, key)
+        row["slug"] = _place_slug(row)
+        self.write(
+            "place_current",
+            entity_id,
+            public_id,
+            state,
+            row,
+            {k: v for k, v in refs.items() if v is not None},
+        )
+
+    def _entity_of(self, public_id: Any) -> UUID | None:
+        found = self.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (public_id,))
+        return UUID(str(found[0])) if found else None
+
+
+PLACE_COLUMNS = (
+    "place_type_code",
+    "name",
+    "slug",
+    "lgd_code",
+    "eci_number",
+    "seat_type_code",
+    "local_body_type_code",
+    "ward_number",
+    "delimitation_year",
+    "reservation_code",
+    "local_body_id",
+    "district_ids",
+    "parent_pc_id",
+    "boundary_id",
+    "effective_from",
+    "effective_to",
+)
+_PANCHAYAT = " Grama Panchayat"
+
+
+def _place_slug(row: dict[str, Any]) -> str | None:
+    """A ward's slug is its number. Another place keeps its slug while it still fits the
+    name (the MP and MLA workbook drops " Grama Panchayat", the template does not); a new
+    name gives a new slug (the ID resolves the page, so an old link still works)."""
+    slug = row.get("slug")
+    if row.get("place_type_code") == "ward":
+        return f"ward-{row['ward_number']}" if row.get("ward_number") else slug
+    name = (row.get("name") or {}).get("en")
+    if not name:
+        return slug
+    fits = {text.slugify(name), text.slugify(name.removesuffix(_PANCHAYAT))}
+    return slug if slug in fits else text.slugify(name)
+
 
 def _jsonable(raw: Any) -> Any:
     """A column value as JSON, for a withdrawal claim to save."""
+    if isinstance(raw, list | tuple):
+        return [_jsonable(item) for item in raw]
     if isinstance(raw, UUID):
         return str(raw)
     if isinstance(raw, date):
@@ -437,6 +536,10 @@ BUILDERS: dict[str, Target] = {
     ),
     "party": Target("party_current", Projector.party, ("symbol_image_id",)),
     "front": Target("party_current", Projector.party, ("symbol_image_id",)),
+    **{
+        kind: Target("place_current", Projector.place, PLACE_COLUMNS)
+        for kind in ("constituency", "local_body", "ward", "district")
+    },
     "election": Target(
         "election_current",
         Projector.election,

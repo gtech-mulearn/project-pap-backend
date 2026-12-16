@@ -557,6 +557,19 @@ class Editor:
             problems += self._overlapping_terms(record, before, after)
         if record.kind.extra.get("one_front_at_a_time"):
             problems += self._overlapping_memberships(record, before, after)
+        if (
+            record.kind.extra.get("parent_for_assembly_seats")
+            and after.get("parent_pc_id")
+            and after.get("parent_pc_id") != before.get("parent_pc_id")
+        ):
+            seat_type = self.ledger.fetch_required(
+                "SELECT seat_type_code FROM constituency WHERE id = %s", (record.entity_id,)
+            )[0]
+            if seat_type != "ac":
+                problems.append(("parent_pc_id", "only an Assembly seat lies in a Lok Sabha seat"))
+        for key in record.kind.extra.get("not_itself", ()):
+            if after.get(key) == record.public_id and before.get(key) != record.public_id:
+                problems.append((key, "a record cannot name itself here"))
         return problems
 
     def _overlapping_memberships(
@@ -698,6 +711,8 @@ class Editor:
             return None, f"{value!r} is a {target[2]}, not a {' or '.join(f.targets)}"
         if target[0] in self.withdrawn_among([target[0]]):
             return None, f"{target[1]!r} is withdrawn"
+        if f.target_check and self.ledger.fetchone(f.target_check[0], (target[1],)) is None:
+            return None, f"{target[1]!r} {f.target_check[1]}"
         return target[1], None
 
     def find_any(self, ref: str) -> tuple[UUID, str, str, str]:

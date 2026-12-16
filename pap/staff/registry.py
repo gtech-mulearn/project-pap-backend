@@ -46,6 +46,9 @@ class Field:
     # instead (a term's party is "independent" when there is none).
     targets: tuple[str, ...] = ()
     literals: tuple[str, ...] = ()
+    # REF: SQL taking the named record's public ID that returns a row only when it fits
+    # (a parent seat must be a Lok Sabha seat), and the message when it does not.
+    target_check: tuple[str, str] | None = None
     # Tidy a value before it is checked and stored (for example a person's name).
     normalise: Callable[[Any], Any] | None = None
     # Part of the record's ID (a link's URL): given when the record is created, never
@@ -617,5 +620,156 @@ register(
         ),
         rules=(end_not_before_start("from_on", "to_on"),),
         extra={"state": "in", "one_front_at_a_time": True},
+    )
+)
+
+
+# ---------------------------------------------------------------- places
+
+
+def _place_search(entity_type: str) -> str:
+    """Places of one kind by the name their page shows, or by ID (a withdrawn one by ID).
+    Takes (pattern, pattern, limit)."""
+    if entity_type not in ("constituency", "local_body", "ward", "district"):
+        raise ValueError(entity_type)
+    return (
+        "SELECT e.public_id, coalesce(pc.name ->> 'en', pc.slug, e.public_id), e.id "  # noqa: S608 - entity_type is one of four literals, checked above
+        "FROM entity e LEFT JOIN place_current pc ON pc.entity_id = e.id "
+        f"WHERE e.entity_type_code = '{entity_type}' "
+        "AND (pc.name ->> 'en' ILIKE %s OR e.public_id ILIKE %s) ORDER BY 2, 1 LIMIT %s"
+    )
+
+
+def _uses(table: str, column: str, label: str, kind: str | None = None) -> Dependent:
+    return Dependent(kind or table, f"SELECT id FROM {table} WHERE {column} = %s", label)  # noqa: S608 - names from this module
+
+
+# What hangs on any place: office terms of its posts, promises and works placed there,
+# fund positions and government claims about it, its photos.
+_PLACE_USES = (
+    Dependent(
+        "office_term",
+        "SELECT t.id FROM office_term t JOIN post p ON p.id = t.post_id WHERE p.place_id = %s",
+        "office terms",
+    ),
+    _uses("promise_place", "place_id", "promise places"),
+    _uses("work_place", "place_id", "work places"),
+    _uses("fund_position", "recipient_id", "fund positions"),
+    _uses("government_claim", "subject_id", "government claims"),
+)
+_PLACE_IMAGES = _uses("entity_image", "subject_id", "photos")
+_IS_PC = (
+    "SELECT 1 FROM place_current WHERE public_id = %s AND seat_type_code = 'pc'",
+    "is not a Lok Sabha seat",
+)
+_IS_BLOCK = (
+    "SELECT 1 FROM place_current WHERE public_id = %s AND local_body_type_code = 'bp'",
+    "is not a block panchayat",
+)
+
+register(
+    Kind(
+        code="constituency",
+        label="Constituency (seat)",
+        projection="place_current",
+        search_query=_place_search("constituency"),
+        fields=(
+            Field("name.en", TEXT, "Name (English)", required=True),
+            Field("name.ml", TEXT, "Name (Malayalam)"),
+            Field("reservation_code", CODE, "Reserved for", list_name="reservation_seat"),
+            Field(
+                "parent_pc_id",
+                REF,
+                "Lok Sabha seat it lies in",
+                targets=("constituency",),
+                target_check=_IS_PC,
+            ),
+        ),
+        dependents=(_PLACE_IMAGES,),
+        blockers=(
+            _uses("contest", "seat_id", "contests"),
+            _uses("place_overlap", "assembly_seat_id", "overlapping wards and bodies"),
+            *_PLACE_USES,
+        ),
+        extra={"parent_for_assembly_seats": True},
+    )
+)
+
+register(
+    Kind(
+        code="local_body",
+        label="Local body",
+        projection="place_current",
+        search_query=_place_search("local_body"),
+        fields=(
+            Field("name.en", TEXT, "Name (English)", required=True),
+            Field("name.ml", TEXT, "Name (Malayalam)"),
+            Field(
+                "block_panchayat_id",
+                REF,
+                "Block panchayat",
+                targets=("local_body",),
+                target_check=_IS_BLOCK,
+            ),
+        ),
+        dependents=(
+            _uses("ward", "local_body_id", "wards"),
+            _uses("place_overlap", "place_id", "Assembly seat overlaps"),
+            _uses("local_body_district", "local_body_id", "district links"),
+            _PLACE_IMAGES,
+        ),
+        blockers=(
+            _uses("legislature_term", "body_place_id", "council terms"),
+            _uses("loan", "borrower_local_body_id", "loans"),
+            _uses("manifesto", "scope_place_id", "manifestos"),
+            _uses("council_meeting", "local_body_id", "council meetings"),
+            *_PLACE_USES,
+        ),
+        extra={"not_itself": ("block_panchayat_id",)},
+    )
+)
+
+register(
+    Kind(
+        code="ward",
+        label="Ward",
+        projection="place_current",
+        search_query=_place_search("ward"),
+        parents_query="SELECT local_body_id FROM ward WHERE id = %s",
+        refresh_parents=True,
+        fields=(
+            Field("name.en", TEXT, "Name (English)"),
+            Field("name.ml", TEXT, "Name (Malayalam)"),
+            Field("reservation_code", CODE, "Reserved for", list_name="reservation_ward"),
+            Field("effective_from", DATE, "In force from"),
+            Field("effective_to", DATE, "In force until"),
+        ),
+        rules=(end_not_before_start("effective_from", "effective_to"),),
+        dependents=(
+            _uses("place_overlap", "place_id", "Assembly seat overlaps"),
+            _uses("pin_code_ward", "ward_id", "PIN codes"),
+            _PLACE_IMAGES,
+        ),
+        blockers=(
+            _uses("contest", "seat_id", "contests"),
+            _uses("field_observation", "ward_id", "field observations"),
+            _uses("manifesto", "scope_place_id", "manifestos"),
+            *_PLACE_USES,
+        ),
+    )
+)
+
+register(
+    Kind(
+        code="district",
+        label="District",
+        projection="place_current",
+        search_query=_place_search("district"),
+        fields=(
+            Field("name.en", TEXT, "Name (English)", required=True),
+            Field("name.ml", TEXT, "Name (Malayalam)"),
+        ),
+        dependents=(_PLACE_IMAGES,),
+        blockers=(_uses("local_body_district", "district_id", "local bodies"), *_PLACE_USES),
     )
 )
