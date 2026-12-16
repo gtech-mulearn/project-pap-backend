@@ -24,7 +24,7 @@ from uuid import UUID
 from django.db.models import QuerySet
 
 from pap.api.common.constants import ELECTION_CODE_PREFIX
-from pap.api.common.facts import published_facts
+from pap.api.common.facts import live, published_facts
 from pap.api.common.filters import PeopleFilters
 from pap.api.elections.constants import CENT
 from pap.db.models import (
@@ -180,9 +180,12 @@ class ContestRow:
 
 
 def contest_rows() -> QuerySet[Contest]:
-    """Contests whose election and seat are published, with those rows loaded."""
-    return Contest.objects.filter(
-        election__election_current__isnull=False, seat__place_current__isnull=False
+    """Contests whose election and seat are published (and that are not withdrawn), with
+    those rows loaded."""
+    return live(
+        Contest.objects.filter(
+            election__election_current__isnull=False, seat__place_current__isnull=False
+        )
     ).select_related("id", "election__election_current", "seat__place_current")
 
 
@@ -204,7 +207,9 @@ def contest_results(contests: Sequence[Contest], with_candidates: bool) -> list[
         return []
     contest_ids = [c.id_id for c in contests]
     candidacies = list(
-        Candidacy.objects.filter(contest_id__in=contest_ids).select_related("id").order_by("id_id")
+        live(Candidacy.objects.filter(contest_id__in=contest_ids))
+        .select_related("id")
+        .order_by("id_id")
     )
     found = published_facts([*contest_ids, *(c.id_id for c in candidacies)])
     # Only candidacies with a published field take part (as in the old entity_fact join).

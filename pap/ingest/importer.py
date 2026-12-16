@@ -402,6 +402,7 @@ class Importer:
             },
             {},
         )
+        Projector(self.ledger).rebuild(entity_id)
         return entity_id, public_id
 
     def legislature(self, election: ElectionRef) -> UUID | None:

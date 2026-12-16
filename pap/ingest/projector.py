@@ -156,7 +156,7 @@ class Projector:
         if target is None or not target.kept:
             return {}
         kept = self.current_kept(target, entity_id, row[1]) or {}
-        return {k: str(v) if isinstance(v, UUID) else v for k, v in kept.items() if v is not None}
+        return {k: _jsonable(v) for k, v in kept.items() if v is not None}
 
     def current_kept(self, target: Target, entity_id: UUID, state: str) -> dict[str, Any] | None:
         """The unclaimed columns of the row there now (None when there is no row)."""
@@ -312,6 +312,74 @@ class Projector:
             {k: v for k, v in refs.items() if v is not None},
         )
 
+    def election(
+        self,
+        entity_id: UUID,
+        public_id: str,
+        state: str,
+        claims: dict[str, Shown],
+        kept: dict[str, Any],
+    ) -> None:
+        """election_current: authority and type from the identity row; name and dates from
+        the claims. The MP and MLA workbook writes an election's name and counting date with
+        no claim behind them: a field never claimed keeps the value the row has."""
+        authority, type_code = self.ledger.fetch_required(
+            "SELECT authority_code, election_type_code FROM election WHERE id = %s",
+            (entity_id,),
+        )
+        name, refs = text_map(claims, "name")
+        if not any(key.startswith("name.") for key in claims):
+            name = _json_map(kept.get("name"))
+        if "poll_on" in claims:
+            poll = as_date(value(claims, "poll_on"))
+            poll_from, poll_to = poll, poll
+        else:
+            poll_from, poll_to = as_date(kept.get("poll_from")), as_date(kept.get("poll_to"))
+        if "count_on" in claims:
+            count_on = as_date(value(claims, "count_on"))
+        else:
+            count_on = as_date(kept.get("count_on"))
+        year = poll_from.year if poll_from else kept.get("election_year")
+        refs = {"name": refs.get("name_en"), "count_on": ref(claims, "count_on")} | {
+            k: v for k, v in refs.items() if k != "name_en"
+        }
+        if "poll_on" in claims:
+            refs["poll_on"] = ref(claims, "poll_on")
+        self.write(
+            "election_current",
+            entity_id,
+            public_id,
+            state,
+            {
+                "name": name or None,
+                "authority_code": authority,
+                "election_type_code": type_code,
+                "election_year": year,
+                "poll_from": poll_from,
+                "poll_to": poll_to,
+                "count_on": count_on,
+            },
+            {k: v for k, v in refs.items() if v is not None},
+        )
+
+
+def _jsonable(raw: Any) -> Any:
+    """A column value as JSON, for a withdrawal claim to save."""
+    if isinstance(raw, UUID):
+        return str(raw)
+    if isinstance(raw, date):
+        return raw.isoformat()
+    if isinstance(raw, str) and raw[:1] in "{[":
+        return _json_map(raw)
+    return raw
+
+
+def _json_map(raw: Any) -> dict[str, Any]:
+    """A jsonb map column (the cursor may hand it over as text)."""
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    return raw if isinstance(raw, dict) else {}
+
 
 def as_date(raw: Any) -> date | None:
     """A date claim (stored as YYYY-MM-DD text) as a date."""
@@ -324,5 +392,10 @@ BUILDERS: dict[str, Target] = {
     "person": Target("person_current", Projector.person),
     "office_term": Target(
         "office_term_current", Projector.office_term, ("legislature_term_id", "party_id")
+    ),
+    "election": Target(
+        "election_current",
+        Projector.election,
+        ("name", "poll_from", "poll_to", "count_on", "election_year"),
     ),
 }

@@ -25,7 +25,7 @@ from typing import Any
 from uuid import UUID
 
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import Model, Q, QuerySet
 from django.utils import timezone
 
 from pap.api.common.constants import PLATFORM
@@ -139,6 +139,23 @@ def withdrawn_ids(entity_ids: Iterable[Any]) -> set[UUID]:
         .values_list("entity_id", "value")
     )
     return {UUID(str(entity_id)) for entity_id, value in shown if _is_true(value)}
+
+
+def live[M: Model](rows: QuerySet[M], field: str = "id") -> QuerySet[M]:
+    """The rows without withdrawn records; `field` is the row's entity ID column. For lists
+    read from identity tables (contests, candidacies, House terms): a projection row of a
+    withdrawn record is already gone. The withdrawal shown is the latest `withdrawn` claim
+    (the same order as published_facts)."""
+    latest = (
+        Claim.objects.filter(field_key=WITHDRAWN)
+        .order_by("entity_id", "-valid_from", "-chain_seq")
+        .distinct("entity_id")
+        .values("id")
+    )
+    withdrawn = Claim.objects.filter(Q(value=True) | Q(value="true"), id__in=latest).values(
+        "entity_id"
+    )
+    return rows.exclude(**{f"{field}__in": withdrawn})
 
 
 def _is_true(value: Any) -> bool:

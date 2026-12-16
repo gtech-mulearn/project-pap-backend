@@ -299,3 +299,173 @@ register(
         extra={"one_sitting_holder": True},
     )
 )
+
+
+# ---------------------------------------------------------------- elections
+
+
+def count_on_not_before_poll(values: dict[str, Any]) -> list[tuple[str, str]]:
+    return end_not_before_start("poll_on", "count_on")(values)
+
+
+def votes_within_electors(values: dict[str, Any]) -> list[tuple[str, str]]:
+    """Stated figures of one contest agree with each other (no total is computed here)."""
+    problems: list[tuple[str, str]] = []
+    electors, polled = values.get("electors"), values.get("total_votes_polled")
+    if isinstance(electors, int) and isinstance(polled, int) and polled > electors:
+        problems.append(
+            ("total_votes_polled", f"{polled} votes polled is more than {electors} electors")
+        )
+    if isinstance(polled, int):
+        for key in ("nota_votes", "rejected_votes", "tendered_votes"):
+            figure = values.get(key)
+            if isinstance(figure, int) and figure > polled:
+                problems.append((key, f"{figure} is more than the {polled} votes polled"))
+    return problems
+
+
+def votes_add_up(values: dict[str, Any]) -> list[tuple[str, str]]:
+    """A candidate's EVM and postal votes add up to the total the document states."""
+    evm, postal, total = (values.get(k) for k in ("votes_evm", "votes_postal", "votes_total"))
+    if not (isinstance(evm, int) and isinstance(postal, int) and isinstance(total, int)):
+        return []
+    if evm + postal != total:
+        return [
+            (
+                "votes_total",
+                f"the EVM ({evm}) and postal ({postal}) votes add up to {evm + postal}, "
+                f"not {total}",
+            )
+        ]
+    return []
+
+
+RESULTS = ("won", "lost")
+
+register(
+    Kind(
+        code="election",
+        label="Election",
+        projection="election_current",
+        search_query=(
+            "SELECT e.public_id, coalesce(c.name ->> 'en', e.public_id), e.id FROM entity e "
+            "LEFT JOIN election_current c ON c.entity_id = e.id "
+            "WHERE e.entity_type_code = 'election' "
+            "AND (c.name ->> 'en' ILIKE %s OR e.public_id ILIKE %s) "
+            "ORDER BY c.election_year DESC NULLS LAST, e.public_id LIMIT %s"
+        ),
+        fields=(
+            Field("name.en", TEXT, "Name (English)", required=True),
+            Field("name.ml", TEXT, "Name (Malayalam)"),
+            Field("poll_on", DATE, "Poll date"),
+            Field("count_on", DATE, "Counting date"),
+        ),
+        rules=(count_on_not_before_poll,),
+        blockers=(
+            Dependent("contest", "SELECT id FROM contest WHERE election_id = %s", "contests"),
+            Dependent("manifesto", "SELECT id FROM manifesto WHERE election_id = %s", "manifestos"),
+        ),
+    )
+)
+
+register(
+    Kind(
+        code="contest",
+        label="Contest (one seat in one election)",
+        search_query=(
+            "SELECT e.public_id, coalesce(pc.name ->> 'en', '') || ' · ' "
+            "|| coalesce(ec.name ->> 'en', ''), e.id FROM contest k "
+            "JOIN entity e ON e.id = k.id "
+            "LEFT JOIN place_current pc ON pc.entity_id = k.seat_id "
+            "LEFT JOIN election_current ec ON ec.entity_id = k.election_id "
+            "WHERE pc.name ->> 'en' ILIKE %s OR e.public_id ILIKE %s "
+            "ORDER BY ec.election_year DESC NULLS LAST, e.public_id LIMIT %s"
+        ),
+        parents_query=(
+            "SELECT v.parent FROM contest k, LATERAL (VALUES (k.election_id), (k.seat_id)) "
+            "v(parent) WHERE k.id = %s"
+        ),
+        refresh_parents=True,
+        fields=(
+            Field("electors", WHOLE, "Electors"),
+            Field("total_votes_polled", WHOLE, "Votes polled (as stated)"),
+            Field("nota_votes", WHOLE, "NOTA votes"),
+            Field("rejected_votes", WHOLE, "Rejected votes"),
+            Field("tendered_votes", WHOLE, "Tendered votes"),
+        ),
+        rules=(votes_within_electors,),
+        dependents=(
+            Dependent("candidacy", "SELECT id FROM candidacy WHERE contest_id = %s", "candidates"),
+        ),
+    )
+)
+
+register(
+    Kind(
+        code="candidacy",
+        label="Candidacy",
+        search_query=(
+            "SELECT e.public_id, coalesce(p.name ->> 'en', '') || ' · ' || e.public_id, e.id "
+            "FROM candidacy k JOIN entity e ON e.id = k.id "
+            "LEFT JOIN person_current p ON p.entity_id = k.person_id "
+            "WHERE p.name ->> 'en' ILIKE %s OR e.public_id ILIKE %s "
+            "ORDER BY p.name ->> 'en', e.public_id LIMIT %s"
+        ),
+        parents_query=(
+            "SELECT v.parent FROM candidacy k, LATERAL (VALUES (k.contest_id), (k.person_id)) "
+            "v(parent) WHERE k.id = %s"
+        ),
+        refresh_parents=True,
+        fields=(
+            Field("name_on_ballot", PLAIN, "Name on the ballot"),
+            Field("honorific", CODE, "Title", codes=HONORIFICS),
+            Field("party_id", REF, "Party", targets=("party",), literals=("independent",)),
+            Field("symbol.en", TEXT, "Symbol (English)"),
+            Field("age_at_election", WHOLE, "Age"),
+            Field("category", CODE, "Category", list_name="category"),
+            Field("votes_evm", WHOLE, "EVM votes"),
+            Field("votes_postal", WHOLE, "Postal votes"),
+            Field("votes_total", WHOLE, "Total votes (as stated)"),
+            Field("result", CODE, "Declared result", codes=RESULTS),
+        ),
+        rules=(votes_add_up,),
+        blockers=(
+            Dependent(
+                "affidavit", "SELECT id FROM affidavit WHERE candidacy_id = %s", "affidavits"
+            ),
+        ),
+    )
+)
+
+register(
+    Kind(
+        code="legislature_term",
+        label="House or council term",
+        search_query=(
+            "SELECT e.public_id, coalesce(pc.name ->> 'en', '') || ' · ' || k.body_code "
+            "|| ' · ' || k.term_key, e.id FROM legislature_term k "
+            "JOIN entity e ON e.id = k.id "
+            "LEFT JOIN place_current pc ON pc.entity_id = k.body_place_id "
+            "WHERE pc.name ->> 'en' ILIKE %s OR e.public_id ILIKE %s "
+            "ORDER BY k.term_key DESC, e.public_id LIMIT %s"
+        ),
+        parents_query="SELECT body_place_id FROM legislature_term WHERE id = %s",
+        fields=(
+            Field("name.en", TEXT, "Name (English)"),
+            Field("name.ml", TEXT, "Name (Malayalam)"),
+            Field("start_on", DATE, "First sitting"),
+            Field("end_on", DATE, "Dissolved or ended"),
+            Field("seat_count", WHOLE, "Seats"),
+            Field("election_id", REF, "Election", targets=("election",)),
+            Field("ruling_front_id", REF, "Ruling front", targets=("front",)),
+        ),
+        rules=(end_not_before_start("start_on", "end_on"),),
+        blockers=(
+            Dependent(
+                "office_term",
+                "SELECT entity_id FROM office_term_current WHERE legislature_term_id = %s",
+                "office terms",
+            ),
+        ),
+    )
+)
