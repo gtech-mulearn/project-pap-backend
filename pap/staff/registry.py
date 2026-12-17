@@ -17,6 +17,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from pap.shared.constants import LANGUAGES
+
 # Value types.
 TEXT = "text"  # one language of a text map; the language is the key's suffix (name.en)
 PLAIN = "plain"  # text with no language (a case number, an order reference)
@@ -1210,10 +1212,25 @@ register(
 
 _PLACE_KINDS = ("state", "district", "constituency", "local_body", "ward")
 
+
+def needs_text(prefix: str, what: str) -> Rule:
+    """At least one language of a text map is given (a promise, a statement, an observation
+    says something)."""
+
+    def rule(values: dict[str, Any]) -> list[tuple[str, str]]:
+        keys = [f"{prefix}.{lang}" for lang in LANGUAGES]
+        if any(values.get(k) for k in keys):
+            return []
+        return [(keys[0], f"give the {what} in at least one language")]
+
+    return rule
+
+
 register(
     Kind(
         code="manifesto",
         label="Manifesto",
+        can_create=True,
         search_query=(
             "SELECT e.public_id, coalesce(i.short_name ->> 'en', p.name ->> 'en', '') || ' · ' "
             "|| coalesce(ec.name ->> 'en', ''), e.id FROM manifesto m "
@@ -1229,6 +1246,41 @@ register(
             "v(parent) WHERE m.id = %s"
         ),
         fields=(
+            # Election, issuer, the place it covers and its language make the ID.
+            Field(
+                "election_id",
+                REF,
+                "Election",
+                required=True,
+                targets=("election",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "issuer_id",
+                REF,
+                "Issued by (party, front or person)",
+                required=True,
+                targets=("party", "front", "person"),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "scope_place_id",
+                REF,
+                "Local body or ward it covers (a local manifesto)",
+                targets=("local_body", "ward"),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "language_tag",
+                CODE,
+                "Language it is written in",
+                required=True,
+                codes=LANGUAGES,
+                create_only=True,
+            ),
             Field("title.en", TEXT, "Title (English)"),
             Field("title.ml", TEXT, "Title (Malayalam)"),
             Field("issued_on", DATE, "Released on"),
@@ -1244,10 +1296,29 @@ register(
         code="promise",
         label="Promise",
         projection="promise_current",
+        can_create=True,
         search_query=_text_search("promise"),
         parents_query="SELECT manifesto_id FROM promise WHERE id = %s",
         refresh_parents=True,
         fields=(
+            # The manifesto and the promise's number in it make the ID.
+            Field(
+                "manifesto_id",
+                REF,
+                "Manifesto",
+                required=True,
+                targets=("manifesto",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "sequence_no",
+                WHOLE,
+                "Number in the manifesto",
+                required=True,
+                create_only=True,
+                identity=True,
+            ),
             Field("promise_text.en", TEXT, "Promise (English)"),
             Field("promise_text.ml", TEXT, "Promise (Malayalam)"),
             Field(
@@ -1263,6 +1334,7 @@ register(
             Field("target_unit_code", CODE, "Target unit", list_name="target_unit"),
             Field("due_on", DATE, "Due by"),
         ),
+        rules=(at_least("sequence_no", 1), needs_text("promise_text", "promise")),
         dependents=(
             _uses("promise_place", "promise_id", "places"),
             _uses("evidence_link", "promise_id", "evidence"),
@@ -1378,9 +1450,21 @@ register(
     Kind(
         code="government_claim",
         label="Government statement",
+        can_create=True,
         search_query=_text_search("government_claim"),
         parents_query="SELECT subject_id FROM government_claim WHERE id = %s",
+        # Shown beside the documented status, never merged into it. Its document is the
+        # request's source; the subject and the statement's words and date make the ID.
         fields=(
+            Field(
+                "subject_id",
+                REF,
+                "About (a promise or a place)",
+                required=True,
+                targets=("promise", *_PLACE_KINDS),
+                create_only=True,
+                identity=True,
+            ),
             Field("issued_by.en", TEXT, "Issued by"),
             Field("statement.en", TEXT, "Statement (English)"),
             Field("statement.ml", TEXT, "Statement (Malayalam)"),
@@ -1390,7 +1474,10 @@ register(
             Field("stated_figure", NUMBER, "Figure it states"),
             Field("stated_total", NUMBER, "Total it states"),
         ),
-        rules=(end_not_before_start("period_from", "period_to"),),
+        rules=(
+            end_not_before_start("period_from", "period_to"),
+            needs_text("statement", "statement"),
+        ),
     )
 )
 
@@ -1537,15 +1624,59 @@ register(
     )
 )
 
+VISIT_KINDS = ("work_site_check", "ward_sabha_visit")
+
+
+def visit_names_its_subject(values: dict[str, Any]) -> list[tuple[str, str]]:
+    """A site check names its work, a ward sabha visit its ward, never both."""
+    kind = values.get("visit_kind_code")
+    if kind is None:
+        return []
+    wanted, other = ("work_id", "ward_id") if kind == "work_site_check" else ("ward_id", "work_id")
+    problems = []
+    if values.get(wanted) is None:
+        problems.append((wanted, f"a {kind.replace('_', ' ')} names its {wanted[:-3]}"))
+    if values.get(other) is not None:
+        problems.append((other, f"a {kind.replace('_', ' ')} does not name a {other[:-3]}"))
+    return problems
+
+
 register(
     Kind(
         code="field_observation",
         label="Field observation (site check, ward sabha visit)",
+        can_create=True,
         search_query=_text_search("field_observation"),
         parents_query=("SELECT coalesce(work_id, ward_id) FROM field_observation WHERE id = %s"),
         # Seen by the team, never an official figure (it is shown beside one, never
         # instead). The day and the words are its identity.
         fields=(
+            Field(
+                "visit_kind_code",
+                CODE,
+                "Kind of visit",
+                required=True,
+                codes=VISIT_KINDS,
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "work_id",
+                REF,
+                "Work checked (a site check)",
+                targets=("work",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "ward_id",
+                REF,
+                "Ward visited (a ward sabha visit)",
+                targets=("ward",),
+                create_only=True,
+                identity=True,
+            ),
+            Field("observed_on", DATE, "Seen on", required=True, create_only=True),
             Field("observation.en", TEXT, "What was seen (English)"),
             Field("observation.ml", TEXT, "What was seen (Malayalam)"),
             Field("how_known_code", CODE, "How it is known", list_name="how_known"),
@@ -1554,7 +1685,13 @@ register(
             Field("amount_spent_stated_paise", PAISE, "Amount spent, as told (paise)"),
             Field("expected_on", DATE, "Expected to finish"),
         ),
-        rules=(at_most("work_done_pct", 100),),
+        rules=(
+            at_most("work_done_pct", 100),
+            visit_names_its_subject,
+            needs_text("observation", "observation"),
+        ),
+        # Its claims are our observation, never an official figure, whatever the document.
+        extra={"source_kind": "observation", "dated_by": "observed_on"},
     )
 )
 
@@ -1884,6 +2021,7 @@ register(
         code="source_record",
         label="Source (document or link)",
         projection="source_current",
+        can_create=True,
         search_query=(
             "SELECT e.public_id, coalesce(r.title ->> 'en', '') || ' · ' || "
             "coalesce(r.original_url, ''), e.id FROM source_record r "
@@ -1891,9 +2029,12 @@ register(
             "WHERE r.title ->> 'en' ILIKE %s OR e.public_id ILIKE %s ORDER BY 2 LIMIT %s"
         ),
         fields=(
+            # A web link added here; an uploaded file has its own endpoint. The link (with the
+            # first title) is the source's identity.
+            Field("url", URL, "Link", required=True, create_only=True, identity=True),
             Field("title.en", TEXT, "Title (English)", required=True),
             Field("title.ml", TEXT, "Title (Malayalam)"),
-            Field("issuer_name.en", TEXT, "Published by"),
+            Field("issuer_name.en", TEXT, "Published by", required=True),
             Field("official_reference", PLAIN, "Official number (G.O., circular)"),
             Field("document_on", DATE, "Dated"),
             Field("record_type_code", CODE, "Type", list_name="document_type"),

@@ -440,14 +440,16 @@ def test_correct_and_withdraw_a_site_check(client: Client, loaded: None) -> None
     assert check["work_done_pct"]["value"] == 55
     too_much = edit(client, seen, {"work_done_pct": 140})
     assert too_much.status_code == 422 and "work_done_pct" in problems(too_much)
-    assert edit(client, seen, {"observed_on": "2026-02-02"}).status_code == 400
+    moved = edit(client, seen, {"observed_on": "2026-02-02"})  # the day is in its ID
+    assert moved.status_code == 422 and moved.json()["error"]["code"] == "part_of_id"
     refused = send(
         client,
         "post",
         "/staff/v1/kinds/field_observation/records",
         {"values": {"observation.en": "Seen"}, "reason": REASON, "source": ORDER},
     )
-    assert refused.status_code == 422
+    # An observation names its visit, subject and day (test_new_promises.py adds one).
+    assert refused.status_code == 400 and "visit_kind_code" in refused.json()["error"]["message"]
     assert withdraw(client, seen).status_code == 200
     assert page(client, ROAD)["data"]["site_checks"] == []
     assert restore(client, seen).status_code == 200

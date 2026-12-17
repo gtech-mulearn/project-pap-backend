@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from datetime import date
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from pap.ingest import ids, text
 from pap.ingest.collection.resolve import election_key, name_key
+from pap.ingest.workbooks import SourceDef
 from pap.shared.constants import (
+    LANGUAGES,
     PLACE_ASSEMBLY,
     PLACE_DISTRICT,
     PLACE_LOCAL_BODY,
@@ -1127,6 +1130,192 @@ def party_position(
     return Record(entity_id, public_id, kind, person[3])
 
 
+# ---------------------------------------------------------------- manifestos and statements
+
+
+def manifesto(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A manifesto (ID = election, issuer, language and the place it covers, as the
+    collection loader). A local manifesto covers a local body or ward of a local poll."""
+    poll, issuer = editor.find_any(values["election_id"]), editor.find_any(values["issuer_id"])
+    scope = editor.find_any(values["scope_place_id"]) if values.get("scope_place_id") else None
+    if scope is not None:
+        stored = editor.ledger.fetch_required(
+            "SELECT election_type_code FROM election WHERE id = %s", (poll[0],)
+        )[0]
+        if not str(stored).startswith("lb_"):
+            raise _broken(
+                "scope_place_id", "only a local body poll has local manifestos", "manifesto"
+            )
+    home = scope[3] if scope else (state if poll[3] == "in" else poll[3])
+    key = values["language_tag"]
+    public_id = ids.manifesto(poll[1], issuer[1], key + (f"@{scope[1]}" if scope else ""))
+    _taken(editor, public_id, "manifesto")
+    entity_id = editor.ledger.entity(public_id, "manifesto", home)
+    editor.ledger.identity(
+        "manifesto",
+        entity_id,
+        {
+            "state_code": home,
+            "election_id": poll[0],
+            "issuer_id": issuer[0],
+            "scope_place_id": scope[0] if scope else None,
+            "manifesto_key": key,
+        },
+    )
+    return Record(entity_id, public_id, kind, home, scope=scope[0] if scope else None)
+
+
+def promise(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A promise, numbered as in its manifesto (ID = manifesto + number, as the loader). Its
+    words in the manifesto's own language are required: a translation is never the only
+    text (rule 8)."""
+    book = editor.find_any(values["manifesto_id"])
+    original = editor.ledger.fetch_required(
+        "SELECT manifesto_key FROM manifesto WHERE id = %s", (book[0],)
+    )[0]
+    wanted = f"promise_text.{original}"
+    if original in LANGUAGES and not values.get(wanted):
+        raise _broken(wanted, "give the promise in the manifesto's own language", "promise")
+    public_id = ids.promise(book[1], int(values["sequence_no"]))
+    _taken(editor, public_id, "promise")
+    entity_id = editor.ledger.entity(public_id, "promise", book[3])
+    editor.ledger.identity(
+        "promise",
+        entity_id,
+        {"state_code": book[3], "manifesto_id": book[0], "sequence_no": int(values["sequence_no"])},
+    )
+    return Record(entity_id, public_id, kind, book[3])
+
+
+def government_claim(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """What a government says about a promise or a place ("97% done"), kept apart from the
+    documented status. The document is the request's source; the ID is the subject and a
+    hash of the words and date, as the loader mints it. A statement about the same subject
+    on the same day in the same document is a likely duplicate (in another language)."""
+    source = editor.creating_source
+    if source is None:
+        raise EditError(400, "bad_request", "a government statement needs its document")
+    subject = editor.find_any(values["subject_id"])
+    words = values.get("statement.ml") or values.get("statement.en")
+    issued = values.get("issued_on")
+    key = ids.key_hash(name_key(words), issued)[:12]
+    public_id = ids.government_claim(subject[1], key)
+    _taken(editor, public_id, "government statement")
+    editor.ledger.cursor.execute(
+        "SELECT e.public_id FROM government_claim g JOIN entity e ON e.id = g.id "
+        "WHERE g.subject_id = %s AND g.source_record_id = %s ORDER BY 1",
+        (subject[0], source.id),
+    )
+    same = [{"id": row[0]} for row in editor.ledger.cursor.fetchall()][:MAX_CANDIDATES]
+    if same and not force_new:
+        raise EditError(
+            409,
+            "possible_duplicate",
+            "This document already has a statement about this subject. If this is it, edit "
+            "that record; if not, send force_new=true.",
+            {"same_document": same},
+        )
+    entity_id = editor.ledger.entity(public_id, "government_claim", subject[3])
+    editor.ledger.identity(
+        "government_claim",
+        entity_id,
+        {
+            "state_code": subject[3],
+            "source_record_id": source.id,
+            "subject_id": subject[0],
+            "statement_key": key,
+        },
+    )
+    return Record(entity_id, public_id, kind, subject[3])
+
+
+def field_observation(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """What the team saw at a work site or a ward sabha (ID = work or ward, the day and a
+    hash of the words, as the loader). It cites the request's source as its notes, and is
+    always our observation: shown beside an official figure, never instead of one."""
+    source = editor.creating_source
+    if source is None:
+        raise EditError(400, "bad_request", "an observation needs its notes or photos")
+    visit = values["visit_kind_code"]
+    subject = editor.find_any(
+        values["work_id"] if visit == "work_site_check" else values["ward_id"]
+    )
+    words = values.get("observation.ml") or values.get("observation.en")
+    key = f"{values['observed_on']}#{ids.key_hash(name_key(words))[:8]}"
+    public_id = ids.observation(subject[1], key)
+    _taken(editor, public_id, "observation")
+    entity_id = editor.ledger.entity(public_id, "field_observation", subject[3])
+    editor.ledger.identity(
+        "field_observation",
+        entity_id,
+        {
+            "state_code": subject[3],
+            "visit_kind_code": visit,
+            "ward_id": subject[0] if visit == "ward_sabha_visit" else None,
+            "work_id": subject[0] if visit == "work_site_check" else None,
+            "observation_key": key,
+        },
+    )
+    editor.ledger.cursor.execute(
+        "INSERT INTO field_observation_source (observation_id, source_record_id) VALUES (%s, %s)",
+        (entity_id, source.id),
+    )
+    scope = subject[0] if visit == "ward_sabha_visit" else None
+    return Record(entity_id, public_id, kind, subject[3], scope=scope)
+
+
+def source_record(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A web link kept as a source (ID from the link and its title, as every source given in
+    a request). One already kept with the same link is a likely duplicate."""
+    url, title = values["url"], values["title.en"]
+    editor.ledger.cursor.execute(
+        "SELECT public_id, title ->> 'en' FROM source_current WHERE original_url = %s "
+        "ORDER BY public_id",
+        (url,),
+    )
+    same = [{"id": pid, "title": t} for pid, t in editor.ledger.cursor.fetchall()]
+    exact = [each for each in same if each["title"] == title]
+    if exact:
+        _taken(editor, exact[0]["id"], "source")
+    if same and not force_new:
+        raise EditError(
+            409,
+            "possible_duplicate",
+            f"{len(same)} source(s) have this link already. If this is one of them, cite it by "
+            "its ID; if not, send force_new=true.",
+            {"same_link": same[:MAX_CANDIDATES]},
+        )
+    document_on = values.get("document_on")
+    row = editor.ledger.source(
+        SourceDef(
+            key="staff",
+            title=title,
+            publisher=values["issuer_name.en"],
+            url=url,
+            record_type_code=values.get("record_type_code") or "web_page",
+            document_on=date.fromisoformat(document_on) if document_on else None,
+            official_reference=values.get("official_reference"),
+            publishable=values.get("publishable", True) is not False,
+        ),
+        state,
+    )
+    editor.creating_source = row
+    public_id = editor.ledger.fetch_required(
+        "SELECT public_id FROM entity WHERE id = %s", (row.id,)
+    )[0]
+    return Record(row.id, public_id, kind, state)
+
+
 CREATORS: dict[str, Creator] = {
     "constituency": constituency,
     "local_body": local_body,
@@ -1139,6 +1328,11 @@ CREATORS: dict[str, Creator] = {
     "legislature_term": legislature_term,
     "office_term": office_term,
     "party_position": party_position,
+    "manifesto": manifesto,
+    "promise": promise,
+    "government_claim": government_claim,
+    "field_observation": field_observation,
+    "source_record": source_record,
     "organisation": organisation,
     "local_body_district": local_body_district,
     "place_overlap": place_overlap,

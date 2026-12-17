@@ -211,10 +211,15 @@ def test_planted_errors_in_a_promise_are_refused(client: Client, loaded: None) -
 
 @override_settings(**ON)
 def test_status_and_ids_cannot_be_typed(client: Client, loaded: None) -> None:
-    for field in ("status", "status_code", "sequence_no", "manifesto_id"):
+    for field in ("status", "status_code"):
         response = edit(client, HOMES, {field: "completed"})
         assert response.status_code == 400, field
         assert response.json()["error"]["code"] == "unknown_field"
+    # The manifesto and number are set when a promise is added, and fixed after.
+    for field, value in (("sequence_no", 5), ("manifesto_id", HOMES)):
+        response = edit(client, HOMES, {field: value})
+        assert response.status_code == 422, field
+        assert response.json()["error"]["code"] == "part_of_id"
 
 
 @override_settings(**ON)

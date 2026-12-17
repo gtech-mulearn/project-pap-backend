@@ -8,6 +8,7 @@ from pap.staff.records import (
     FieldView,
     KindRecordsView,
     KindsView,
+    ObservationSourcesView,
     RecordView,
     RestoreView,
 )
@@ -25,6 +26,11 @@ urlpatterns = [
         "records/<path:ref>/external-ids",
         ExternalIdsView.as_view(),
         name="staff-record-external-ids",
+    ),
+    path(
+        "records/<path:ref>/observation-sources",
+        ObservationSourcesView.as_view(),
+        name="staff-record-observation-sources",
     ),
     path(
         "external-ids/<uuid:pk>/retire",

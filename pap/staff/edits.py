@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 from uuid import UUID
@@ -335,7 +335,10 @@ class Editor:
         ):
             raise bad(f"`state` {state!r} is not a known state code")
         request = parse_request({k: v for k, v in body.items() if k not in ("force_new", "state")})
-        if not request.source:
+        self_citing = bool(kind.extra.get("cites_itself"))  # a new source is its own document
+        if self_citing and request.source:
+            raise bad("a new source cites itself: give its link and details in `values` only")
+        if not request.source and not self_citing:
             raise bad("a new record needs a `source` (the document that records it)")
         values = _as_dict(body.get("values"), "values")
         names = {f.key for f in kind.fields}
@@ -351,10 +354,20 @@ class Editor:
             raise EditError(
                 422, "rule_broken", "The record would break a rule.", {"fields": dict(broken)}
             )
-        source = self.source(state, request.source)
-        self.check_document(kind, set(cleaned), source)
-        self.creating_source = source
+        if self_citing:
+            self.creating_source = None
+        else:
+            source = self.source(state, request.source or {})
+            self.check_document(kind, set(cleaned), source)
+            if kind.extra.get("source_kind"):  # a field observation is ours, whatever it cites
+                source = replace(source, kind=kind.extra["source_kind"])
+            self.creating_source = source
         record = creator(self, kind, cleaned, state, force_new)
+        if self_citing:
+            # The creator stored the source; its own values cite it (rule 1, rule 2).
+            if self.creating_source is None:
+                raise RuntimeError("the source creator did not store the source")
+            source = self.creating_source
         self.lock(record)
         broken = self.record_rules(record, {}, cleaned)
         if broken:
@@ -1154,6 +1167,67 @@ class Editor:
             child = Record(child_id, public_id, kind, state)
             out += [*self.family(child, seen), child]
         return out
+
+    # ------------------------------------------------------------ an observation's documents
+
+    def _observation_only(self, record: Record) -> None:
+        if record.kind.code != "field_observation":
+            raise EditError(
+                422, "not_an_observation", "Only a field observation lists its documents here."
+            )
+
+    def observation_sources(self, record: Record) -> dict[str, Any]:
+        """The documents a field observation cites (its notes and photos)."""
+        self._observation_only(record)
+        self.ledger.cursor.execute(
+            "SELECT c.public_id, c.hash12, c.title ->> 'en', f.source_locators "
+            "FROM field_observation_source f "
+            "JOIN source_current c ON c.entity_id = f.source_record_id "
+            "WHERE f.observation_id = %s ORDER BY f.id",
+            (record.entity_id,),
+        )
+        return {
+            "id": record.public_id,
+            "sources": [
+                {
+                    "id": pid,
+                    "source": hash12 or None,
+                    "title": title,
+                    "locators": json.loads(locators) if isinstance(locators, str) else locators,
+                }
+                for pid, hash12, title, locators in self.ledger.cursor.fetchall()
+            ],
+        }
+
+    def add_observation_source(self, record: Record, body: Any) -> dict[str, Any]:
+        """One more document for a live observation (more notes, a photo). A document is added
+        once; nothing is taken away here (withdraw the observation and add it again instead).
+        The reason is kept with the document's place in it."""
+        self._observation_only(record)
+        request = parse_request(body or {}, {"reason", "source"})
+        if not request.source:
+            raise bad("name the document in `source`")
+        if is_withdrawn(self.claims(record)):
+            raise EditError(
+                409, "withdrawn", "This observation is withdrawn; restore it before adding to it."
+            )
+        source = self.source(record.state, request.source)
+        if self.ledger.fetchone(
+            "SELECT 1 FROM field_observation_source WHERE observation_id = %s "
+            "AND source_record_id = %s",
+            (record.entity_id, source.id),
+        ):
+            raise EditError(409, "exists", "The observation already cites this document.")
+        self.ledger.cursor.execute(
+            "INSERT INTO field_observation_source (observation_id, source_record_id, "
+            "source_locators) VALUES (%s, %s, %s)",
+            (
+                record.entity_id,
+                source.id,
+                json.dumps([{**self._locator(request), "reason": request.reason}]),
+            ),
+        )
+        return {"id": record.public_id, "source": source.hash12 or None, "added": True}
 
     def restore(self, record: Record, body: Any) -> dict[str, Any]:
         request = parse_request(body or {}, {"reason", "source"})

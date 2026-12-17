@@ -206,6 +206,24 @@ class RestoreView(_StaffView):
         return Response(self.run(request, work, write=True))
 
 
+class ObservationSourcesView(_StaffView):
+    """A field observation's documents: GET lists them, POST adds one."""
+
+    def get(self, request: Request, ref: str) -> Response:
+        return Response(
+            self.run(request, lambda e: e.observation_sources(e.find(_ref(ref))), write=False)
+        )
+
+    def post(self, request: Request, ref: str) -> Response:
+        def work(e: Editor) -> Any:
+            record = e.find(_ref(ref))
+            e.lock(record)
+            return e.add_observation_source(record, request.data)
+
+        result = self.run(request, work, write=True)
+        return Response(result, status=200 if result.get("check") else 201)
+
+
 class FieldView(_StaffView):
     def delete(self, request: Request, ref: str, field_key: str) -> Response:
         def work(e: Editor) -> Any:
