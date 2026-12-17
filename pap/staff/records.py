@@ -35,6 +35,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import unquote
+from uuid import UUID
 
 from django.conf import settings
 from django.db import DatabaseError, IntegrityError, connections, transaction
@@ -213,3 +214,35 @@ class FieldView(_StaffView):
             return e.clear(record, field_key, request.data)
 
         return Response(self.run(request, work, write=True))
+
+
+class ExternalIdsView(_StaffView):
+    """A record's official IDs (external_id): GET lists live and retired, POST adds one."""
+
+    def get(self, request: Request, ref: str) -> Response:
+        from pap.staff import crosswalk
+
+        def work(e: Editor) -> Any:
+            return crosswalk.listing(e, e.find(_ref(ref)))
+
+        return Response(self.run(request, work, write=False))
+
+    def post(self, request: Request, ref: str) -> Response:
+        from pap.staff import crosswalk
+
+        def work(e: Editor) -> Any:
+            record = e.find(_ref(ref))
+            e.lock(record)
+            return crosswalk.add(e, record, request.data)
+
+        result = self.run(request, work, write=True)
+        return Response(result, status=200 if result.get("check") else 201)
+
+
+class ExternalIdRetireView(_StaffView):
+    def post(self, request: Request, pk: UUID) -> Response:
+        from pap.staff import crosswalk
+
+        return Response(
+            self.run(request, lambda e: crosswalk.retire(e, pk, request.data), write=True)
+        )

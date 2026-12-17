@@ -185,6 +185,9 @@ class Editor:
     def claims(self, record: Record) -> dict[str, Shown]:
         return shown_claims(self.ledger, record.entity_id, record.state)
 
+    def is_withdrawn(self, record: Record) -> bool:
+        return record.entity_id in self.withdrawn_among([record.entity_id])
+
     # ------------------------------------------------------------ reading
 
     def describe(self, record: Record) -> dict[str, Any]:
@@ -667,7 +670,47 @@ class Editor:
         for key in record.kind.extra.get("not_itself", ()):
             if after.get(key) == record.public_id and before.get(key) != record.public_id:
                 problems.append((key, "a record cannot name itself here"))
+        cycle = record.kind.extra.get("no_cycle")
+        if cycle:
+            key, table, column = cycle
+            new = after.get(key)
+            if (
+                new
+                and new != before.get(key)
+                and new != record.public_id
+                and self._leads_back(record, str(new), table, column)
+            ):
+                problems.append((key, f"{new} is already part of this record (a loop)"))
+        level_key = record.kind.extra.get("national_by")
+        if level_key and after.get(level_key) is not None:
+            national = after.get(level_key) in r.NATIONAL_LEVELS
+            if national != (record.state == "in") and after.get(level_key) != before.get(level_key):
+                problems.append(
+                    (
+                        level_key,
+                        "this record is "
+                        + ("national" if record.state == "in" else f"filed under {record.state}")
+                        + "; a change of level cannot move it between national and state: "
+                        "add the record again at the right level",
+                    )
+                )
         return problems
+
+    def _leads_back(self, record: Record, start: str, table: str, column: str) -> bool:
+        """Following `column` up from `start` reaches this record (a parent loop)."""
+        found = self.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (start,))
+        current = UUID(str(found[0])) if found else None
+        seen: set[UUID] = set()
+        while current is not None and current not in seen:
+            if current == record.entity_id:
+                return True
+            seen.add(current)
+            row = self.ledger.fetchone(
+                f"SELECT {column} FROM {table} WHERE entity_id = %s",  # noqa: S608 - names from the registry
+                (current,),
+            )
+            current = UUID(str(row[0])) if row and row[0] else None
+        return False
 
     def _overlapping_memberships(
         self, record: Record, before: dict[str, Any], after: dict[str, Any]
@@ -1093,7 +1136,11 @@ class Editor:
             )
             found += [(UUID(str(a)), b, c) for a, b, c in self.ledger.cursor.fetchall()]
         hidden = self.withdrawn_among([f[0] for f in found])
-        return [{"id": b, "kind": c} for a, b, c in found if a not in hidden]
+        out = [{"id": b, "kind": c} for a, b, c in found if a not in hidden]
+        for query, label in record.kind.row_blockers:
+            self.ledger.cursor.execute(query, (record.entity_id,))
+            out += [{"id": str(row[0]), "kind": label} for row in self.ledger.cursor.fetchall()]
+        return out
 
     def parents(self, record: Record) -> list[UUID]:
         if not record.kind.parents_query:

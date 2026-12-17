@@ -2,7 +2,15 @@
 
 from django.urls import path
 
-from pap.staff.records import FieldView, KindRecordsView, KindsView, RecordView, RestoreView
+from pap.staff.records import (
+    ExternalIdRetireView,
+    ExternalIdsView,
+    FieldView,
+    KindRecordsView,
+    KindsView,
+    RecordView,
+    RestoreView,
+)
 from pap.staff.uploads import CollectionCheckView, CollectionUploadView
 
 urlpatterns = [
@@ -13,6 +21,16 @@ urlpatterns = [
     # Record IDs hold "/" (and an encoded "#"), so they are matched as paths; the longer
     # routes come first.
     path("records/<path:ref>/restore", RestoreView.as_view(), name="staff-record-restore"),
+    path(
+        "records/<path:ref>/external-ids",
+        ExternalIdsView.as_view(),
+        name="staff-record-external-ids",
+    ),
+    path(
+        "external-ids/<uuid:pk>/retire",
+        ExternalIdRetireView.as_view(),
+        name="staff-external-id-retire",
+    ),
     path(
         "records/<path:ref>/fields/<str:field_key>",
         FieldView.as_view(),

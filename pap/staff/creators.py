@@ -485,7 +485,54 @@ def loan(
     return Record(entity_id, public_id, kind, body[3], scope=body[0])
 
 
+def organisation(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """An organisation, ID from its name as the loader mints it (pap-org:<state>/<slug>). A
+    national body is filed under 'in'. One with the same name or short name (folded) is a
+    likely duplicate; with force_new, a different body that shares the slug gets -2, -3."""
+    home = "in" if values.get("government_level_code") in NATIONAL_LEVELS else state
+    slug = text.slugify(values["name.en"])[:80]
+    if not slug:
+        raise EditError(400, "bad_request", "the name needs letters or numbers")
+    wanted = {_compact(values["name.en"]), _compact(values.get("short_name.en"))} - {""}
+    editor.ledger.cursor.execute(
+        "SELECT public_id, name ->> 'en', short_name ->> 'en' FROM organisation_current "
+        "WHERE state_code IN (%s, 'in') ORDER BY public_id",
+        (home,),
+    )
+    same = [
+        {"id": pid, "name": n, "short_name": s}
+        for pid, n, s in editor.ledger.cursor.fetchall()
+        if {_compact(n), _compact(s)} & wanted
+    ][:MAX_CANDIDATES]
+    if same and not force_new:
+        raise EditError(
+            409,
+            "possible_duplicate",
+            f"{len(same)} organisation(s) have this name already. If this is one of them, edit "
+            "that record; if not, send force_new=true.",
+            {"same_name": same},
+        )
+    public_id = ids.organisation(home, slug)
+    if force_new:
+        for attempt in range(2, 100):
+            if (
+                editor.ledger.fetchone("SELECT 1 FROM entity WHERE public_id = %s", (public_id,))
+                is None
+            ):
+                break
+            public_id = ids.organisation(home, f"{slug}-{attempt}")
+    _taken(editor, public_id, "organisation")
+    entity_id = editor.ledger.entity(public_id, "organisation", home)
+    editor.ledger.identity(
+        "organisation", entity_id, {"state_code": home, "org_kind_code": values["org_kind_code"]}
+    )
+    return Record(entity_id, public_id, kind, home)
+
+
 CREATORS: dict[str, Creator] = {
+    "organisation": organisation,
     "person": person,
     "person_link": person_link,
     "party": _party_like,

@@ -132,6 +132,10 @@ class Kind:
     # Finding records when no single field names them: SQL taking (pattern, pattern, limit)
     # and giving (public_id, title, entity id).
     search_query: str | None = None
+    # Rows outside the entity registry that depend on this record (a topic's department
+    # label): SQL taking the record's entity ID and giving one plain label per row. While
+    # one exists the record cannot be withdrawn.
+    row_blockers: tuple[tuple[str, str], ...] = ()
     extra: dict[str, Any] = field(default_factory=dict)
 
     def field(self, key: str) -> Field | None:
@@ -543,7 +547,8 @@ def _named_search(entity_type: str) -> str:
     )
 
 
-_TEXT_SEARCH = {
+_TEXT_SEARCH: dict[str, str | tuple[str, ...]] = {
+    "organisation": ("name.", "short_name."),
     "promise": "promise_text.",
     "government_claim": "statement.",
     "work": "title.",
@@ -560,11 +565,13 @@ _TEXT_SEARCH = {
 def _text_search(entity_type: str) -> str:
     """Records by the text their claims show (any language), or by ID. A withdrawn record is
     found too, so it can be restored. Takes (pattern, pattern, limit)."""
-    prefix = _TEXT_SEARCH[entity_type]  # a literal from the table above, never user input
+    found = _TEXT_SEARCH[entity_type]  # literals from the table above, never user input
+    prefixes = (found,) if isinstance(found, str) else found
+    keys = " OR ".join(f"c.field_key LIKE '{prefix}%%'" for prefix in prefixes)
     return (
         "WITH shown AS (SELECT DISTINCT ON (c.entity_id, c.field_key) c.entity_id, "  # noqa: S608 - literals from _TEXT_SEARCH
         "c.value #>> '{}' AS v FROM claim c JOIN entity e ON e.id = c.entity_id "
-        f"WHERE e.entity_type_code = '{entity_type}' AND c.field_key LIKE '{prefix}%%' "
+        f"WHERE e.entity_type_code = '{entity_type}' AND ({keys}) "
         "ORDER BY c.entity_id, c.field_key, c.valid_from DESC, c.chain_seq DESC) "
         "SELECT e.public_id, coalesce(string_agg(s.v, ' · ' ORDER BY s.v), e.public_id), e.id "
         f"FROM entity e LEFT JOIN shown s ON s.entity_id = e.id "
@@ -1566,5 +1573,53 @@ register(
             Field("credit", PLAIN, "Credit"),
             Field("licence_code", CODE, "Licence", list_name="licence"),
         ),
+    )
+)
+
+
+# ---------------------------------------------------------------- organisations
+# Departments, agencies, offices, fund authorities and lenders. Promises, works, fund schemes,
+# loans and sources name them; a topic card's department label (topic_organisation) does too.
+# The ID comes from the name (pap-org:kl/kerala-water-authority), so a corrected name keeps
+# the ID. A Union body is a national record ('in'): its government level decides that when it
+# is added, and a correction may not move it between national and state.
+
+register(
+    Kind(
+        code="organisation",
+        label="Organisation (department, agency, office, lender)",
+        projection="organisation_current",
+        can_create=True,
+        search_query=_text_search("organisation"),
+        fields=(
+            Field("name.en", TEXT, "Name (English)", required=True),
+            Field("name.ml", TEXT, "Name (Malayalam)"),
+            Field("short_name.en", TEXT, "Short name"),
+            Field("org_kind_code", CODE, "Kind", required=True, list_name="org_kind"),
+            Field(
+                "parent_org_id",
+                REF,
+                "Part of",
+                targets=("organisation",),
+            ),
+            Field("government_level_code", CODE, "Government level", list_name="gov_level"),
+        ),
+        row_blockers=(
+            (
+                "SELECT 'topic card label: ' || t.code FROM topic_organisation x "
+                "JOIN topic t ON t.id = x.topic_id WHERE x.organisation_id = %s",
+                "topic labels",
+            ),
+            (
+                "SELECT 'source issuer: ' || e.public_id FROM source_record r "
+                "JOIN entity e ON e.id = r.id WHERE r.issuer_org_id = %s",
+                "sources",
+            ),
+        ),
+        extra={
+            "not_itself": ("parent_org_id",),
+            "no_cycle": ("parent_org_id", "organisation_current", "parent_org_id"),
+            "national_by": "government_level_code",
+        },
     )
 )

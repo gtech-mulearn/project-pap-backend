@@ -674,6 +674,51 @@ class Projector:
             {k: v for k, v in refs.items() if v is not None},
         )
 
+    def organisation(
+        self,
+        entity_id: UUID,
+        public_id: str,
+        state: str,
+        claims: dict[str, Shown],
+        kept: dict[str, Any],
+    ) -> None:
+        """organisation_current: names, kind, parent and level from the claims; the kind
+        falls back to the identity row (the loaders write both). The slug follows the name
+        (the ID resolves the page, so an old link still works)."""
+        kind = (
+            value(claims, "org_kind_code")
+            or self.ledger.fetch_required(
+                "SELECT org_kind_code FROM organisation WHERE id = %s", (entity_id,)
+            )[0]
+        )
+        name, name_refs = text_map(claims, "name")
+        short, short_refs = text_map(claims, "short_name")
+        parent = value(claims, "parent_org_id")
+        refs = {
+            "name": name_refs.pop("name_en", None),
+            **name_refs,
+            "short_name": short_refs.pop("short_name_en", None),
+            **short_refs,
+            "org_kind_code": ref(claims, "org_kind_code"),
+            "parent_org_id": ref(claims, "parent_org_id"),
+            "government_level_code": ref(claims, "government_level_code"),
+        }
+        self.write(
+            "organisation_current",
+            entity_id,
+            public_id,
+            state,
+            {
+                "org_kind_code": kind,
+                "name": name or None,
+                "short_name": short or None,
+                "parent_org_id": self._entity_of(parent) if parent else None,
+                "government_level_code": value(claims, "government_level_code"),
+                "slug": text.slugify(name["en"]) if name.get("en") else kept.get("slug"),
+            },
+            {k: v for k, v in refs.items() if v is not None},
+        )
+
     def fund_position(
         self,
         entity_id: UUID,
@@ -920,6 +965,7 @@ BUILDERS: dict[str, Target] = {
     "work": Target("work_current", Projector.work, WORK_COLUMNS),
     "fund_scheme": Target("fund_scheme_current", Projector.fund_scheme, ("rules_source_id",)),
     "fund_position": Target("fund_position_current", Projector.fund_position),
+    "organisation": Target("organisation_current", Projector.organisation, ("slug",)),
     "loan": Target("loan_current", Projector.loan),
     "affidavit": Target(
         "affidavit_current",
