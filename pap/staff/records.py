@@ -348,3 +348,85 @@ class CoverageView(_StaffView):
         return Response(
             self.run(request, lambda e: reference.set_coverage(e, request.data), write=True)
         )
+
+
+# ---------------------------------------------------------------- reports and RTI requests
+
+
+class ReportsView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import triage
+
+        state = request.query_params.get("state") or None
+        return Response(self.run(request, lambda e: triage.reports(e, state), write=False))
+
+
+class ReportView(_StaffView):
+    def get(self, request: Request, reference: str) -> Response:
+        from pap.staff import triage
+
+        return Response(self.run(request, lambda e: triage.report(e, reference), write=False))
+
+
+class ReportActionView(_StaffView):
+    """POST reports/{ref}/check | sources | close."""
+
+    def post(self, request: Request, reference: str, action: str) -> Response:
+        from pap.staff import triage
+
+        actions = {
+            "check": triage.check_report,
+            "sources": triage.add_report_source,
+            "close": triage.close_report,
+        }
+        work = actions.get(action)
+        if work is None:
+            raise ApiError(404, "not_found", f"No report action {action!r}.")
+        result = self.run(request, lambda e: work(e, reference, request.data), write=True)
+        return Response(result, status=201 if action == "sources" and not result["check"] else 200)
+
+
+class RtiRequestsView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import triage
+
+        place = request.query_params.get("place") or None
+        return Response(self.run(request, lambda e: triage.rti_requests(e, place), write=False))
+
+    def post(self, request: Request) -> Response:
+        from pap.staff import triage
+
+        result = self.run(request, lambda e: triage.add_rti_request(e, request.data), write=True)
+        return Response(result, status=200 if result.get("check") else 201)
+
+
+class RtiRequestView(_StaffView):
+    def patch(self, request: Request, pk: UUID) -> Response:
+        from pap.staff import triage
+
+        return Response(
+            self.run(
+                request, lambda e: triage.edit_rti_request(e, str(pk), request.data), write=True
+            )
+        )
+
+
+class RtiReplyView(_StaffView):
+    def post(self, request: Request, pk: UUID) -> Response:
+        from pap.staff import triage
+
+        result = self.run(
+            request, lambda e: triage.add_rti_reply(e, str(pk), request.data), write=True
+        )
+        return Response(result, status=200 if result.get("check") else 201)
+
+
+class RtiCloseView(_StaffView):
+    def post(self, request: Request, pk: UUID) -> Response:
+        from pap.staff import triage
+
+        return Response(
+            self.run(
+                request, lambda e: triage.close_rti_request(e, str(pk), request.data), write=True
+            )
+        )
