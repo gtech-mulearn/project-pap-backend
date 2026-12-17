@@ -958,6 +958,9 @@ class Editor:
                 (kind.code, f.key),
             )
             self._known_codes[key] = {row[0] for row in self.ledger.cursor.fetchall()}
+            if f.list_name == "topic":  # a topic added in the console (pap/staff/reference.py)
+                self.ledger.cursor.execute("SELECT code FROM topic")
+                self._known_codes[key] |= {row[0] for row in self.ledger.cursor.fetchall()}
         return self._known_codes[key]
 
     def _reference(self, f: r.Field, value: str) -> tuple[Any, str | None]:

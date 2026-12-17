@@ -3,14 +3,21 @@
 from django.urls import path
 
 from pap.staff.records import (
+    CoverageView,
     ExternalIdRetireView,
     ExternalIdsView,
     FieldView,
     KindRecordsView,
     KindsView,
+    LocalBodyTypesView,
+    LocalBodyTypeView,
     ObservationSourcesView,
     RecordView,
     RestoreView,
+    TopicLabelsView,
+    TopicLabelView,
+    TopicsView,
+    TopicView,
 )
 from pap.staff.uploads import CollectionCheckView, CollectionUploadView
 
@@ -18,6 +25,21 @@ urlpatterns = [
     path("collection-uploads/check", CollectionCheckView.as_view(), name="collection-check"),
     path("collection-uploads", CollectionUploadView.as_view(), name="collection-upload"),
     path("kinds", KindsView.as_view(), name="staff-kinds"),
+    path("topics", TopicsView.as_view(), name="staff-topics"),
+    path("topics/<str:code>", TopicView.as_view(), name="staff-topic"),
+    path(
+        "topics/<str:code>/organisations",
+        TopicLabelsView.as_view(),
+        name="staff-topic-organisations",
+    ),
+    path(
+        "topics/<str:code>/organisations/<path:ref>",
+        TopicLabelView.as_view(),
+        name="staff-topic-organisation",
+    ),
+    path("local-body-types", LocalBodyTypesView.as_view(), name="staff-local-body-types"),
+    path("local-body-types/<str:code>", LocalBodyTypeView.as_view(), name="staff-local-body-type"),
+    path("coverage", CoverageView.as_view(), name="staff-coverage"),
     path("kinds/<str:kind>/records", KindRecordsView.as_view(), name="staff-kind-records"),
     # Record IDs hold "/" (and an encoded "#"), so they are matched as paths; the longer
     # routes come first.

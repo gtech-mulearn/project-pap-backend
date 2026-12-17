@@ -264,3 +264,87 @@ class ExternalIdRetireView(_StaffView):
         return Response(
             self.run(request, lambda e: crosswalk.retire(e, pk, request.data), write=True)
         )
+
+
+# ---------------------------------------------------------------- reference rows
+
+
+class TopicsView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import reference
+
+        return Response(self.run(request, reference.topics, write=False))
+
+    def post(self, request: Request) -> Response:
+        from pap.staff import reference
+
+        result = self.run(request, lambda e: reference.add_topic(e, request.data), write=True)
+        return Response(result, status=200 if result.get("check") else 201)
+
+
+class TopicView(_StaffView):
+    def patch(self, request: Request, code: str) -> Response:
+        from pap.staff import reference
+
+        return Response(
+            self.run(request, lambda e: reference.edit_topic(e, code, request.data), write=True)
+        )
+
+
+class TopicLabelsView(_StaffView):
+    def post(self, request: Request, code: str) -> Response:
+        from pap.staff import reference
+
+        result = self.run(
+            request, lambda e: reference.add_topic_label(e, code, request.data), write=True
+        )
+        return Response(result, status=200 if result.get("check") else 201)
+
+
+class TopicLabelView(_StaffView):
+    def delete(self, request: Request, code: str, ref: str) -> Response:
+        from pap.staff import reference
+
+        state = request.query_params.get("state")
+        return Response(
+            self.run(
+                request,
+                lambda e: reference.remove_topic_label(e, code, _ref(ref), state, request.data),
+                write=True,
+            )
+        )
+
+
+class LocalBodyTypesView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import reference
+
+        return Response(self.run(request, reference.local_body_types, write=False))
+
+
+class LocalBodyTypeView(_StaffView):
+    def patch(self, request: Request, code: str) -> Response:
+        from pap.staff import reference
+
+        return Response(
+            self.run(
+                request, lambda e: reference.edit_local_body_type(e, code, request.data), write=True
+            )
+        )
+
+
+class CoverageView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import reference
+
+        place = str(request.query_params.get("place", "")).strip()
+        if not place:
+            raise ApiError(400, "bad_request", "Name the place in `place`.")
+        return Response(self.run(request, lambda e: reference.coverage(e, place), write=False))
+
+    def put(self, request: Request) -> Response:
+        from pap.staff import reference
+
+        return Response(
+            self.run(request, lambda e: reference.set_coverage(e, request.data), write=True)
+        )
