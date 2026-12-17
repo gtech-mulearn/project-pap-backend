@@ -1316,6 +1316,72 @@ def source_record(
     return Record(row.id, public_id, kind, state)
 
 
+# ---------------------------------------------------------------- council meetings
+
+
+def _minute_key(raw: Any, what: str) -> str:
+    """A number from the minutes as a key inside an ID ("12/2031" -> "12-2031")."""
+    key = text.slugify(str(raw))[:40]
+    if not key:
+        raise _broken(what, "use letters or digits", "record")
+    return key
+
+
+def council_meeting(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A meeting of a local council (ID = body + day, and its number when given). A second
+    meeting the same day needs its number; one already on record that day without a number
+    is likely the same meeting."""
+    body = editor.find_any(values["local_body_id"])
+    met_on = str(values["met_on"])
+    number = values.get("sitting_number")
+    key = f"{met_on}-{_minute_key(number, 'sitting_number')}" if number else met_on
+    public_id = ids.council_meeting(body[1], key)
+    _taken(editor, public_id, "meeting")
+    editor.ledger.cursor.execute(
+        "SELECT e.public_id FROM council_meeting m JOIN entity e ON e.id = m.id "
+        "WHERE m.local_body_id = %s AND left(m.meeting_key, 10) = %s ORDER BY 1",
+        (body[0], met_on),
+    )
+    same = [{"id": row[0]} for row in editor.ledger.cursor.fetchall()][:MAX_CANDIDATES]
+    if same and not force_new:
+        raise EditError(
+            409,
+            "possible_duplicate",
+            "This council already has a meeting on this day. If this is it, edit that record; "
+            "if not, give its number and send force_new=true.",
+            {"same_day": same},
+        )
+    entity_id = editor.ledger.entity(public_id, "council_meeting", body[3])
+    editor.ledger.identity(
+        "council_meeting",
+        entity_id,
+        {"state_code": body[3], "local_body_id": body[0], "meeting_key": key},
+    )
+    return Record(entity_id, public_id, kind, body[3], scope=body[0])
+
+
+def council_decision(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """One item of a meeting's minutes (ID = meeting + item number)."""
+    meeting = editor.find_any(values["meeting_id"])
+    body = editor.ledger.fetch_required(
+        "SELECT local_body_id FROM council_meeting WHERE id = %s", (meeting[0],)
+    )[0]
+    key = _minute_key(values["item_number"], "item_number")
+    public_id = ids.council_decision(meeting[1], key)
+    _taken(editor, public_id, "decision")
+    entity_id = editor.ledger.entity(public_id, "council_decision", meeting[3])
+    editor.ledger.identity(
+        "council_decision",
+        entity_id,
+        {"state_code": meeting[3], "meeting_id": meeting[0], "decision_key": key},
+    )
+    return Record(entity_id, public_id, kind, meeting[3], scope=UUID(str(body)))
+
+
 CREATORS: dict[str, Creator] = {
     "constituency": constituency,
     "local_body": local_body,
@@ -1333,6 +1399,8 @@ CREATORS: dict[str, Creator] = {
     "government_claim": government_claim,
     "field_observation": field_observation,
     "source_record": source_record,
+    "council_meeting": council_meeting,
+    "council_decision": council_decision,
     "organisation": organisation,
     "local_body_district": local_body_district,
     "place_overlap": place_overlap,

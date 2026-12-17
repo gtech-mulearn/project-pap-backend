@@ -738,6 +738,7 @@ _TEXT_SEARCH: dict[str, str | tuple[str, ...]] = {
     "fund_scheme": "name.",
     "loan": "lender_name.",
     "entity_image": "alt.",
+    "council_decision": ("subject.", "decision."),
 }
 
 
@@ -2076,6 +2077,85 @@ register(
             Field("credit", PLAIN, "Credit"),
             Field("licence_code", CODE, "Licence", list_name="licence"),
         ),
+    )
+)
+
+
+# ---------------------------------------------------------------- council meetings
+# What a local council met about and decided, as its minutes record it. The minutes are the
+# source; a decision names a work only when the minutes name it.
+
+MEETING_KINDS = ("ordinary", "special", "emergency")
+
+register(
+    Kind(
+        code="council_meeting",
+        label="Council meeting",
+        can_create=True,
+        search_query=(
+            "SELECT e.public_id, coalesce(pc.name ->> 'en', '') || ' · ' || m.meeting_key, e.id "
+            "FROM council_meeting m JOIN entity e ON e.id = m.id "
+            "LEFT JOIN place_current pc ON pc.entity_id = m.local_body_id "
+            "WHERE pc.name ->> 'en' ILIKE %s OR e.public_id ILIKE %s "
+            "ORDER BY m.meeting_key DESC, e.public_id LIMIT %s"
+        ),
+        parents_query="SELECT local_body_id FROM council_meeting WHERE id = %s",
+        fields=(
+            # The council, the day and (when it met twice that day) the meeting's number make
+            # the ID.
+            Field(
+                "local_body_id",
+                REF,
+                "Local body",
+                required=True,
+                targets=("local_body",),
+                create_only=True,
+                identity=True,
+            ),
+            Field("met_on", DATE, "Met on", required=True, create_only=True),
+            Field("sitting_number", PLAIN, "Meeting number (as in the minutes)", create_only=True),
+            Field("meeting_kind_code", CODE, "Kind of meeting", codes=MEETING_KINDS),
+            Field("summary.en", TEXT, "Summary (English)"),
+            Field("summary.ml", TEXT, "Summary (Malayalam)"),
+        ),
+        dependents=(_uses("council_decision", "meeting_id", "decisions"),),
+        extra={"dated_by": "met_on"},
+    )
+)
+
+register(
+    Kind(
+        code="council_decision",
+        label="Council decision (one item of the minutes)",
+        can_create=True,
+        search_query=_text_search("council_decision"),
+        parents_query="SELECT meeting_id FROM council_decision WHERE id = %s",
+        fields=(
+            Field(
+                "meeting_id",
+                REF,
+                "Meeting",
+                required=True,
+                targets=("council_meeting",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "item_number",
+                PLAIN,
+                "Item number (as in the minutes)",
+                required=True,
+                create_only=True,
+                identity=True,
+            ),
+            Field("subject.en", TEXT, "Subject (English)"),
+            Field("subject.ml", TEXT, "Subject (Malayalam)"),
+            Field("decision.en", TEXT, "What was decided (English)"),
+            Field("decision.ml", TEXT, "What was decided (Malayalam)"),
+            Field("work_id", REF, "Work the minutes name", targets=("work",)),
+            Field("amount_paise", PAISE, "Amount it names (paise)"),
+        ),
+        rules=(needs_text("subject", "subject"),),
     )
 )
 
