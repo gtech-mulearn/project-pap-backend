@@ -80,6 +80,12 @@ PREFIX_PROMISE_PLACE = "pap-promiseplace:"
 PREFIX_EVIDENCE = "pap-evidence:"
 PREFIX_GOVERNMENT_CLAIM = "pap-govclaim:"
 PREFIX_FRONT_MEMBERSHIP = "pap-frontmember:"
+# Added 17 Dec 2026 for records the staff console adds (no loader mints them yet).
+PREFIX_PIN_WARD = "pap-pinward:"
+PREFIX_PARTY_POSITION = "pap-partyposition:"
+PREFIX_COUNCIL_MEETING = "pap-councilmeeting:"
+PREFIX_COUNCIL_DECISION = "pap-councildecision:"
+PREFIX_BOUNDARY = "pap-boundary:"
 
 # ---------------------------------------------------------------- verification
 # claim_event type of a checker's one-click verification (at most one per claim, alter 0013).

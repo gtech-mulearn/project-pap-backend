@@ -1623,3 +1623,146 @@ register(
         },
     )
 )
+
+
+# ---------------------------------------------------------------- place links
+# How places relate: a local body's district (dated), the Assembly segment a ward or body lies
+# in (they overlap, they do not nest), and the PIN codes a ward covers. Each link is its own
+# record, so a wrong one is withdrawn and the public pages stop using it. Every link's other
+# end is a claim too, so the link cites the document that records it (rule 1).
+
+_PIN = re.compile(r"[1-9][0-9]{5}")
+
+
+def pin_format(values: dict[str, Any]) -> list[tuple[str, str]]:
+    pin = values.get("pin_code")
+    if pin is not None and not (isinstance(pin, str) and _PIN.fullmatch(pin)):
+        return [("pin_code", f"a PIN code is six digits not starting with 0, got {pin!r}")]
+    return []
+
+
+def _two_ends(table: str, first: str, second: str) -> str:
+    """parents_query for a link: both records it joins."""
+    return (
+        f"SELECT v.parent FROM {table} x, LATERAL (VALUES (x.{first}), (x.{second})) "  # noqa: S608 - names from this module
+        "v(parent) WHERE x.id = %s"
+    )
+
+
+register(
+    Kind(
+        code="local_body_district",
+        label="District of a local body",
+        can_create=True,
+        search_query=(
+            "SELECT e.public_id, coalesce(b.name ->> 'en', '') || ' in ' || "
+            "coalesce(d.name ->> 'en', ''), e.id FROM local_body_district x "
+            "JOIN entity e ON e.id = x.id "
+            "LEFT JOIN place_current b ON b.entity_id = x.local_body_id "
+            "LEFT JOIN place_current d ON d.entity_id = x.district_id "
+            "WHERE b.name ->> 'en' ILIKE %s OR d.name ->> 'en' ILIKE %s ORDER BY 2 LIMIT %s"
+        ),
+        parents_query=_two_ends("local_body_district", "local_body_id", "district_id"),
+        refresh_parents=True,  # the body's page lists its district (place_current.district_ids)
+        fields=(
+            Field(
+                "local_body_id",
+                REF,
+                "Local body",
+                required=True,
+                targets=("local_body",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "district_id",
+                REF,
+                "District",
+                required=True,
+                targets=("district",),
+                create_only=True,
+            ),
+            Field("from_on", DATE, "In this district from"),
+            Field("to_on", DATE, "Until"),
+        ),
+        rules=(end_not_before_start("from_on", "to_on"),),
+        extra={
+            "one_at_a_time": (
+                "SELECT y.id FROM local_body_district x JOIN local_body_district y "
+                "ON y.local_body_id = x.local_body_id AND y.id <> x.id WHERE x.id = %s",
+                "from_on",
+                "to_on",
+                "a local body is in one district at a time; end the other link first",
+            )
+        },
+    )
+)
+
+register(
+    Kind(
+        code="place_overlap",
+        label="Assembly segment of a ward or local body",
+        can_create=True,
+        search_query=(
+            "SELECT e.public_id, coalesce(p.name ->> 'en', '') || ' in ' || "
+            "coalesce(s.name ->> 'en', ''), e.id FROM place_overlap x "
+            "JOIN entity e ON e.id = x.id "
+            "LEFT JOIN place_current p ON p.entity_id = x.place_id "
+            "LEFT JOIN place_current s ON s.entity_id = x.assembly_seat_id "
+            "WHERE p.name ->> 'en' ILIKE %s OR s.name ->> 'en' ILIKE %s ORDER BY 2 LIMIT %s"
+        ),
+        parents_query=_two_ends("place_overlap", "place_id", "assembly_seat_id"),
+        refresh_parents=True,
+        fields=(
+            Field(
+                "place_id",
+                REF,
+                "Ward or local body",
+                required=True,
+                targets=("ward", "local_body"),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "assembly_seat_id",
+                REF,
+                "Assembly seat",
+                required=True,
+                targets=("constituency",),
+                target_check=_IS_AC,
+                create_only=True,
+            ),
+            Field("overlap_kind_code", CODE, "Whole or part", list_name="overlap_kind"),
+            Field("electors_in_part", WHOLE, "Electors in the part"),
+        ),
+        extra={"whole_alone": True},
+    )
+)
+
+register(
+    Kind(
+        code="pin_code_ward",
+        label="PIN code of a ward",
+        can_create=True,
+        search_query=(
+            "SELECT e.public_id, x.pin_code || ' · ' || coalesce(w.name ->> 'en', w.slug, ''), "
+            "e.id FROM pin_code_ward x JOIN entity e ON e.id = x.id "
+            "LEFT JOIN place_current w ON w.entity_id = x.ward_id "
+            "WHERE x.pin_code ILIKE %s OR w.name ->> 'en' ILIKE %s ORDER BY 2 LIMIT %s"
+        ),
+        parents_query="SELECT ward_id FROM pin_code_ward WHERE id = %s",
+        fields=(
+            Field(
+                "ward_id",
+                REF,
+                "Ward",
+                required=True,
+                targets=("ward",),
+                create_only=True,
+                identity=True,
+            ),
+            Field("pin_code", PLAIN, "PIN code", required=True, create_only=True),
+        ),
+        rules=(pin_format,),
+    )
+)

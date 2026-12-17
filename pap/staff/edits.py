@@ -670,6 +670,11 @@ class Editor:
         for key in record.kind.extra.get("not_itself", ()):
             if after.get(key) == record.public_id and before.get(key) != record.public_id:
                 problems.append((key, "a record cannot name itself here"))
+        spans = record.kind.extra.get("one_at_a_time")
+        if spans:
+            problems += self._one_at_a_time(record, before, after, *spans)
+        if record.kind.extra.get("whole_alone"):
+            problems += self._whole_alone(record, before, after)
         cycle = record.kind.extra.get("no_cycle")
         if cycle:
             key, table, column = cycle
@@ -695,6 +700,85 @@ class Editor:
                     )
                 )
         return problems
+
+    def _siblings(self, record: Record, query: str) -> list[tuple[UUID, str, dict[str, Shown]]]:
+        """Live records the query names (entity id, public id, claims shown)."""
+        self.ledger.cursor.execute(query, (record.entity_id,))
+        found = [UUID(str(row[0])) for row in self.ledger.cursor.fetchall()]
+        hidden = self.withdrawn_among(found)
+        out = []
+        for eid in found:
+            if eid in hidden:
+                continue
+            row = self.ledger.fetch_required(
+                "SELECT public_id, state_code FROM entity WHERE id = %s", (eid,)
+            )
+            out.append((eid, row[0], shown_claims(self.ledger, eid, row[1])))
+        return out
+
+    def _one_at_a_time(
+        self,
+        record: Record,
+        before: dict[str, Any],
+        after: dict[str, Any],
+        query: str,
+        start: str,
+        end: str,
+        message: str,
+    ) -> list[tuple[str, str]]:
+        """Dated links of one owner may not come to overlap (one district at a time)."""
+        span_before = (as_date(before.get(start)), as_date(before.get(end)))
+        span_after = (as_date(after.get(start)), as_date(after.get(end)))
+        if before and span_before == span_after:
+            return []
+        others = []
+        for _eid, public_id, shown in self._siblings(record, query):
+            first = as_date(shown[start].value) if start in shown else None
+            last = as_date(shown[end].value) if end in shown else None
+            others.append((public_id, (first, last)))
+        known = [p for p, span in others if _overlap(span_before, span)] if before else []
+        new = [p for p, span in others if _overlap(span_after, span) and p not in known]
+        if not new:
+            return []
+        key = end if span_before[1] != span_after[1] else start
+        return [(key, f"{message} ({', '.join(new[:5])})")]
+
+    def _whole_alone(
+        self, record: Record, before: dict[str, Any], after: dict[str, Any]
+    ) -> list[tuple[str, str]]:
+        """A place that lies wholly in one Assembly segment lies in no other."""
+        if before and before.get("overlap_kind_code") == after.get("overlap_kind_code"):
+            return []
+        others = self._siblings(
+            record,
+            "SELECT y.id FROM place_overlap x JOIN place_overlap y "
+            "ON y.place_id = x.place_id AND y.id <> x.id WHERE x.id = %s",
+        )
+        if not others:
+            return []
+        if after.get("overlap_kind_code") == "whole":
+            return [
+                (
+                    "overlap_kind_code",
+                    "this place lies in other segments too ("
+                    + ", ".join(o[1] for o in others[:5])
+                    + "); it cannot lie wholly in this one",
+                )
+            ]
+        whole = [
+            o[1]
+            for o in others
+            if o[2].get("overlap_kind_code") and o[2]["overlap_kind_code"].value == "whole"
+        ]
+        if whole and not before:
+            return [
+                (
+                    "assembly_seat_id",
+                    f"this place lies wholly in another segment ({', '.join(whole[:5])}); "
+                    "correct that one to 'part' first",
+                )
+            ]
+        return []
 
     def _leads_back(self, record: Record, start: str, table: str, column: str) -> bool:
         """Following `column` up from `start` reaches this record (a parent loop)."""
@@ -1073,6 +1157,21 @@ class Editor:
                     "twice.",
                     {"twins": live_twins},
                 )
+        # A link restored beside a newer one would break one-at-a-time rules.
+        values = {k: s.value for k, s in shown.items() if k != WITHDRAWN}
+        clashes: list[tuple[str, str]] = []
+        spans = record.kind.extra.get("one_at_a_time")
+        if spans:
+            clashes += self._one_at_a_time(record, {}, values, *spans)
+        if record.kind.extra.get("whole_alone"):
+            clashes += self._whole_alone(record, {}, values)
+        if clashes:
+            raise EditError(
+                409,
+                "would_clash",
+                "Restoring this record would clash with a live one; correct that first.",
+                {"fields": dict(clashes)},
+            )
         source = (
             self.source(record.state, request.source)
             if request.source

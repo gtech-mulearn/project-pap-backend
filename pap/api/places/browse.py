@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from pap.db.models import LocalBodyDistrict, PlaceCurrent, PlaceOverlap
+from pap.api.places.helpers import body_districts, overlaps
+from pap.db.models import PlaceCurrent
 from pap.shared.constants import PLACE_DISTRICT, PLACE_LOCAL_BODY
 
 
@@ -14,9 +15,9 @@ def child_ids(parent: PlaceCurrent) -> set[UUID]:
     ids: set[UUID] = set()
     if parent.place_type_code == PLACE_DISTRICT:
         ids |= set(
-            LocalBodyDistrict.objects.filter(district_id=parent.entity_id).values_list(
-                "local_body_id", flat=True
-            )
+            body_districts()
+            .filter(district_id=parent.entity_id)
+            .values_list("local_body_id", flat=True)
         )
     if parent.seat_type_code == "pc":
         ids |= set(
@@ -26,9 +27,7 @@ def child_ids(parent: PlaceCurrent) -> set[UUID]:
         )
     if parent.seat_type_code == "ac":
         ids |= set(
-            PlaceOverlap.objects.filter(assembly_seat_id=parent.entity_id).values_list(
-                "place_id", flat=True
-            )
+            overlaps().filter(assembly_seat_id=parent.entity_id).values_list("place_id", flat=True)
         )
     if parent.place_type_code == PLACE_LOCAL_BODY:
         ids |= set(

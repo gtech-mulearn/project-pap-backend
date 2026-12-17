@@ -23,6 +23,7 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
+from django.utils import timezone
 from psycopg import sql
 
 from pap.ingest import text
@@ -462,6 +463,10 @@ class Projector:
         if "district_ids" in claims:
             found = [self._entity_of(d) for d in value(claims, "district_ids") or []]
             row["district_ids"] = [d for d in found if d is not None] or None
+        if row.get("place_type_code") == shared.PLACE_LOCAL_BODY:
+            linked = self._body_districts(entity_id)
+            if linked is not None:
+                row["district_ids"] = linked or None
         for key in (
             "reservation_code",
             "lgd_code",
@@ -842,6 +847,35 @@ class Projector:
             row,
             {k: v for k, v in refs.items() if v is not None},
         )
+
+    def _body_districts(self, body_id: UUID) -> list[UUID] | None:
+        """The districts a local body is in today, from its live district links (None when
+        it has no link at all: the row keeps what the loader wrote). A link that ended
+        (`to_on` today or earlier), has not started yet (`from_on` after today) or was
+        withdrawn is left out (the same rule as pap/api/places/helpers.body_districts)."""
+        self.ledger.cursor.execute(
+            "SELECT id, district_id, state_code FROM local_body_district "
+            "WHERE local_body_id = %s ORDER BY created_at",
+            (body_id,),
+        )
+        links = self.ledger.cursor.fetchall()
+        if not links:
+            return None
+        today = timezone.localdate()
+        out: list[UUID] = []
+        for link_id, district_id, state in links:
+            claims = shown_claims(self.ledger, UUID(str(link_id)), state)
+            started = as_date(value(claims, "from_on"))
+            ended = as_date(value(claims, "to_on"))
+            if (
+                is_withdrawn(claims)
+                or (ended is not None and ended <= today)
+                or (started is not None and started > today)
+            ):
+                continue
+            if UUID(str(district_id)) not in out:
+                out.append(UUID(str(district_id)))
+        return out
 
     def _entity_of(self, public_id: Any) -> UUID | None:
         found = self.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (public_id,))

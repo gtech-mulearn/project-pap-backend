@@ -531,8 +531,90 @@ def organisation(
     return Record(entity_id, public_id, kind, home)
 
 
+def _same_state(*refs: tuple[UUID, str, str, str]) -> str:
+    """The one state all linked records are in (a link never crosses states)."""
+    states = {ref[3] for ref in refs}
+    if len(states) != 1:
+        raise EditError(
+            400,
+            "bad_request",
+            "these records are in different states (" + ", ".join(sorted(states)) + "); a link "
+            "joins records of one state",
+        )
+    return states.pop()
+
+
+def local_body_district(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A local body's district (ID = body + district, as the loader)."""
+    body, district = (
+        editor.find_any(values["local_body_id"]),
+        editor.find_any(values["district_id"]),
+    )
+    home = _same_state(body, district)
+    public_id = ids.body_district(body[1], district[1])
+    _taken(editor, public_id, "district link")
+    entity_id = editor.ledger.entity(public_id, "local_body_district", home)
+    editor.ledger.identity(
+        "local_body_district",
+        entity_id,
+        {
+            "state_code": home,
+            "local_body_id": body[0],
+            "district_id": district[0],
+            "assignment_key": str(values.get("from_on") or "current"),
+        },
+    )
+    return Record(entity_id, public_id, kind, home)
+
+
+def place_overlap(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A ward or body in an Assembly segment (ID = place + seat, as the loader); the mapping
+    is keyed by the seat's delimitation."""
+    place, seat = editor.find_any(values["place_id"]), editor.find_any(values["assembly_seat_id"])
+    home = _same_state(place, seat)
+    year = editor.ledger.fetch_required(
+        "SELECT delimitation_year FROM constituency WHERE id = %s", (seat[0],)
+    )[0]
+    public_id = ids.overlap(place[1], seat[1])
+    _taken(editor, public_id, "overlap")
+    entity_id = editor.ledger.entity(public_id, "place_overlap", home)
+    editor.ledger.identity(
+        "place_overlap",
+        entity_id,
+        {
+            "state_code": home,
+            "place_id": place[0],
+            "assembly_seat_id": seat[0],
+            "mapping_key": f"delimitation-{year}",
+        },
+    )
+    return Record(entity_id, public_id, kind, home, scope=seat[0])
+
+
+def pin_code_ward(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A PIN code a ward covers (ID = ward + PIN)."""
+    ward = editor.find_any(values["ward_id"])
+    pin = str(values["pin_code"])
+    public_id = ids.pin_ward(ward[1], pin)
+    _taken(editor, public_id, "PIN code link")
+    entity_id = editor.ledger.entity(public_id, "pin_code_ward", ward[3])
+    editor.ledger.identity(
+        "pin_code_ward", entity_id, {"state_code": ward[3], "pin_code": pin, "ward_id": ward[0]}
+    )
+    return Record(entity_id, public_id, kind, ward[3], scope=ward[0])
+
+
 CREATORS: dict[str, Creator] = {
     "organisation": organisation,
+    "local_body_district": local_body_district,
+    "place_overlap": place_overlap,
+    "pin_code_ward": pin_code_ward,
     "person": person,
     "person_link": person_link,
     "party": _party_like,
