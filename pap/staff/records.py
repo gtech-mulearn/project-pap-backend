@@ -539,3 +539,27 @@ class BoundariesView(_FileView):
         return self.created(
             request, lambda e, alias: files.add_boundary(e, alias, _ref(ref), upload, form)
         )
+
+
+# ---------------------------------------------------------------- Verified (pap/staff/verify.py)
+
+
+class VerifyView(_StaffView):
+    def post(self, request: Request, ref: str) -> Response:
+        from pap.staff import verify
+
+        def work(e: Editor) -> Any:
+            record = e.find(_ref(ref))
+            e.lock(record)
+            return verify.verify(e, record, request.data)
+
+        return Response(self.run(request, work, write=True))
+
+
+class UnverifiedView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import verify
+
+        kind = request.query_params.get("kind") or None
+        limit = request.query_params.get("limit")
+        return Response(self.run(request, lambda e: verify.unverified(e, kind, limit), write=False))

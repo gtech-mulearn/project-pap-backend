@@ -32,6 +32,8 @@ from pap.staff.records import (
     TopicLabelView,
     TopicsView,
     TopicView,
+    UnverifiedView,
+    VerifyView,
 )
 from pap.staff.uploads import CollectionCheckView, CollectionUploadView
 
@@ -62,6 +64,7 @@ urlpatterns = [
         name="staff-report-action",
     ),
     path("documents", DocumentsView.as_view(), name="staff-documents"),
+    path("unverified", UnverifiedView.as_view(), name="staff-unverified"),
     path("merge-queue", MergeQueueView.as_view(), name="staff-merge-queue"),
     path(
         "merge-queue/<uuid:pk>/resolve",
@@ -78,6 +81,7 @@ urlpatterns = [
     # Record IDs hold "/" (and an encoded "#"), so they are matched as paths; the longer
     # routes come first.
     path("records/<path:ref>/restore", RestoreView.as_view(), name="staff-record-restore"),
+    path("records/<path:ref>/verify", VerifyView.as_view(), name="staff-record-verify"),
     path("records/<path:ref>/images", ImagesView.as_view(), name="staff-record-images"),
     path("records/<path:ref>/boundaries", BoundariesView.as_view(), name="staff-record-boundaries"),
     path(
