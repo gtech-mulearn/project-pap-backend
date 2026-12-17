@@ -141,13 +141,22 @@ class Projector:
         if target is None:
             return
         claims = shown_claims(self.ledger, entity_id, state)
-        if is_withdrawn(claims):
+        if is_withdrawn(claims) or (kind == "person" and self.merged_into(entity_id)):
+            # A merged person has no page of their own: their ID redirects to the person kept.
             self.remove(target.table, entity_id, state)
             return
         kept = self.current_kept(target, entity_id, state)
         if kept is None:
             kept = self.saved_kept(target, entity_id, state)
         target.build(self, entity_id, public_id, state, claims, kept)
+
+    def merged_into(self, person_id: UUID) -> UUID | None:
+        """The person a merged person now redirects to (person_redirect, from merge_log)."""
+        found = self.ledger.fetchone(
+            "SELECT target_person_id FROM person_redirect WHERE retired_person_id = %s",
+            (person_id,),
+        )
+        return UUID(str(found[0])) if found else None
 
     def kept_for_withdrawal(self, entity_id: UUID) -> dict[str, Any]:
         """The row's unclaimed columns, as JSON, for the withdrawal claim to save."""
@@ -299,6 +308,8 @@ class Projector:
             "JOIN post p ON p.id = t.post_id WHERE t.id = %s",
             (entity_id,),
         )
+        # A term of a merged person shows the person kept (the identity row keeps the old ID).
+        person_id = self.merged_into(UUID(str(person_id))) or person_id
         party = value(claims, "party_id")
         party_id = None if "party_id" in claims else kept.get("party_id")
         if party and party != shared.INDEPENDENT:

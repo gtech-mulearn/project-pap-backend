@@ -44,6 +44,7 @@ from pap.api.common.constants import (
     STATUS_STALLED,
 )
 from pap.api.common.facts import live, published_facts
+from pap.api.common.merged import kept_ids
 from pap.api.elections.helpers import as_int
 from pap.api.works.constants import (
     COMPLETION_EVENTS,
@@ -270,12 +271,16 @@ def work_rows(works: Sequence[WorkCurrent]) -> list[WorkRow]:
             entity_id__in={w.implementing_org_id for w in works if w.implementing_org_id}
         )
     }
-    people = {
+    # A merged duplicate proposer reads as the person who was kept.
+    proposers = {w.proposed_by_person_id for w in works if w.proposed_by_person_id}
+    kept = kept_ids(proposers)
+    found_people = {
         p.entity_id: p
         for p in PersonCurrent.objects.filter(
-            entity_id__in={w.proposed_by_person_id for w in works if w.proposed_by_person_id}
+            entity_id__in={kept.get(pid, pid) for pid in proposers}
         )
     }
+    people = {pid: found_people.get(kept.get(pid, pid)) for pid in proposers}
     today = timezone.localdate()
     out: list[WorkRow] = []
     for w in works:

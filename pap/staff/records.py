@@ -430,3 +430,45 @@ class RtiCloseView(_StaffView):
                 request, lambda e: triage.close_rti_request(e, str(pk), request.data), write=True
             )
         )
+
+
+# ---------------------------------------------------------------- person merges
+
+
+class MergeQueueView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import merges
+
+        return Response(self.run(request, merges.queue, write=False))
+
+
+class MergeQueueResolveView(_StaffView):
+    def post(self, request: Request, pk: UUID) -> Response:
+        from pap.staff import merges
+
+        return Response(
+            self.run(request, lambda e: merges.resolve(e, str(pk), request.data), write=True)
+        )
+
+
+class MergesView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import merges
+
+        person = request.query_params.get("person") or None
+        return Response(self.run(request, lambda e: merges.merges(e, person), write=False))
+
+    def post(self, request: Request) -> Response:
+        from pap.staff import merges
+
+        result = self.run(request, lambda e: merges.merge(e, request.data), write=True)
+        return Response(result, status=200 if result.get("check") else 201)
+
+
+class MergeReverseView(_StaffView):
+    def post(self, request: Request, pk: UUID) -> Response:
+        from pap.staff import merges
+
+        return Response(
+            self.run(request, lambda e: merges.reverse(e, str(pk), request.data), write=True)
+        )

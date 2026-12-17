@@ -19,6 +19,7 @@ from pap.api.common.constants import (
 )
 from pap.api.common.facts import live, published_facts
 from pap.api.common.filters import PeopleFilters, filter_terms
+from pap.api.common.merged import kept_id, merged_ids
 from pap.api.elections.helpers import CandidateRow, ContestRow, contest_results, contest_rows
 from pap.api.people.holdings import (
     Holding,
@@ -32,6 +33,7 @@ from pap.db.models import (
     AffidavitCurrent,
     Candidacy,
     Claim,
+    Entity,
     Manifesto,
     OfficeTermCurrent,
     PersonCurrent,
@@ -44,7 +46,13 @@ from pap.util.response import not_found
 
 
 def get_person(public_id: str) -> PersonCurrent:
+    """The person with this public ID. A retired ID (the person was merged into another)
+    answers with the kept person, whose own `id` the site redirects to."""
     person = PersonCurrent.objects.filter(public_id=public_id).first()
+    if person is None:
+        retired = Entity.objects.filter(public_id=public_id, entity_type_code="person").first()
+        kept = kept_id(retired.id) if retired else None
+        person = PersonCurrent.objects.filter(entity_id=kept).first() if kept else None
     if person is None:
         raise not_found("person")
     return person
@@ -118,13 +126,14 @@ def person_coverage(person: PersonCurrent) -> dict[str, str]:
     Works are those the person proposed; promises are those in a manifesto the person issued.
     Affidavits are those filed for any of the person's candidacies.
     """
-    has_works = WorkCurrent.objects.filter(proposed_by_person_id=person.entity_id).exists()
+    ids = merged_ids(person.entity_id)
+    has_works = WorkCurrent.objects.filter(proposed_by_person_id__in=ids).exists()
     has_promises = PromiseCurrent.objects.filter(
         # A withdrawn manifesto goes with its promises, so their rows are already gone.
-        manifesto_id__in=Manifesto.objects.filter(issuer_id=person.entity_id).values("id")
+        manifesto_id__in=Manifesto.objects.filter(issuer_id__in=ids).values("id")
     ).exists()
     has_affidavits = AffidavitCurrent.objects.filter(
-        candidacy_id__in=Candidacy.objects.filter(person_id=person.entity_id).values("id")
+        candidacy_id__in=Candidacy.objects.filter(person_id__in=ids).values("id")
     ).exists()
     return {
         "affidavits": COVERAGE_AVAILABLE if has_affidavits else COVERAGE_NOT_ADDED,
@@ -136,7 +145,9 @@ def person_coverage(person: PersonCurrent) -> dict[str, str]:
 def elections_of(person: PersonCurrent) -> list[PersonElection]:
     """The contests a person stood in, newest election first, with their result."""
     contest_ids = set(
-        Candidacy.objects.filter(person_id=person.entity_id).values_list("contest_id", flat=True)
+        Candidacy.objects.filter(person_id__in=merged_ids(person.entity_id)).values_list(
+            "contest_id", flat=True
+        )
     )
     contests = list(
         contest_rows()
@@ -161,7 +172,7 @@ class ProfileLink:
 def profile_links(person: PersonCurrent) -> list[ProfileLink]:
     """The person's public profile pages that cite a publishable source, by kind then URL.
     Only web links (http or https) are shown; nothing else about contact is kept."""
-    links = list(PersonLink.objects.filter(person_id=person.entity_id))
+    links = list(PersonLink.objects.filter(person_id__in=merged_ids(person.entity_id)))
     found = published_facts(link.id_id for link in links)
     out = []
     for link in links:
@@ -177,8 +188,9 @@ def profile_links(person: PersonCurrent) -> list[ProfileLink]:
 def person_sources(person: PersonCurrent) -> list[dict[str, Any]]:
     """Every publishable document cited by the person's record, offices, candidacies,
     affidavits and profile links, newest document first."""
-    candidacies = live(Candidacy.objects.filter(person_id=person.entity_id))
-    ids: list[UUID] = [person.entity_id]
+    people = merged_ids(person.entity_id)
+    candidacies = live(Candidacy.objects.filter(person_id__in=people))
+    ids: list[UUID] = list(people)
     ids += OfficeTermCurrent.objects.filter(person_id=person.entity_id).values_list(
         "entity_id", flat=True
     )
@@ -186,7 +198,7 @@ def person_sources(person: PersonCurrent) -> list[dict[str, Any]]:
     ids += AffidavitCurrent.objects.filter(
         candidacy_id__in=candidacies.values("id_id")
     ).values_list("entity_id", flat=True)
-    ids += PersonLink.objects.filter(person_id=person.entity_id).values_list("id_id", flat=True)
+    ids += PersonLink.objects.filter(person_id__in=people).values_list("id_id", flat=True)
     source_ids = set(
         Claim.objects.filter(entity_id__in=ids, publishable=True).values_list(
             "source_record_id", flat=True
