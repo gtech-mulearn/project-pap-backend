@@ -733,6 +733,24 @@ _IS_BLOCK = (
     "SELECT 1 FROM place_current WHERE public_id = %s AND local_body_type_code = 'bp'",
     "is not a block panchayat",
 )
+# A place's posts are its own: withdrawn with it (cascade). A post's live terms still block.
+_PLACE_POSTS = _uses("post", "place_id", "posts")
+_LGD = re.compile(r"[0-9A-Za-z]{1,20}")
+
+
+def lgd_format(values: dict[str, Any]) -> list[tuple[str, str]]:
+    code = values.get("lgd_code")
+    if code is not None and not (isinstance(code, str) and _LGD.fullmatch(code)):
+        return [("lgd_code", f"an LGD code is letters and digits only, got {code!r}")]
+    return []
+
+
+# The keys inside a place's ID: given when the place is added, never changed (IDs never
+# change; to fix one, withdraw the place and add the right one). They are stored as claims
+# too, so the page cites the document that gives them (an identifying code needs a source).
+_DELIMITATION = Field(
+    "delimitation_year", YEAR, "Delimitation year", required=True, create_only=True
+)
 
 register(
     Kind(
@@ -740,7 +758,18 @@ register(
         label="Constituency (seat)",
         projection="place_current",
         search_query=_place_search("constituency"),
+        can_create=True,
         fields=(
+            Field(
+                "seat_type_code",
+                CODE,
+                "Lok Sabha (pc) or Assembly (ac)",
+                required=True,
+                codes=("pc", "ac"),
+                create_only=True,
+            ),
+            Field("eci_number", WHOLE, "Seat number (ECI)", required=True, create_only=True),
+            _DELIMITATION,
             Field("name.en", TEXT, "Name (English)", required=True),
             Field("name.ml", TEXT, "Name (Malayalam)"),
             Field("reservation_code", CODE, "Reserved for", list_name="reservation_seat"),
@@ -752,7 +781,8 @@ register(
                 target_check=_IS_PC,
             ),
         ),
-        dependents=(_PLACE_IMAGES,),
+        rules=(at_least("eci_number", 1), at_least("delimitation_year", 1950)),
+        dependents=(_PLACE_IMAGES, _PLACE_POSTS),
         blockers=(
             _uses("contest", "seat_id", "contests"),
             _uses("place_overlap", "assembly_seat_id", "overlapping wards and bodies"),
@@ -768,7 +798,17 @@ register(
         label="Local body",
         projection="place_current",
         search_query=_place_search("local_body"),
+        can_create=True,
         fields=(
+            Field(
+                "type_code",
+                CODE,
+                "Type",
+                required=True,
+                list_name="body_type",
+                create_only=True,
+            ),
+            Field("lgd_code", PLAIN, "LGD code", required=True, create_only=True),
             Field("name.en", TEXT, "Name (English)", required=True),
             Field("name.ml", TEXT, "Name (Malayalam)"),
             Field(
@@ -784,6 +824,7 @@ register(
             _uses("place_overlap", "place_id", "Assembly seat overlaps"),
             _uses("local_body_district", "local_body_id", "district links"),
             _PLACE_IMAGES,
+            _PLACE_POSTS,
         ),
         blockers=(
             _uses("legislature_term", "body_place_id", "council terms"),
@@ -792,6 +833,7 @@ register(
             _uses("council_meeting", "local_body_id", "council meetings"),
             *_PLACE_USES,
         ),
+        rules=(lgd_format,),
         extra={"not_itself": ("block_panchayat_id",)},
     )
 )
@@ -804,18 +846,37 @@ register(
         search_query=_place_search("ward"),
         parents_query="SELECT local_body_id FROM ward WHERE id = %s",
         refresh_parents=True,
+        can_create=True,
         fields=(
+            # A ward is its body, the delimitation and its number: the 2025 renumbering
+            # reused numbers, so a ward is never matched across delimitations by number.
+            Field(
+                "local_body_id",
+                REF,
+                "Local body",
+                required=True,
+                targets=("local_body",),
+                create_only=True,
+                identity=True,
+            ),
+            _DELIMITATION,
+            Field("ward_number", WHOLE, "Ward number", required=True, create_only=True),
             Field("name.en", TEXT, "Name (English)"),
             Field("name.ml", TEXT, "Name (Malayalam)"),
             Field("reservation_code", CODE, "Reserved for", list_name="reservation_ward"),
             Field("effective_from", DATE, "In force from"),
             Field("effective_to", DATE, "In force until"),
         ),
-        rules=(end_not_before_start("effective_from", "effective_to"),),
+        rules=(
+            end_not_before_start("effective_from", "effective_to"),
+            at_least("ward_number", 1),
+            at_least("delimitation_year", 1950),
+        ),
         dependents=(
             _uses("place_overlap", "place_id", "Assembly seat overlaps"),
             _uses("pin_code_ward", "ward_id", "PIN codes"),
             _PLACE_IMAGES,
+            _PLACE_POSTS,
         ),
         blockers=(
             _uses("contest", "seat_id", "contests"),
@@ -832,12 +893,87 @@ register(
         label="District",
         projection="place_current",
         search_query=_place_search("district"),
+        can_create=True,
         fields=(
+            Field("lgd_code", PLAIN, "LGD code", required=True, create_only=True),
             Field("name.en", TEXT, "Name (English)", required=True),
             Field("name.ml", TEXT, "Name (Malayalam)"),
         ),
-        dependents=(_PLACE_IMAGES,),
+        rules=(lgd_format,),
+        dependents=(_PLACE_IMAGES, _PLACE_POSTS),
         blockers=(_uses("local_body_district", "district_id", "local bodies"), *_PLACE_USES),
+    )
+)
+
+
+# ---------------------------------------------------------------- posts
+# A post is an office at a place (the MLA of a seat, the member of a ward, each minister of
+# the state). It holds no facts of its own beyond its role: the people are office terms. Its
+# place, role and key are its ID. The role must fit the place (an MP sits for a Lok Sabha
+# seat, a ward member for a ward, a minister for the state).
+
+COMMITTEE_ROLES = ("standing_committee_chairperson", "standing_committee_member")
+# The kind of place each role sits for: an entity type, and for seats the seat type.
+ROLE_PLACES: dict[str, tuple[str, str | None]] = {
+    "mp": ("constituency", "pc"),
+    "mla": ("constituency", "ac"),
+    "chief_minister": ("state", None),
+    "minister": ("state", None),
+    "ward_member": ("ward", None),
+    "councillor": ("ward", None),
+    "president": ("local_body", None),
+    "vice_president": ("local_body", None),
+    "chairperson": ("local_body", None),
+    "vice_chairperson": ("local_body", None),
+    "mayor": ("local_body", None),
+    "deputy_mayor": ("local_body", None),
+    **dict.fromkeys(COMMITTEE_ROLES, ("local_body", None)),
+}
+KEYED_ROLES = (*COMMITTEE_ROLES,)  # one post per committee: the key names it
+ROLE_PLACES_KINDS = ("state", "district", "constituency", "local_body", "ward")
+
+register(
+    Kind(
+        code="post",
+        label="Post (an office at a place)",
+        can_create=True,
+        search_query=(
+            "SELECT e.public_id, coalesce(pc.name ->> 'en', pe.public_id) || ' · ' || p.role_code "
+            "|| CASE WHEN p.post_key <> '' THEN ' · ' || p.post_key ELSE '' END, e.id "
+            "FROM post p JOIN entity e ON e.id = p.id JOIN entity pe ON pe.id = p.place_id "
+            "LEFT JOIN place_current pc ON pc.entity_id = p.place_id "
+            "WHERE pc.name ->> 'en' ILIKE %s OR e.public_id ILIKE %s ORDER BY 2 LIMIT %s"
+        ),
+        parents_query="SELECT place_id FROM post WHERE id = %s",
+        fields=(
+            Field(
+                "place_id",
+                REF,
+                "Place",
+                required=True,
+                targets=tuple(ROLE_PLACES_KINDS),
+                create_only=True,
+                identity=True,
+            ),
+            # The role is a claim too, so the post cites the document that creates it.
+            Field(
+                "role_code",
+                CODE,
+                "Role",
+                required=True,
+                list_name="post",
+                codes=COMMITTEE_ROLES,
+                create_only=True,
+            ),
+            Field(
+                "post_key",
+                PLAIN,
+                "Which one (the ministry, or the committee)",
+                create_only=True,
+                identity=True,
+            ),
+        ),
+        blockers=(_uses("office_term", "post_id", "office terms"),),
     )
 )
 

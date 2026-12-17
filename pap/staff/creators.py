@@ -15,8 +15,15 @@ from uuid import UUID, uuid4
 
 from pap.ingest import ids, text
 from pap.ingest.collection.resolve import name_key
+from pap.shared.constants import (
+    PLACE_ASSEMBLY,
+    PLACE_DISTRICT,
+    PLACE_LOCAL_BODY,
+    PLACE_LOK_SABHA,
+    PLACE_WARD,
+)
 from pap.staff.edits import EditError, Record
-from pap.staff.registry import NATIONAL_LEVELS
+from pap.staff.registry import KEYED_ROLES, NATIONAL_LEVELS, ROLE_PLACES
 from pap.util import names
 
 if TYPE_CHECKING:
@@ -610,7 +617,224 @@ def pin_code_ward(
     return Record(entity_id, public_id, kind, ward[3], scope=ward[0])
 
 
+def _same_named_places(
+    editor: Editor,
+    entity_type: str,
+    state: str,
+    name: str,
+    extra: str = "",
+    params: tuple[Any, ...] = (),
+) -> list[dict[str, str]]:
+    """Live places of one kind and state whose English name folds to the same key."""
+    editor.ledger.cursor.execute(
+        "SELECT pc.public_id, pc.name ->> 'en' FROM place_current pc "  # noqa: S608 - extra is a literal from this module
+        "JOIN entity e ON e.id = pc.entity_id WHERE e.entity_type_code = %s "
+        f"AND pc.state_code = %s {extra} ORDER BY pc.public_id",
+        (entity_type, state, *params),
+    )
+    wanted = name_key(name)
+    return [
+        {"id": pid, "name": shown}
+        for pid, shown in editor.ledger.cursor.fetchall()
+        if name_key(shown) == wanted
+    ][:MAX_CANDIDATES]
+
+
+def _refuse_same_name(same: list[dict[str, str]], what: str, force_new: bool) -> None:
+    if same and not force_new:
+        raise EditError(
+            409,
+            "possible_duplicate",
+            f"{len(same)} {what}(s) have this name already. If this is one of them, edit that "
+            "record; if not, send force_new=true.",
+            {"same_name": same},
+        )
+
+
+def _new_place(
+    editor: Editor,
+    kind: r.Kind,
+    public_id: str,
+    state: str,
+    identity: dict[str, Any],
+    row: dict[str, Any],
+    scope: UUID | None = None,
+) -> Record:
+    """Register a place, its identity row and the first row of its page. The page row holds
+    what the ID says (type, number, year, body); the claims written next give the rest, and
+    the projector rebuilds the row from them."""
+    _taken(editor, public_id, kind.label.lower())
+    entity_id = editor.ledger.entity(public_id, kind.code, state)
+    editor.ledger.identity(kind.code, entity_id, {"state_code": state, **identity})
+    editor.ledger.upsert_current("place_current", entity_id, public_id, state, row, {})
+    return Record(entity_id, public_id, kind, state, scope=scope)
+
+
+def constituency(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A Lok Sabha or Assembly seat (ID = state, delimitation, type, number). A seat of the
+    same type and delimitation with the same name is a likely duplicate."""
+    seat_type, number = values["seat_type_code"], int(values["eci_number"])
+    year = int(values["delimitation_year"])
+    same = _same_named_places(
+        editor,
+        "constituency",
+        state,
+        values["name.en"],
+        "AND pc.seat_type_code = %s AND pc.delimitation_year = %s",
+        (seat_type, year),
+    )
+    _refuse_same_name(same, "seat", force_new)
+    public_id = ids.constituency(state, seat_type, year, number)
+    return _new_place(
+        editor,
+        kind,
+        public_id,
+        state,
+        {"seat_type_code": seat_type, "eci_number": number, "delimitation_year": year},
+        {
+            "place_type_code": PLACE_ASSEMBLY if seat_type == "ac" else PLACE_LOK_SABHA,
+            "slug": text.slugify(values["name.en"]),
+            "eci_number": number,
+            "seat_type_code": seat_type,
+            "delimitation_year": year,
+        },
+    )
+
+
+def local_body(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A local body (ID = state, type, LGD code). One of the same type and state with the
+    same name is a likely duplicate. Its district is added as a district link."""
+    type_code, lgd = values["type_code"], str(values["lgd_code"])
+    same = _same_named_places(
+        editor,
+        "local_body",
+        state,
+        values["name.en"],
+        "AND pc.local_body_type_code = %s",
+        (type_code,),
+    )
+    _refuse_same_name(same, "local body", force_new)
+    public_id = ids.local_body(state, type_code, lgd)
+    return _new_place(
+        editor,
+        kind,
+        public_id,
+        state,
+        {"type_code": type_code, "lgd_code": lgd},
+        {
+            "place_type_code": PLACE_LOCAL_BODY,
+            "slug": text.slugify(values["name.en"]),
+            "lgd_code": lgd,
+            "local_body_type_code": type_code,
+        },
+    )
+
+
+def ward(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A ward of a local body in one delimitation (ID = body, year, number). Its state is
+    its body's. A ward numbered the same in another delimitation is another ward."""
+    body = editor.find_any(values["local_body_id"])
+    year, number = int(values["delimitation_year"]), int(values["ward_number"])
+    body_type = editor.ledger.fetchone(
+        "SELECT local_body_type_code FROM place_current WHERE entity_id = %s", (body[0],)
+    )
+    public_id = ids.ward(body[1], year, number)
+    return _new_place(
+        editor,
+        kind,
+        public_id,
+        body[3],
+        {"local_body_id": body[0], "delimitation_year": year, "ward_number": number},
+        {
+            "place_type_code": PLACE_WARD,
+            "slug": f"ward-{number}",
+            "ward_number": number,
+            "delimitation_year": year,
+            "local_body_id": body[0],
+            "local_body_type_code": body_type[0] if body_type else None,
+        },
+        scope=body[0],
+    )
+
+
+def district(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A district (ID = state and LGD code). One with the same name is a likely duplicate."""
+    lgd = str(values["lgd_code"])
+    _refuse_same_name(
+        _same_named_places(editor, "district", state, values["name.en"]), "district", force_new
+    )
+    public_id = ids.district(state, lgd)
+    return _new_place(
+        editor,
+        kind,
+        public_id,
+        state,
+        {"lgd_code": lgd},
+        {"place_type_code": PLACE_DISTRICT, "slug": text.slugify(values["name.en"])},
+    )
+
+
+def post(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """An office at a place (ID = place, role and key, as the loaders mint it). The role must
+    fit the place; a committee post names its committee; a minister's key is the ministry."""
+    place = editor.find_any(values["place_id"])
+    role = values["role_code"]
+    fits = ROLE_PLACES.get(role)
+    if fits is not None:
+        wanted_type, seat_type = fits
+        found_seat = (
+            editor.ledger.fetchone(
+                "SELECT seat_type_code FROM constituency WHERE id = %s", (place[0],)
+            )
+            if place[2] == "constituency"
+            else None
+        )
+        if place[2] != wanted_type or (seat_type and (found_seat or [None])[0] != seat_type):
+            where = {"pc": "a Lok Sabha seat", "ac": "an Assembly seat"}.get(
+                seat_type or "", f"a {wanted_type.replace('_', ' ')}"
+            )
+            raise EditError(
+                422,
+                "rule_broken",
+                "The post would break a rule.",
+                {"fields": {"place_id": f"a {role.replace('_', ' ')} sits for {where}"}},
+            )
+    raw_key = values.get("post_key") or ""
+    if role in KEYED_ROLES and not raw_key:
+        raise EditError(
+            422,
+            "rule_broken",
+            "The post would break a rule.",
+            {"fields": {"post_key": "a committee post names its committee"}},
+        )
+    key = text.slugify(raw_key)[:80] if role == "minister" else raw_key
+    public_id = ids.post(place[1], role, key)
+    _taken(editor, public_id, "post")
+    entity_id = editor.ledger.entity(public_id, "post", place[3])
+    editor.ledger.identity(
+        "post",
+        entity_id,
+        {"state_code": place[3], "place_id": place[0], "role_code": role, "post_key": key},
+    )
+    return Record(entity_id, public_id, kind, place[3], scope=place[0])
+
+
 CREATORS: dict[str, Creator] = {
+    "constituency": constituency,
+    "local_body": local_body,
+    "ward": ward,
+    "district": district,
+    "post": post,
     "organisation": organisation,
     "local_body_district": local_body_district,
     "place_overlap": place_overlap,
