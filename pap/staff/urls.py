@@ -3,10 +3,13 @@
 from django.urls import path
 
 from pap.staff.records import (
+    BoundariesView,
     CoverageView,
+    DocumentsView,
     ExternalIdRetireView,
     ExternalIdsView,
     FieldView,
+    ImagesView,
     KindRecordsView,
     KindsView,
     LocalBodyTypesView,
@@ -58,6 +61,7 @@ urlpatterns = [
         ReportActionView.as_view(),
         name="staff-report-action",
     ),
+    path("documents", DocumentsView.as_view(), name="staff-documents"),
     path("merge-queue", MergeQueueView.as_view(), name="staff-merge-queue"),
     path(
         "merge-queue/<uuid:pk>/resolve",
@@ -74,6 +78,8 @@ urlpatterns = [
     # Record IDs hold "/" (and an encoded "#"), so they are matched as paths; the longer
     # routes come first.
     path("records/<path:ref>/restore", RestoreView.as_view(), name="staff-record-restore"),
+    path("records/<path:ref>/images", ImagesView.as_view(), name="staff-record-images"),
+    path("records/<path:ref>/boundaries", BoundariesView.as_view(), name="staff-record-boundaries"),
     path(
         "records/<path:ref>/external-ids",
         ExternalIdsView.as_view(),

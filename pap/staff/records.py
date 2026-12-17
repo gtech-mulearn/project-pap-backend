@@ -39,6 +39,7 @@ from uuid import UUID
 
 from django.conf import settings
 from django.db import DatabaseError, IntegrityError, connections, transaction
+from rest_framework.parsers import MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -471,4 +472,70 @@ class MergeReverseView(_StaffView):
 
         return Response(
             self.run(request, lambda e: merges.reverse(e, str(pk), request.data), write=True)
+        )
+
+
+# ---------------------------------------------------------------- files (pap/staff/files.py)
+
+
+class _FileView(_StaffView):
+    parser_classes = [MultiPartParser]
+    limit = 0
+
+    def sent(self, request: Request) -> tuple[Any, dict[str, Any]]:
+        """The uploaded file (refused unread when too large) and the other form fields."""
+        from pap.staff.files import Upload
+
+        sent = request.FILES.get("file")
+        upload = None
+        if sent is not None:
+            if sent.size > self.limit:
+                raise ApiError(
+                    413, "too_large", f"The file is larger than {self.limit // 1024 // 1024} MB."
+                )
+            upload = Upload(sent.name or "", sent.read())
+        form = {key: request.data.get(key) for key in request.data if key != "file"}
+        return upload, form
+
+    def created(self, request: Request, work: Callable[[Editor, str], Any]) -> Response:
+        alias = _alias()
+        result = self.run(request, lambda e: work(e, alias), write=True)
+        status = 200 if result.get("check") or result.get("created") is False else 201
+        return Response(result, status=status)
+
+
+class DocumentsView(_FileView):
+    def post(self, request: Request) -> Response:
+        from pap.staff import files
+
+        self.limit = files.MAX_DOCUMENT_BYTES
+        upload, form = self.sent(request)
+        return self.created(request, lambda e, alias: files.add_document(e, alias, upload, form))
+
+
+class ImagesView(_FileView):
+    def post(self, request: Request, ref: str) -> Response:
+        from pap.ingest.constants import MAX_PHOTO_BYTES
+        from pap.staff import files
+
+        self.limit = MAX_PHOTO_BYTES
+        upload, form = self.sent(request)
+        return self.created(
+            request, lambda e, alias: files.add_image(e, alias, _ref(ref), upload, form)
+        )
+
+
+class BoundariesView(_FileView):
+    def get(self, request: Request, ref: str) -> Response:
+        from pap.staff import files
+
+        return Response(self.run(request, lambda e: files.boundaries(e, _ref(ref)), write=False))
+
+    def post(self, request: Request, ref: str) -> Response:
+        from pap.staff import files
+
+        self.limit = files.MAX_BOUNDARY_BYTES
+        upload, form = self.sent(request)
+        return self.created(
+            request, lambda e, alias: files.add_boundary(e, alias, _ref(ref), upload, form)
         )

@@ -291,6 +291,24 @@ class Projector:
                 return archive_key
         return None
 
+    def _boundary(self, place_id: UUID, kept: Any) -> Any:
+        """The place's newest live boundary whose shape cites a publishable source. A place
+        with no boundary record keeps what the row has."""
+        self.ledger.cursor.execute(
+            "SELECT id, state_code FROM boundary WHERE place_id = %s "
+            "ORDER BY created_at DESC, id DESC",
+            (place_id,),
+        )
+        found = self.ledger.cursor.fetchall()
+        if not found:
+            return kept
+        for boundary_id, boundary_state in found:
+            claims = shown_claims(self.ledger, UUID(str(boundary_id)), boundary_state)
+            shape = claims.get("geometry_sha256")
+            if shape is not None and shape.publishable and not is_withdrawn(claims):
+                return UUID(str(boundary_id))
+        return None
+
     def office_term(
         self,
         entity_id: UUID,
@@ -488,6 +506,7 @@ class Projector:
             "effective_to",
         ):
             refs[key] = ref(claims, key)
+        row["boundary_id"] = self._boundary(entity_id, row["boundary_id"])
         row["slug"] = _place_slug(row)
         self.write(
             "place_current",

@@ -125,6 +125,14 @@ STAFF_EDITS_ENABLED = env_bool("PAP_STAFF_EDITS_ENABLED", False)
 STAFF_EDIT_DATABASE = env("PAP_STAFF_EDIT_DATABASE", UPLOAD_DATABASE)
 STAFF_ALLOWED_ORIGINS = env_list("PAP_STAFF_ALLOWED_ORIGINS", ",".join(UPLOAD_ALLOWED_ORIGINS))
 
+# Files sent through the staff API, kept on the server's own disk for now (owner decision,
+# 17 Dec 2026; object storage later, behind the same pap/staff/storage.py). Each file is
+# stored once under its SHA-256 (rule 2). MEDIA_DIR is public: the media site serves it
+# read-only (images; MEDIA_BASE_URL is its address). ARCHIVE_DIR is private: uploaded
+# source documents, never listed or served. Empty means that upload answers 503.
+MEDIA_DIR = env("PAP_MEDIA_DIR", "")
+ARCHIVE_DIR = env("PAP_ARCHIVE_DIR", "")
+
 
 class DisableMigrations(dict[str, None]):
     """Answer `None` (no migrations module) for every app label."""

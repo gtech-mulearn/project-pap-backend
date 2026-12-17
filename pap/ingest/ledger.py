@@ -350,7 +350,9 @@ class Ledger:
             tightened,
         )
 
-    def photo_source(self, photo: Any, title: str, state_code: str) -> UUID:
+    def photo_source(
+        self, photo: Any, title: str, state_code: str, acquired_via: str = "collector_file"
+    ) -> UUID:
         """A stored image file as a source record: licence unknown, not publishable."""
         public_id = ids.source(photo.sha256)
         entity_id = self.entity(public_id, "source_record", state_code)
@@ -358,7 +360,7 @@ class Ledger:
             "INSERT INTO source_record (id, state_code, sha256, archive_key, media_type, "
             "size_bytes, record_type_code, title, licence_code, publishable, collected_at, "
             "acquired_via_code) VALUES (%s, %s, %s, %s, %s, %s, 'photo', %s, 'unknown', "
-            "false, now(), 'collector_file') ON CONFLICT (id, state_code) DO NOTHING",
+            "false, now(), %s) ON CONFLICT (id, state_code) DO NOTHING",
             (
                 entity_id,
                 state_code,
@@ -367,6 +369,7 @@ class Ledger:
                 photo.media_type,
                 photo.size_bytes,
                 _canonical({"en": title}),
+                acquired_via,
             ),
         )
         return entity_id

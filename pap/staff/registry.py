@@ -954,6 +954,7 @@ _PLACE_USES = (
     _uses("government_claim", "subject_id", "government claims"),
 )
 _PLACE_IMAGES = _uses("entity_image", "subject_id", "photos")
+_PLACE_BOUNDARIES = _uses("boundary", "place_id", "boundaries")
 _IS_PC = (
     "SELECT 1 FROM place_current WHERE public_id = %s AND seat_type_code = 'pc'",
     "is not a Lok Sabha seat",
@@ -1011,7 +1012,7 @@ register(
             ),
         ),
         rules=(at_least("eci_number", 1), at_least("delimitation_year", 1950)),
-        dependents=(_PLACE_IMAGES, _PLACE_POSTS),
+        dependents=(_PLACE_IMAGES, _PLACE_BOUNDARIES, _PLACE_POSTS),
         blockers=(
             _uses("contest", "seat_id", "contests"),
             _uses("place_overlap", "assembly_seat_id", "overlapping wards and bodies"),
@@ -1053,6 +1054,7 @@ register(
             _uses("place_overlap", "place_id", "Assembly seat overlaps"),
             _uses("local_body_district", "local_body_id", "district links"),
             _PLACE_IMAGES,
+            _PLACE_BOUNDARIES,
             _PLACE_POSTS,
         ),
         blockers=(
@@ -1105,6 +1107,7 @@ register(
             _uses("place_overlap", "place_id", "Assembly seat overlaps"),
             _uses("pin_code_ward", "ward_id", "PIN codes"),
             _PLACE_IMAGES,
+            _PLACE_BOUNDARIES,
             _PLACE_POSTS,
         ),
         blockers=(
@@ -1129,7 +1132,7 @@ register(
             Field("name.ml", TEXT, "Name (Malayalam)"),
         ),
         rules=(lgd_format,),
-        dependents=(_PLACE_IMAGES, _PLACE_POSTS),
+        dependents=(_PLACE_IMAGES, _PLACE_BOUNDARIES, _PLACE_POSTS),
         blockers=(_uses("local_body_district", "district_id", "local bodies"), *_PLACE_USES),
     )
 )
@@ -2080,6 +2083,23 @@ register(
     )
 )
 
+
+# A sourced shape of a place, sent as GeoJSON (POST records/{place}/boundaries, see
+# pap/staff/files.py). The shape itself never changes: a new shape is a new version. Its
+# digest is the claim that cites the source (never listed here, like every hash).
+register(
+    Kind(
+        code="boundary",
+        label="Boundary (one sourced version of a place's shape)",
+        parents_query="SELECT place_id FROM boundary WHERE id = %s",
+        # The place's page names its newest live boundary: withdrawing one rebuilds it.
+        refresh_parents=True,
+        fields=(
+            Field("version_on", DATE, "Version date"),
+            Field("is_provisional", BOOL, "Provisional"),
+        ),
+    )
+)
 
 # ---------------------------------------------------------------- council meetings
 # What a local council met about and decided, as its minutes record it. The minutes are the
