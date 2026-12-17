@@ -9,12 +9,13 @@ creator refuses a likely duplicate instead of minting a second record for one re
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from pap.ingest import ids, text
-from pap.ingest.collection.resolve import name_key
+from pap.ingest.collection.resolve import election_key, name_key
 from pap.shared.constants import (
     PLACE_ASSEMBLY,
     PLACE_DISTRICT,
@@ -23,7 +24,7 @@ from pap.shared.constants import (
     PLACE_WARD,
 )
 from pap.staff.edits import EditError, Record
-from pap.staff.registry import KEYED_ROLES, NATIONAL_LEVELS, ROLE_PLACES
+from pap.staff.registry import ELECTION_KINDS, KEYED_ROLES, NATIONAL_LEVELS, ROLE_PLACES
 from pap.util import names
 
 if TYPE_CHECKING:
@@ -829,12 +830,315 @@ def post(
     return Record(entity_id, public_id, kind, place[3], scope=place[0])
 
 
+# ---------------------------------------------------------------- elections and terms
+
+_BYE_SEAT = re.compile(r"-bye-(\d+)$")
+# House that sits after each kind of election (the collection loader's pairing).
+_HOUSE_OF = {"ac": "state_assembly", "pc": "lok_sabha", "lb": "local_council"}
+# House a post's holder sits in; a post not listed here has no House term.
+_POST_HOUSE = {
+    "mp": "lok_sabha",
+    "mla": "state_assembly",
+    "chief_minister": "state_assembly",
+    "minister": "state_assembly",
+}
+
+
+def _broken(field: str, message: str, what: str = "record") -> EditError:
+    return EditError(
+        422, "rule_broken", f"The {what} would break a rule.", {"fields": {field: message}}
+    )
+
+
+def election(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """An election (ID = authority, state, poll month, kind, as the collection loader). A Lok
+    Sabha poll is national; a by-election's kind names its seat. One with the same name (the
+    loader's folded election key) in the state or the country is a likely duplicate."""
+    stored = values["election_type_code"]
+    id_kind = ELECTION_KINDS[stored][0]
+    if stored.endswith("_bye"):
+        id_kind = f"{id_kind}-{int(values['seat_number'])}"
+    home = "in" if stored.startswith("pc_") else state
+    public_id = ids.election(values["authority_code"], home, str(values["poll_on"])[:7], id_kind)
+    _taken(editor, public_id, "election")
+    editor.ledger.cursor.execute(
+        "SELECT public_id, name ->> 'en' FROM election_current WHERE state_code IN (%s, 'in') "
+        "ORDER BY public_id",
+        (home,),
+    )
+    wanted = election_key(values["name.en"])
+    same = [
+        {"id": pid, "name": shown}
+        for pid, shown in editor.ledger.cursor.fetchall()
+        if shown and election_key(shown) == wanted
+    ][:MAX_CANDIDATES]
+    _refuse_same_name(same, "election", force_new)
+    entity_id = editor.ledger.entity(public_id, "election", home)
+    editor.ledger.identity(
+        "election",
+        entity_id,
+        {
+            "state_code": home,
+            "authority_code": values["authority_code"],
+            "election_type_code": stored,
+        },
+    )
+    return Record(entity_id, public_id, kind, home)
+
+
+def contest(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """One seat in one election (ID = election + seat, as the loader). The seat fits the
+    election: an Assembly seat in an Assembly poll, a Lok Sabha seat in a Lok Sabha poll, a
+    ward in a local body poll; a by-election's seat is the one its ID names."""
+    poll, seat = editor.find_any(values["election_id"]), editor.find_any(values["seat_id"])
+    stored = editor.ledger.fetch_required(
+        "SELECT election_type_code FROM election WHERE id = %s", (poll[0],)
+    )[0]
+    wanted = ELECTION_KINDS.get(stored, ("", ""))[1]
+    if seat[2] == "constituency":
+        seat_type, number = editor.ledger.fetch_required(
+            "SELECT seat_type_code, eci_number FROM constituency WHERE id = %s", (seat[0],)
+        )
+    else:
+        seat_type, number = (
+            "ward",
+            editor.ledger.fetch_required("SELECT ward_number FROM ward WHERE id = %s", (seat[0],))[
+                0
+            ],
+        )
+    if seat_type != wanted:
+        where = {"ac": "an Assembly seat", "pc": "a Lok Sabha seat", "ward": "a ward"}
+        raise _broken(
+            "seat_id", f"this election is fought in {where.get(wanted, wanted)}", "contest"
+        )
+    if poll[3] not in ("in", seat[3]):
+        raise _broken("seat_id", f"the seat is in {seat[3]}, the election in {poll[3]}", "contest")
+    bye = _BYE_SEAT.search(poll[1])
+    if bye and int(bye.group(1)) != int(number):
+        raise _broken(
+            "seat_id",
+            f"this by-election fills seat or ward {bye.group(1)}, not {number}",
+            "contest",
+        )
+    public_id = ids.contest(poll[1], seat[1])
+    _taken(editor, public_id, "contest")
+    entity_id = editor.ledger.entity(public_id, "contest", seat[3])
+    editor.ledger.identity(
+        "contest",
+        entity_id,
+        {"state_code": seat[3], "election_id": poll[0], "seat_id": seat[0]},
+    )
+    return Record(entity_id, public_id, kind, seat[3], scope=seat[0])
+
+
+def candidacy(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A person standing in a contest (ID = contest + person, as the loader): once each."""
+    race, person = editor.find_any(values["contest_id"]), editor.find_any(values["person_id"])
+    seat = editor.ledger.fetch_required("SELECT seat_id FROM contest WHERE id = %s", (race[0],))[0]
+    public_id = ids.candidacy(race[1], person[1])
+    _taken(editor, public_id, "candidacy")
+    entity_id = editor.ledger.entity(public_id, "candidacy", race[3])
+    editor.ledger.identity(
+        "candidacy",
+        entity_id,
+        {"state_code": race[3], "contest_id": race[0], "person_id": person[0]},
+    )
+    return Record(entity_id, public_id, kind, race[3], scope=UUID(str(seat)))
+
+
+def legislature_term(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A term of the Lok Sabha, an Assembly or a council (ID = House place, House, term key,
+    as the loader). The key is the one given, else the election's year, else a council's
+    first and last sitting years, else the first sitting's year. A term of the same House
+    from the same year is a likely duplicate."""
+    body = values["body_code"]
+    if body == "local_council":
+        place = editor.find_any(values["body_place_id"])
+    else:
+        place = editor.find_any(ids.state("in" if body == "lok_sabha" else state))
+    home = place[3]
+    poll = editor.find_any(values["election_id"]) if values.get("election_id") else None
+    year = None
+    if poll is not None:
+        stored, year = editor.ledger.fetch_required(
+            "SELECT e.election_type_code, c.election_year FROM election e "
+            "LEFT JOIN election_current c ON c.entity_id = e.id WHERE e.id = %s",
+            (poll[0],),
+        )
+        if _HOUSE_OF.get(str(stored)[:2]) != body:
+            raise _broken("election_id", "this election does not fill this House", "term")
+    start, end = values.get("start_on"), values.get("end_on")
+    key = values.get("term_key")
+    if not key:
+        if year:
+            key = str(year)
+        elif body == "local_council" and start and end:
+            key = f"{str(start)[:4]}-{str(end)[:4]}"
+        elif start:
+            key = str(start)[:4]
+        else:
+            raise _broken("start_on", "give the first sitting, the election or a term key", "term")
+    public_id = ids.legislature_term(place[1], body, str(key))
+    _taken(editor, public_id, "House term")
+    editor.ledger.cursor.execute(
+        "SELECT e.public_id FROM legislature_term t JOIN entity e ON e.id = t.id "
+        "WHERE t.body_code = %s AND t.body_place_id = %s AND left(t.term_key, 4) = %s "
+        "ORDER BY e.public_id",
+        (body, place[0], str(key)[:4]),
+    )
+    same = [{"id": row[0]} for row in editor.ledger.cursor.fetchall()][:MAX_CANDIDATES]
+    if same and not force_new:
+        raise EditError(
+            409,
+            "possible_duplicate",
+            "This House already has a term from the same year. If this is it, edit that "
+            "record; if not, send force_new=true.",
+            {"same_term": same},
+        )
+    entity_id = editor.ledger.entity(public_id, "legislature_term", home)
+    editor.ledger.identity(
+        "legislature_term",
+        entity_id,
+        {"state_code": home, "body_code": body, "body_place_id": place[0], "term_key": str(key)},
+    )
+    return Record(entity_id, public_id, kind, home)
+
+
+def office_term(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A person holding a post for a term (ID = post + term key, as the loader). The key is
+    the one given, else the House term's, else the start year. The House term must be the
+    one the post sits in. Its first page row carries the post, person, place and House term;
+    the claims written next give the rest."""
+    post_ref, person = editor.find_any(values["post_id"]), editor.find_any(values["person_id"])
+    place_id, role, place_type = editor.ledger.fetch_required(
+        "SELECT p.place_id, p.role_code, e.entity_type_code FROM post p "
+        "JOIN entity e ON e.id = p.place_id WHERE p.id = %s",
+        (post_ref[0],),
+    )
+    house = None
+    house_key = None
+    if values.get("legislature_term_id"):
+        house = editor.find_any(values["legislature_term_id"])
+        body, body_place, house_key = editor.ledger.fetch_required(
+            "SELECT body_code, body_place_id, term_key FROM legislature_term WHERE id = %s",
+            (house[0],),
+        )
+        if place_type == "ward":
+            council = editor.ledger.fetch_required(
+                "SELECT local_body_id FROM ward WHERE id = %s", (place_id,)
+            )[0]
+        else:
+            council = place_id
+        wanted = _POST_HOUSE.get(role, "local_council")
+        fits = body == wanted and (wanted != "local_council" or body_place == council)
+        if not fits:
+            raise _broken(
+                "legislature_term_id",
+                f"a {role.replace('_', ' ')} does not sit in this House term",
+                "term",
+            )
+    key = values.get("term_key") or house_key
+    if not key and values.get("start_on"):
+        key = str(values["start_on"])[:4]
+    if not key:
+        raise _broken("start_on", "give the start date, the House term or a term key", "term")
+    public_id = ids.office_term(post_ref[1], str(key))
+    found = editor.ledger.fetchone(
+        "SELECT e.id, pc.name ->> 'en' FROM entity e JOIN office_term t ON t.id = e.id "
+        "LEFT JOIN person_current pc ON pc.entity_id = t.person_id WHERE e.public_id = %s",
+        (public_id,),
+    )
+    if found is not None:
+        withdrawn = UUID(str(found[0])) in editor.withdrawn_among([UUID(str(found[0]))])
+        raise EditError(
+            409,
+            "exists",
+            f"This post already has a term {key}"
+            + (f" (held by {found[1]})" if found[1] else "")
+            + (
+                ", withdrawn; restore it instead."
+                if withdrawn
+                else ". A second holder in the same House term (after a by-election) needs "
+                f"its own term_key, such as {key}-2."
+            ),
+            {"id": public_id},
+        )
+    entity_id = editor.ledger.entity(public_id, "office_term", post_ref[3])
+    editor.ledger.identity(
+        "office_term",
+        entity_id,
+        {
+            "state_code": post_ref[3],
+            "post_id": post_ref[0],
+            "person_id": person[0],
+            "term_key": str(key),
+        },
+    )
+    editor.ledger.upsert_current(
+        "office_term_current",
+        entity_id,
+        public_id,
+        post_ref[3],
+        {
+            "post_id": post_ref[0],
+            "person_id": person[0],
+            "place_id": place_id,
+            "legislature_term_id": house[0] if house else None,
+        },
+        {},
+    )
+    return Record(entity_id, public_id, kind, post_ref[3], scope=UUID(str(place_id)))
+
+
+def party_position(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A documented role inside a party (ID = party + person + role and start year). Filed
+    under the person's state: a party is national, the role is held somewhere."""
+    party, person = editor.find_any(values["party_id"]), editor.find_any(values["person_id"])
+    role = text.slugify(values["role.en"])[:60]
+    if not role:
+        raise _broken("role.en", "the role needs letters or digits in English", "position")
+    start = values.get("start_on")
+    key = f"{role}-{str(start)[:4]}" if start else role
+    public_id = ids.party_position(party[1], person[1], key)
+    _taken(editor, public_id, "party position")
+    entity_id = editor.ledger.entity(public_id, "party_position", person[3])
+    editor.ledger.identity(
+        "party_position",
+        entity_id,
+        {
+            "state_code": person[3],
+            "party_id": party[0],
+            "person_id": person[0],
+            "position_key": key,
+        },
+    )
+    return Record(entity_id, public_id, kind, person[3])
+
+
 CREATORS: dict[str, Creator] = {
     "constituency": constituency,
     "local_body": local_body,
     "ward": ward,
     "district": district,
     "post": post,
+    "election": election,
+    "contest": contest,
+    "candidacy": candidacy,
+    "legislature_term": legislature_term,
+    "office_term": office_term,
+    "party_position": party_position,
     "organisation": organisation,
     "local_body_district": local_body_district,
     "place_overlap": place_overlap,

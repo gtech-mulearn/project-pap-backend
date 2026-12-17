@@ -239,6 +239,11 @@ register(
         blockers=(
             Dependent("office_term", "SELECT id FROM office_term WHERE person_id = %s", "terms"),
             Dependent("candidacy", "SELECT id FROM candidacy WHERE person_id = %s", "candidacies"),
+            Dependent(
+                "party_position",
+                "SELECT id FROM party_position WHERE person_id = %s",
+                "party positions",
+            ),
         ),
     )
 )
@@ -288,12 +293,23 @@ def end_kind_needs_end(values: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 START_KINDS = ("elected", "by_election", "nominated", "elected_by_council")
+_TERM_KEY = re.compile(r"[0-9a-z][0-9a-z._-]{0,39}")
+
+
+def term_key_format(values: dict[str, Any]) -> list[tuple[str, str]]:
+    """A term key is part of an ID: short, lower case, no spaces (2026, 2025-2030, 2031-bye)."""
+    key = values.get("term_key")
+    if key is not None and not _TERM_KEY.fullmatch(str(key)):
+        return [("term_key", "use lower-case letters, digits, '-', '.' or '_' (like 2031-bye)")]
+    return []
+
 
 register(
     Kind(
         code="office_term",
         label="Office term",
         projection="office_term_current",
+        can_create=True,
         # The holder and the post's place: their pages list the term, and a term cannot be
         # restored while either is withdrawn.
         parents_query=(
@@ -309,6 +325,32 @@ register(
             "ORDER BY pc.name ->> 'en', e.public_id LIMIT %s"
         ),
         fields=(
+            # The post and the term key make the term's ID; the House term is kept on the
+            # term's page row (no claim), as the loader sets it.
+            Field(
+                "post_id",
+                REF,
+                "Post",
+                required=True,
+                targets=("post",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "legislature_term_id",
+                REF,
+                "House or council term",
+                targets=("legislature_term",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "term_key",
+                PLAIN,
+                "Term key (only when two holders share one House term)",
+                create_only=True,
+                identity=True,
+            ),
             Field(
                 "person_id",
                 REF,
@@ -332,7 +374,7 @@ register(
             Field("age_at_election", WHOLE, "Age when elected"),
             Field("age_at_start", WHOLE, "Age at the start"),
         ),
-        rules=(end_not_before_start("start_on", "end_on"), end_kind_needs_end),
+        rules=(end_not_before_start("start_on", "end_on"), end_kind_needs_end, term_key_format),
         extra={"one_sitting_holder": True},
     )
 )
@@ -378,12 +420,43 @@ def votes_add_up(values: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 RESULTS = ("won", "lost")
+AUTHORITIES = ("eci", "sec")
+# Stored election type: (ID kind, seat type of its contests), as the collection loader.
+ELECTION_KINDS = {
+    "ac_general": ("ac-general", "ac"),
+    "ac_bye": ("ac-bye", "ac"),
+    "pc_general": ("pc-general", "pc"),
+    "pc_bye": ("pc-bye", "pc"),
+    "lb_general": ("lb-general", "ward"),
+    "lb_bye": ("lb-bye", "ward"),
+}
+
+
+def authority_fits_type(values: dict[str, Any]) -> list[tuple[str, str]]:
+    """The State Election Commission runs local body polls; the ECI runs the others. A
+    by-election names its seat (or ward) number, which goes into its ID."""
+    problems: list[tuple[str, str]] = []
+    authority, kind = values.get("authority_code"), values.get("election_type_code")
+    if authority and kind and (authority == "sec") != str(kind).startswith("lb_"):
+        problems.append(
+            (
+                "authority_code",
+                "the State Election Commission runs local body polls, the ECI the others",
+            )
+        )
+    if kind and str(kind).endswith("_bye") and values.get("seat_number") is None:
+        problems.append(("seat_number", "a by-election names the seat or ward it fills"))
+    if kind and not str(kind).endswith("_bye") and values.get("seat_number") is not None:
+        problems.append(("seat_number", "only a by-election names one seat"))
+    return problems
+
 
 register(
     Kind(
         code="election",
         label="Election",
         projection="election_current",
+        can_create=True,
         search_query=(
             "SELECT e.public_id, coalesce(c.name ->> 'en', e.public_id), e.id FROM entity e "
             "LEFT JOIN election_current c ON c.entity_id = e.id "
@@ -392,12 +465,39 @@ register(
             "ORDER BY c.election_year DESC NULLS LAST, e.public_id LIMIT %s"
         ),
         fields=(
+            # Authority, type, poll month (and a by-election's seat) make the ID.
+            Field(
+                "authority_code",
+                CODE,
+                "Authority",
+                required=True,
+                codes=AUTHORITIES,
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "election_type_code",
+                CODE,
+                "Election type",
+                required=True,
+                codes=tuple(ELECTION_KINDS),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "seat_number",
+                WHOLE,
+                "Seat or ward number (by-elections)",
+                create_only=True,
+                identity=True,
+            ),
             Field("name.en", TEXT, "Name (English)", required=True),
             Field("name.ml", TEXT, "Name (Malayalam)"),
-            Field("poll_on", DATE, "Poll date"),
+            Field("poll_on", DATE, "Poll date", required=True),
             Field("count_on", DATE, "Counting date"),
         ),
-        rules=(count_on_not_before_poll,),
+        rules=(count_on_not_before_poll, authority_fits_type, at_least("seat_number", 1)),
+        extra={"month_in_id": "poll_on"},
         blockers=(
             Dependent("contest", "SELECT id FROM contest WHERE election_id = %s", "contests"),
             Dependent("manifesto", "SELECT id FROM manifesto WHERE election_id = %s", "manifestos"),
@@ -409,6 +509,7 @@ register(
     Kind(
         code="contest",
         label="Contest (one seat in one election)",
+        can_create=True,
         search_query=(
             "SELECT e.public_id, coalesce(pc.name ->> 'en', '') || ' · ' "
             "|| coalesce(ec.name ->> 'en', ''), e.id FROM contest k "
@@ -424,6 +525,24 @@ register(
         ),
         refresh_parents=True,
         fields=(
+            Field(
+                "election_id",
+                REF,
+                "Election",
+                required=True,
+                targets=("election",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "seat_id",
+                REF,
+                "Seat or ward",
+                required=True,
+                targets=("constituency", "ward"),
+                create_only=True,
+                identity=True,
+            ),
             Field("electors", WHOLE, "Electors"),
             Field("total_votes_polled", WHOLE, "Votes polled (as stated)"),
             Field("nota_votes", WHOLE, "NOTA votes"),
@@ -441,6 +560,7 @@ register(
     Kind(
         code="candidacy",
         label="Candidacy",
+        can_create=True,
         search_query=(
             "SELECT e.public_id, coalesce(p.name ->> 'en', '') || ' · ' || e.public_id, e.id "
             "FROM candidacy k JOIN entity e ON e.id = k.id "
@@ -454,6 +574,24 @@ register(
         ),
         refresh_parents=True,
         fields=(
+            Field(
+                "contest_id",
+                REF,
+                "Contest",
+                required=True,
+                targets=("contest",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "person_id",
+                REF,
+                "Person",
+                required=True,
+                targets=("person",),
+                create_only=True,
+                identity=True,
+            ),
             Field("name_on_ballot", PLAIN, "Name on the ballot"),
             Field("honorific", CODE, "Title", codes=HONORIFICS),
             Field("party_id", REF, "Party", targets=("party",), literals=("independent",)),
@@ -474,10 +612,24 @@ register(
     )
 )
 
+HOUSES = ("lok_sabha", "state_assembly", "local_council")
+
+
+def council_has_body(values: dict[str, Any]) -> list[tuple[str, str]]:
+    """A council term names its local body; the Lok Sabha and an Assembly sit for a state."""
+    body, place = values.get("body_code"), values.get("body_place_id")
+    if body == "local_council" and place is None:
+        return [("body_place_id", "a council term names its local body")]
+    if body and body != "local_council" and place is not None:
+        return [("body_place_id", "only a council term names a local body")]
+    return []
+
+
 register(
     Kind(
         code="legislature_term",
         label="House or council term",
+        can_create=True,
         search_query=(
             "SELECT e.public_id, coalesce(pc.name ->> 'en', '') || ' · ' || k.body_code "
             "|| ' · ' || k.term_key, e.id FROM legislature_term k "
@@ -488,6 +640,31 @@ register(
         ),
         parents_query="SELECT body_place_id FROM legislature_term WHERE id = %s",
         fields=(
+            # The House, its place (a council's local body) and the term key make the ID.
+            Field(
+                "body_code",
+                CODE,
+                "House",
+                required=True,
+                codes=HOUSES,
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "body_place_id",
+                REF,
+                "Local body (a council term)",
+                targets=("local_body",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "term_key",
+                PLAIN,
+                "Term key (default: the election's year or the first sitting's)",
+                create_only=True,
+                identity=True,
+            ),
             Field("name.en", TEXT, "Name (English)"),
             Field("name.ml", TEXT, "Name (Malayalam)"),
             Field("start_on", DATE, "First sitting"),
@@ -496,7 +673,7 @@ register(
             Field("election_id", REF, "Election", targets=("election",)),
             Field("ruling_front_id", REF, "Ruling front", targets=("front",)),
         ),
-        rules=(end_not_before_start("start_on", "end_on"),),
+        rules=(end_not_before_start("start_on", "end_on"), term_key_format, council_has_body),
         blockers=(
             Dependent(
                 "office_term",
@@ -687,6 +864,55 @@ register(
         ),
         rules=(end_not_before_start("from_on", "to_on"),),
         extra={"state": "in", "one_front_at_a_time": True},
+    )
+)
+
+register(
+    Kind(
+        code="party_position",
+        label="Party position (a role inside a party, never a government office)",
+        can_create=True,
+        search_query=(
+            "SELECT e.public_id, coalesce(pc.name ->> 'en', '') || ' · ' "
+            "|| coalesce(p.short_name ->> 'en', '') || ' · ' || k.position_key, e.id "
+            "FROM party_position k JOIN entity e ON e.id = k.id "
+            "LEFT JOIN person_current pc ON pc.entity_id = k.person_id "
+            "LEFT JOIN party_current p ON p.entity_id = k.party_id "
+            "WHERE pc.name ->> 'en' ILIKE %s OR e.public_id ILIKE %s "
+            "ORDER BY 2 LIMIT %s"
+        ),
+        # Restored only while its party and person are live.
+        parents_query=(
+            "SELECT v.parent FROM party_position k, "
+            "LATERAL (VALUES (k.party_id), (k.person_id)) v(parent) WHERE k.id = %s"
+        ),
+        fields=(
+            Field(
+                "party_id",
+                REF,
+                "Party",
+                required=True,
+                targets=("party",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "person_id",
+                REF,
+                "Person",
+                required=True,
+                targets=("person",),
+                create_only=True,
+                identity=True,
+            ),
+            # The role and its start year make the key inside the ID; the role may still be
+            # corrected later (the ID keeps the first spelling).
+            Field("role.en", TEXT, "Role (English)", required=True),
+            Field("role.ml", TEXT, "Role (Malayalam)"),
+            Field("start_on", DATE, "From"),
+            Field("end_on", DATE, "Until"),
+        ),
+        rules=(end_not_before_start("start_on", "end_on"),),
     )
 )
 

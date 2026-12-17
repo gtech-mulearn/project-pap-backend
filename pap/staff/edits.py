@@ -382,6 +382,20 @@ class Editor:
                 scope_place_id=record.scope,
             )
             written[f.key] = {"value": cleaned[f.key], "claim_id": ref["claim"]}
+        if not written:
+            # A record added with only the keys of its ID (a contest before its figures are
+            # known) still cites the document that records it: a live-state claim (rule 1).
+            self.ledger.correct(
+                record.entity_id,
+                record.state,
+                WITHDRAWN,
+                False,
+                valid_from,
+                source,
+                self._locator(request),
+                request.reason,
+                scope_place_id=record.scope,
+            )
         self.after_change(record)
         return {
             "id": record.public_id,
@@ -653,6 +667,17 @@ class Editor:
             if stored is not None and stored[0] is False:
                 problems.append(
                     (tightens, "a link-only source stays link-only (its licence was checked)")
+                )
+        dated = record.kind.extra.get("month_in_id")  # an election's poll month is in its ID
+        if dated and after.get(dated) and after.get(dated) != before.get(dated):
+            month = re.search(r"/(\d{4}-\d{2})/", record.public_id)
+            if month and not str(after[dated]).startswith(month.group(1)):
+                problems.append(
+                    (
+                        dated,
+                        f"the poll month {month.group(1)} is part of this election's ID; a poll "
+                        "in another month is another election",
+                    )
                 )
         alias = record.kind.extra.get("external_key")
         if alias:
