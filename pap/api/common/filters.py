@@ -32,6 +32,7 @@ from pap.api.common.constants import (
     TERM_YEARS,
     YEAR_RE,
 )
+from pap.api.common.facts import live
 from pap.db.models import ElectionCurrent, LegislatureTerm, OfficeTermCurrent
 from pap.util.response import bad_request
 
@@ -116,7 +117,8 @@ def filter_terms(
     because each endpoint scopes places in its own way)."""
     if f.period is not None:
         keys = keys_overlapping(
-            LegislatureTerm.objects.values_list("term_key", flat=True).distinct(), f.period
+            live(LegislatureTerm.objects.all()).values_list("term_key", flat=True).distinct(),
+            f.period,
         )
         rows = rows.filter(legislature_term__legislature_term__term_key__in=keys)
     if f.election_type:

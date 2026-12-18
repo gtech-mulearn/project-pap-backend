@@ -47,7 +47,8 @@ from pap.api.common.constants import (
     STATUS_NO_RECORD,
     STATUS_STALLED,
 )
-from pap.api.common.facts import EntityFacts, published_facts
+from pap.api.common.facts import EntityFacts, live, published_facts
+from pap.api.common.merged import kept_ids
 from pap.api.promises.constants import MOVING
 from pap.api.works.helpers import work_statuses
 from pap.db.models import (
@@ -161,7 +162,9 @@ def promise_queryset() -> QuerySet[PromiseCurrent]:
 def promises_in(place_ids: Iterable[UUID]) -> QuerySet[PromiseCurrent]:
     """Published promises that apply to any of the given places."""
     return promise_queryset().filter(
-        entity_id__in=PromisePlace.objects.filter(place_id__in=list(place_ids)).values("promise_id")
+        entity_id__in=live(PromisePlace.objects.filter(place_id__in=list(place_ids))).values(
+            "promise_id"
+        )
     )
 
 
@@ -172,9 +175,11 @@ def promise_rows(promises: Sequence[PromiseCurrent]) -> list[PromiseRow]:
     ids = [p.entity_id for p in promises]
     # Only links whose own cited document is publishable count, like every public fact.
     links = list(
-        EvidenceLink.objects.filter(
-            promise_id__in=ids,
-            evidence_source_id__in=SourceRecord.objects.filter(publishable=True).values("id"),
+        live(
+            EvidenceLink.objects.filter(
+                promise_id__in=ids,
+                evidence_source_id__in=SourceRecord.objects.filter(publishable=True).values("id"),
+            )
         ).order_by("id_id")
     )
     kinds = published_facts(link.id_id for link in links)
@@ -269,8 +274,14 @@ def issuer_labels(issuer_ids: set[UUID]) -> dict[UUID, tuple[str, Any]]:
             party.public_id,
             party.short_name if party.short_name is not None else party.name,
         )
-    for person in PersonCurrent.objects.filter(entity_id__in=issuer_ids):
-        labels[person.entity_id] = (person.public_id, person.name)
+    # A merged duplicate issuer reads as the person who was kept.
+    kept = kept_ids(issuer_ids)
+    wanted = {kept.get(i, i) for i in issuer_ids}
+    people = {p.entity_id: p for p in PersonCurrent.objects.filter(entity_id__in=wanted)}
+    for issuer_id in issuer_ids:
+        person = people.get(kept.get(issuer_id, issuer_id))
+        if person is not None and issuer_id not in labels:
+            labels[issuer_id] = (person.public_id, person.name)
     return labels
 
 

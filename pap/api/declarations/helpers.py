@@ -23,7 +23,8 @@ from uuid import UUID
 
 from django.db.models import QuerySet
 
-from pap.api.common.facts import EntityFacts, published_facts
+from pap.api.common.facts import EntityFacts, live, published_facts
+from pap.api.common.merged import kept_ids, merged_ids
 from pap.api.elections.helpers import CandidateRow, ContestRow, contest_results, contest_rows
 from pap.db.models import (
     AffidavitAsset,
@@ -103,7 +104,9 @@ def affidavit_queryset() -> QuerySet[AffidavitCurrent]:
 
 
 def affidavits_of(person: PersonCurrent) -> QuerySet[AffidavitCurrent]:
-    candidacies = Candidacy.objects.filter(person_id=person.entity_id).values("id_id")
+    candidacies = Candidacy.objects.filter(person_id__in=merged_ids(person.entity_id)).values(
+        "id_id"
+    )
     return affidavit_queryset().filter(candidacy_id__in=candidacies)
 
 
@@ -133,7 +136,7 @@ def declarations(rows: Sequence[AffidavitCurrent], with_lines: bool) -> list[Dec
     for name, model in line_models:
         by_affidavit: dict[UUID, list[tuple[UUID, str]]] = defaultdict(list)
         for line_id, affidavit_id, public_id in (
-            model.objects.filter(affidavit_id__in=ids)
+            live(model.objects.filter(affidavit_id__in=ids))
             .order_by("id__public_id")
             .values_list("id_id", "affidavit_id", "id__public_id")
         ):
@@ -148,10 +151,17 @@ def declarations(rows: Sequence[AffidavitCurrent], with_lines: bool) -> list[Dec
             id_id__in={r.candidacy_id for r in rows if r.candidacy_id}
         )
     }
+    # A candidacy keeps the person ID it was loaded with; a merged duplicate reads as the
+    # person who was kept.
+    kept = kept_ids(c.person_id for c in candidacies.values())
+
+    def person_of(candidacy: Candidacy) -> UUID:
+        return kept.get(candidacy.person_id, candidacy.person_id)
+
     persons = {
         p.entity_id: p
         for p in PersonCurrent.objects.filter(
-            entity_id__in={c.person_id for c in candidacies.values()}
+            entity_id__in={person_of(c) for c in candidacies.values()}
         )
     }
     contests = {
@@ -169,12 +179,12 @@ def declarations(rows: Sequence[AffidavitCurrent], with_lines: bool) -> list[Dec
         candidate = None
         if contest is not None and candidacy is not None:
             candidate = next(
-                (c for c in contest.candidates or [] if c.person_id == candidacy.person_id), None
+                (c for c in contest.candidates or [] if c.person_id == person_of(candidacy)), None
             )
         item = Declaration(
             current=row,
             found=found.get(row.entity_id),
-            person=persons.get(candidacy.person_id) if candidacy else None,
+            person=persons.get(person_of(candidacy)) if candidacy else None,
             contest=contest,
             candidate=candidate,
         )

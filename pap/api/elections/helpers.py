@@ -24,8 +24,9 @@ from uuid import UUID
 from django.db.models import QuerySet
 
 from pap.api.common.constants import ELECTION_CODE_PREFIX
-from pap.api.common.facts import published_facts
+from pap.api.common.facts import live, published_facts
 from pap.api.common.filters import PeopleFilters
+from pap.api.common.merged import kept_ids
 from pap.api.elections.constants import CENT
 from pap.db.models import (
     Candidacy,
@@ -180,9 +181,12 @@ class ContestRow:
 
 
 def contest_rows() -> QuerySet[Contest]:
-    """Contests whose election and seat are published, with those rows loaded."""
-    return Contest.objects.filter(
-        election__election_current__isnull=False, seat__place_current__isnull=False
+    """Contests whose election and seat are published (and that are not withdrawn), with
+    those rows loaded."""
+    return live(
+        Contest.objects.filter(
+            election__election_current__isnull=False, seat__place_current__isnull=False
+        )
     ).select_related("id", "election__election_current", "seat__place_current")
 
 
@@ -204,7 +208,9 @@ def contest_results(contests: Sequence[Contest], with_candidates: bool) -> list[
         return []
     contest_ids = [c.id_id for c in contests]
     candidacies = list(
-        Candidacy.objects.filter(contest_id__in=contest_ids).select_related("id").order_by("id_id")
+        live(Candidacy.objects.filter(contest_id__in=contest_ids))
+        .select_related("id")
+        .order_by("id_id")
     )
     found = published_facts([*contest_ids, *(c.id_id for c in candidacies)])
     # Only candidacies with a published field take part (as in the old entity_fact join).
@@ -214,11 +220,16 @@ def contest_results(contests: Sequence[Contest], with_candidates: bool) -> list[
             by_contest.setdefault(cd.contest_id, []).append(cd)
     persons: dict[UUID, PersonCurrent] = {}
     parties: dict[str, PartyCurrent] = {}
+    # A candidacy keeps the person ID it was loaded with; a merged duplicate reads as the
+    # person who was kept.
+    kept: dict[UUID, UUID] = {}
     if with_candidates:
+        loaded = {cd.person_id for cs in by_contest.values() for cd in cs}
+        kept = kept_ids(loaded)
         persons = {
             p.entity_id: p
             for p in PersonCurrent.objects.filter(
-                entity_id__in={cd.person_id for cs in by_contest.values() for cd in cs}
+                entity_id__in={kept.get(pid, pid) for pid in loaded}
             )
         }
         parties = {p.public_id: p for p in PartyCurrent.objects.all()}
@@ -266,8 +277,8 @@ def contest_results(contests: Sequence[Contest], with_candidates: bool) -> list[
                 row.candidates.append(
                     CandidateRow(
                         candidacy_id=cd.id.public_id,
-                        person=persons.get(cd.person_id),
-                        person_id=cd.person_id,
+                        person=persons.get(kept.get(cd.person_id, cd.person_id)),
+                        person_id=kept.get(cd.person_id, cd.person_id),
                         name_on_ballot=None if name is None else str(name),
                         party=_party_value(party_public, party.short_name if party else None),
                         symbol=_json_text(f.get("symbol.en")),

@@ -422,6 +422,36 @@ $$;
 COMMENT ON FUNCTION public.pap_current_user_id() IS 'Acting user (person or service account) from the pap.user_id session setting.';
 
 --
+-- Name: pap_external_id_retire_only(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.pap_external_id_retire_only() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.retired_at IS NOT NULL THEN
+        RAISE EXCEPTION 'external_id %: a retired mapping cannot change', OLD.id
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF (NEW.state_code, NEW.entity_id, NEW.system_code, NEW.scope_key, NEW.external_key,
+        NEW.source_record_id, NEW.reason)
+        IS DISTINCT FROM
+       (OLD.state_code, OLD.entity_id, OLD.system_code, OLD.scope_key, OLD.external_key,
+        OLD.source_record_id, OLD.reason) THEN
+        RAISE EXCEPTION 'external_id %: only retirement may change a mapping', OLD.id
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+--
+-- Name: FUNCTION pap_external_id_retire_only(); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.pap_external_id_retire_only() IS 'BEFORE UPDATE on external_id: the only allowed change is retiring a live row, once.';
+
+--
 -- Name: pap_recheck_role_kind(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1266,6 +1296,12 @@ CREATE TABLE public.external_id (
     system_code text NOT NULL,
     scope_key text DEFAULT ''::text NOT NULL,
     external_key text NOT NULL,
+    source_record_id uuid,
+    reason jsonb,
+    retired_at timestamp with time zone,
+    retired_by uuid,
+    retired_reason jsonb,
+    CONSTRAINT external_id_retired_check CHECK ((((retired_at IS NULL) = (retired_by IS NULL)) AND ((retired_at IS NULL) = (retired_reason IS NULL)))),
     CONSTRAINT external_id_system_code_check CHECK ((system_code ~ '^[a-z][a-z0-9_]*$'::text))
 );
 
@@ -1273,7 +1309,25 @@ CREATE TABLE public.external_id (
 -- Name: TABLE external_id; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.external_id IS 'Mapping of an external identifier (LGD, SEC, ECI, Sansad, Wikidata, K-SMART, OCD alias) to a PAP identity.';
+COMMENT ON TABLE public.external_id IS 'Mapping of an external identifier (LGD, SEC, ECI, Sansad, Wikidata, K-SMART, OCD alias) to a PAP identity. Rows are never deleted: a wrong mapping is retired.';
+
+--
+-- Name: COLUMN external_id.source_record_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.external_id.source_record_id IS 'The document a staff-added mapping comes from (empty for loader rows).';
+
+--
+-- Name: COLUMN external_id.retired_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.external_id.retired_at IS 'When staff retired this mapping (wrong or no longer valid). Lookups ignore retired rows.';
+
+--
+-- Name: COLUMN external_id.retired_reason; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.external_id.retired_reason IS 'Why it was retired: a language map.';
 
 --
 -- Name: field_observation; Type: TABLE; Schema: public; Owner: -
@@ -3390,13 +3444,6 @@ ALTER TABLE ONLY public.evidence_link
     ADD CONSTRAINT evidence_link_pkey PRIMARY KEY (id);
 
 --
--- Name: external_id external_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.external_id
-    ADD CONSTRAINT external_id_key UNIQUE (state_code, system_code, scope_key, external_key, entity_id);
-
---
 -- Name: external_id external_id_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4460,10 +4507,22 @@ CREATE INDEX evidence_link_work_id_idx ON public.evidence_link USING btree (work
 CREATE INDEX external_id_entity_id_idx ON public.external_id USING btree (entity_id);
 
 --
+-- Name: external_id_live_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX external_id_live_key ON public.external_id USING btree (state_code, system_code, scope_key, external_key, entity_id) WHERE (retired_at IS NULL);
+
+--
 -- Name: external_id_lookup_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX external_id_lookup_idx ON public.external_id USING btree (system_code, external_key);
+
+--
+-- Name: external_id_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_id_source_record_id_idx ON public.external_id USING btree (source_record_id);
 
 --
 -- Name: field_observation_source_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
@@ -5442,6 +5501,24 @@ CREATE TRIGGER evidence_link_own_entity BEFORE INSERT OR UPDATE ON public.eviden
 --
 
 CREATE TRIGGER external_id_audit BEFORE UPDATE ON public.external_id FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: external_id external_id_no_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER external_id_no_delete BEFORE DELETE ON public.external_id FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
+
+--
+-- Name: external_id external_id_retire_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER external_id_retire_only BEFORE UPDATE ON public.external_id FOR EACH ROW EXECUTE FUNCTION public.pap_external_id_retire_only();
+
+--
+-- Name: external_id external_id_source_type; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER external_id_source_type BEFORE INSERT OR UPDATE ON public.external_id FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
 
 --
 -- Name: field_observation field_observation_audit; Type: TRIGGER; Schema: public; Owner: -
@@ -7296,6 +7373,20 @@ ALTER TABLE ONLY public.external_id
 
 ALTER TABLE ONLY public.external_id
     ADD CONSTRAINT external_id_entity_id_fkey FOREIGN KEY (entity_id) REFERENCES public.entity(id);
+
+--
+-- Name: external_id external_id_retired_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_id
+    ADD CONSTRAINT external_id_retired_by_fkey FOREIGN KEY (retired_by) REFERENCES public."user"(id);
+
+--
+-- Name: external_id external_id_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_id
+    ADD CONSTRAINT external_id_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
 
 --
 -- Name: external_id external_id_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -10009,3 +10100,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0015', 'per
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0016', 'review_fixes', '4c3a1be0563a08f1000e1f6880925326c0f12da6d78cba3e92711be41e068e84');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0017', 'page_read_grants', '69bff4efe31d1156efd211d32e62dcfefcbaa54f6248dbd965273b467dd216ed');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0018', 'staff_email_hash', '8203b7b17e59b999fe0b3606df8d6d3ee0665d051f6a6e774381fad6ebf7df25');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0019', 'external_id_retire', '0789b1cb79149af5a4851c6ba2c1c31596c36b0a8c58e59c8a50b9cf9e7391bd');

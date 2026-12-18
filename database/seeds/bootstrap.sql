@@ -32,7 +32,10 @@ VALUES ('service', 'importer', 'Importer'),
        ('service', 'publisher', 'Publisher'),
        ('service', 'adapter_runner', 'Adapter runner'),
        ('service', 'report_intake', 'Report intake'),
-       ('service', 'extraction', 'Extraction')
+       ('service', 'extraction', 'Extraction'),
+       -- Edits made through the staff edit API while staff sign-in does not exist
+       -- (pap/staff/actor.py); later edits are recorded as the signed-in person.
+       ('service', 'staff_console', 'Staff console (no sign-in)')
 ON CONFLICT (service_key) DO NOTHING;
 
 -- Collectors only fill the research workbook; they have no platform login, so there is no

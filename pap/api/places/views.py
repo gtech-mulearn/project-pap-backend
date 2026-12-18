@@ -21,6 +21,7 @@ from django.db.models.functions import Coalesce
 from rest_framework import generics
 
 from pap.api.common.constants import STRIP_LEVELS
+from pap.api.common.facts import live
 from pap.api.common.filters import parse_filters
 from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
 from pap.api.people.holdings import current_holding_rows, holding_rows, holdings
@@ -153,8 +154,8 @@ def council_composition(body: PlaceCurrent) -> dict[str, Any]:
 
     terms = {
         t.id_id: t
-        for t in LegislatureTerm.objects.filter(
-            body_code="local_council", body_place_id=body.entity_id
+        for t in live(
+            LegislatureTerm.objects.filter(body_code="local_council", body_place_id=body.entity_id)
         )
     }
     rows = holdings(

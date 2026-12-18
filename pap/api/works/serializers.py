@@ -7,7 +7,7 @@ from typing import Any
 from rest_framework import serializers
 
 from pap.api.common.claims import source_cards, text_fact
-from pap.api.common.facts import published_facts, source_links
+from pap.api.common.facts import live, published_facts, source_links
 from pap.api.common.fields import FactField, FactTextField
 from pap.api.common.record import check_summary, last_changed_at
 from pap.api.observations.helpers import observations_of_work
@@ -82,9 +82,11 @@ class WorkDetailSerializer(WorkSerializer):
 
     def get_promises(self, obj: WorkRow) -> list[dict[str, Any]]:
         """Promises this work is linked to by a document or its proposer (never inferred)."""
-        links = EvidenceLink.objects.filter(
-            work_id=obj.entity_id,
-            evidence_source_id__in=SourceRecord.objects.filter(publishable=True).values("id"),
+        links = live(
+            EvidenceLink.objects.filter(
+                work_id=obj.entity_id,
+                evidence_source_id__in=SourceRecord.objects.filter(publishable=True).values("id"),
+            )
         ).values("promise_id")
         rows = promise_rows(list(promise_queryset().filter(entity_id__in=links)))
         facts = self.context["facts"]

@@ -18,6 +18,23 @@ class PersonCurrent(CurrentProjection):
         db_table = "person_current"
 
 
+class PersonRedirect(models.Model):
+    """A retired person ID after a merge, pointing at the person who was kept.
+
+    Rebuilt by the staff merge service from the active merges in `merge_log`; a reversed
+    merge removes its row. Reads use it to show one person once (pap/api/common/merged.py).
+    """
+
+    id = models.UUIDField(primary_key=True)
+    retired_person_id = models.UUIDField()
+    target_person_id = models.UUIDField()
+    merge_log_id = models.UUIDField()
+
+    class Meta:
+        managed = False
+        db_table = "person_redirect"
+
+
 class PartyCurrent(CurrentProjection):
     entity = entity_key("party_current")
     name = models.JSONField(null=True)

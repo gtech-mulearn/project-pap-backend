@@ -18,6 +18,9 @@ _LATIN = re.compile(r"[A-Za-z]")
 # Indian mobile numbers (optionally +91 / 0 prefixed) and email addresses: never stored.
 _PHONE = re.compile(r"(?<![\d/])(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?![\d/])")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# PAN (ABCDE1234F) and Aadhaar written in its printed groups (1234 5678 9012): never stored.
+_PAN = re.compile(r"(?<![A-Za-z0-9])[A-Z]{5}[0-9]{4}[A-Z](?![A-Za-z0-9])")
+_AADHAAR = re.compile(r"(?<![\d])([2-9]\d{3}) (\d{4}) (\d{4})(?![\d])")
 # Longer titles first; "Adv, Name" (comma) occurs in ECI candidate lists.
 _HONORIFIC = re.compile(
     r"^(?:shri|smt|sri|kum|dr|advocate|adv|professor|prof)(?:[.,]\s*|\s+)", re.IGNORECASE
@@ -39,7 +42,16 @@ def personal_data_error(value: Any) -> str | None:
         return "contains an email address; personal contact details are never stored"
     if _PHONE.search(value):
         return "contains a phone number; personal contact details are never stored"
+    if _PAN.search(value):
+        return "contains a PAN number; identity numbers are never stored"
+    if any(not _all_years(m.groups()) for m in _AADHAAR.finditer(value)):
+        return "contains an Aadhaar number; identity numbers are never stored"
     return None
+
+
+def _all_years(groups: tuple[str, ...]) -> bool:
+    """Three years in a row ("2024 2025 2026") are not an Aadhaar number."""
+    return all(1900 <= int(g) <= 2100 for g in groups)
 
 
 def malayalam_error(value: str | None) -> str | None:

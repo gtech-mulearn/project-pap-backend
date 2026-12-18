@@ -43,7 +43,8 @@ from pap.api.common.constants import (
     STATUS_NO_RECORD,
     STATUS_STALLED,
 )
-from pap.api.common.facts import published_facts
+from pap.api.common.facts import live, published_facts
+from pap.api.common.merged import kept_ids
 from pap.api.elections.helpers import as_int
 from pap.api.works.constants import (
     COMPLETION_EVENTS,
@@ -254,7 +255,7 @@ def work_rows(works: Sequence[WorkCurrent]) -> list[WorkRow]:
     ids = [w.entity_id for w in works]
     events = load_events(ids)
     places: dict[UUID, list[UUID]] = defaultdict(list)
-    for work_id, place_id in WorkPlace.objects.filter(work_id__in=ids).values_list(
+    for work_id, place_id in live(WorkPlace.objects.filter(work_id__in=ids)).values_list(
         "work_id", "place_id"
     ):
         places[work_id].append(place_id)
@@ -270,12 +271,16 @@ def work_rows(works: Sequence[WorkCurrent]) -> list[WorkRow]:
             entity_id__in={w.implementing_org_id for w in works if w.implementing_org_id}
         )
     }
-    people = {
+    # A merged duplicate proposer reads as the person who was kept.
+    proposers = {w.proposed_by_person_id for w in works if w.proposed_by_person_id}
+    kept = kept_ids(proposers)
+    found_people = {
         p.entity_id: p
         for p in PersonCurrent.objects.filter(
-            entity_id__in={w.proposed_by_person_id for w in works if w.proposed_by_person_id}
+            entity_id__in={kept.get(pid, pid) for pid in proposers}
         )
     }
+    people = {pid: found_people.get(kept.get(pid, pid)) for pid in proposers}
     today = timezone.localdate()
     out: list[WorkRow] = []
     for w in works:
@@ -321,7 +326,7 @@ def work_rows(works: Sequence[WorkCurrent]) -> list[WorkRow]:
 def works_in(place_ids: Iterable[UUID]) -> QuerySet[WorkCurrent]:
     """Published works located in any of the given places."""
     return WorkCurrent.objects.filter(
-        entity_id__in=WorkPlace.objects.filter(place_id__in=list(place_ids)).values("work_id")
+        entity_id__in=live(WorkPlace.objects.filter(place_id__in=list(place_ids))).values("work_id")
     )
 
 
