@@ -1,6 +1,6 @@
 """Staff routes (/staff/v1/): not part of the public read-only API."""
 
-from django.urls import path
+from django.urls import include, path
 
 from pap.staff.records import (
     BoundariesView,
@@ -38,6 +38,7 @@ from pap.staff.records import (
 from pap.staff.uploads import CollectionCheckView, CollectionUploadView
 
 urlpatterns = [
+    path("auth/", include("pap.accounts.urls")),
     path("collection-uploads/check", CollectionCheckView.as_view(), name="collection-check"),
     path("collection-uploads", CollectionUploadView.as_view(), name="collection-upload"),
     path("kinds", KindsView.as_view(), name="staff-kinds"),

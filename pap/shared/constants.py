@@ -101,3 +101,14 @@ WITHDRAWN = "withdrawn"
 # Posts several people hold at once: a standing committee's members share one post (each
 # member's term is keyed by the holder). Every other post has one holder at a time.
 SHARED_POSTS = frozenset({"standing_committee_member"})
+
+# ---------------------------------------------------------------- staff roles
+# Application roles of signed-in staff (roles.code, seeded by database/seeds/bootstrap.sql).
+# Admin may do everything; the others are listed in pap/staff/permissions.py.
+STAFF_ADMIN = "admin"
+STAFF_EDITOR = "editor"
+STAFF_CHECKER = CHECKER_ROLE
+STAFF_EXTRACTOR = "extractor"
+STAFF_ROLES = (STAFF_ADMIN, STAFF_EDITOR, STAFF_CHECKER, STAFF_EXTRACTOR)
+# The state code of national records (parties, fronts): any state's role holder may act on them.
+NATIONAL_STATE = "in"

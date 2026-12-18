@@ -36,3 +36,6 @@ SECURE_HSTS_PRELOAD = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
+
+# The sign-in refresh cookie never travels over plain HTTP, whatever the environment says.
+AUTH_COOKIE_SECURE = True
