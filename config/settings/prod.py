@@ -36,3 +36,18 @@ SECURE_HSTS_PRELOAD = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
+
+# The sign-in refresh cookie never travels over plain HTTP, whatever the environment says.
+AUTH_COOKIE_SECURE = True
+
+# Rate-limit counts (sign-in, reports) are shared by every gunicorn worker in the container
+# through a small file cache, so a limit means the same with three workers as with one and
+# survives a worker restart. The web container is kept off the Redis (queue) network.
+# The folder (made in the Dockerfile) belongs to the app user only: the cache holds pickles.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+        "LOCATION": env("PAP_CACHE_DIR", "/var/cache/pap"),
+        "OPTIONS": {"MAX_ENTRIES": 20_000},
+    }
+}

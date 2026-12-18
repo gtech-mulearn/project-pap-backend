@@ -13,6 +13,10 @@ dependencies = [
     "structlog>=24.4",
     "gunicorn~=23.0",
     "openpyxl~=3.1",
+    "djangorestframework-simplejwt~=5.5",
+    "argon2-cffi~=25.1",
+    "pyotp~=2.9",
+    "cryptography>=44",
 ]
 
 [dependency-groups]
@@ -47,8 +51,8 @@ select = [
 ignore = ["RUF012"]  # mutable class attrs: Django Meta/DRF idioms
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S106"]
-"**/tests/**" = ["S101", "S106"]
+"tests/**" = ["S101", "S105", "S106"]
+"**/tests/**" = ["S101", "S105", "S106"]
 "pap/db/**" = ["DJ001", "DJ008"]  # mirrors existing nullable text columns; read-only models never print
 "database/tools/**" = ["T201", "S603", "S607", "S608"]  # CLI tools print; run pg_dump/psql; build SQL from file names
 
@@ -70,7 +74,7 @@ module = ["rest_framework", "rest_framework.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["pap.api.*", "pap.common.*", "pap.staff.*", "pap.util.*"]
+module = ["pap.accounts.*", "pap.api.*", "pap.common.*", "pap.staff.*", "pap.util.*"]
 disallow_subclassing_any = false
 warn_unused_ignores = false
 

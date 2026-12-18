@@ -83,6 +83,11 @@ def load_columns() -> dict[str, dict[str, Column]]:
     return tables
 
 
+# Installed only because djangorestframework-simplejwt imports their models; their tables
+# are never created (tests/test_settings.py checks that they stay absent).
+DJANGO_ONLY_APPS = frozenset({"auth", "contenttypes"})
+
+
 def check() -> list[str]:
     from django.apps import apps
     from django.db import connection
@@ -92,7 +97,7 @@ def check() -> list[str]:
 
     for model in apps.get_models(include_auto_created=True):
         meta = model._meta
-        if meta.proxy:
+        if meta.proxy or meta.app_label in DJANGO_ONLY_APPS:
             continue
         label = f"{meta.app_label}.{meta.object_name}"
         if model.__module__.startswith("pap.") and meta.managed:

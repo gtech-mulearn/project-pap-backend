@@ -21,12 +21,16 @@ one an editorial fix cites the source of the value it corrects), `valid_from`, `
 
 Add ?check=1 to any write to see the before/after it would make without saving anything.
 
-Answers: 200 with what changed; 400 a value or request refused (with every problem); 404 no
-such record; 409 changed meanwhile, still named by other records, or withdrawn; 422 a field
-that cannot be edited or a broken rule; 429 too many writes; 503 edits are off here.
+Answers: 200 with what changed; 400 a value or request refused (with every problem); 401 not
+signed in; 403 a role or state the person does not hold (or a password change or 2FA setup
+still owed); 404 no such record; 409 changed meanwhile, still named by other records, or
+withdrawn; 422 a field that cannot be edited or a broken rule; 429 too many writes; 503 edits
+are off here.
 
-No sign-in yet (pap/staff/actor.py): every write is recorded as the staff console account,
-and the API is off unless STAFF_EDITS_ENABLED (dev server only).
+Every address needs a signed-in staff member (Authorization: Bearer <access token>, see
+pap/accounts/). Reads are open to every staff role; writes need the role in
+pap/staff/permissions.py and a grant covering the record's state. Every write is recorded as
+the signed-in person. STAFF_EDITS_ENABLED still switches the whole API off (503).
 """
 
 from __future__ import annotations
@@ -44,7 +48,10 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from pap.accounts.authentication import StaffJWTAuthentication
+from pap.accounts.permissions import StaffOnly, roles_for
 from pap.api.reports.throttles import ReportRateThrottle
+from pap.staff import permissions as allowed
 from pap.staff import registry as r
 from pap.staff.actor import actor
 from pap.staff.edits import EditError, Editor
@@ -81,7 +88,15 @@ def _checking(request: Request) -> bool:
 
 
 class _StaffView(APIView):
+    authentication_classes = [StaffJWTAuthentication]
+    permission_classes = [StaffOnly]
     throttle_classes = [EditRateThrottle]
+    read_roles: tuple[str, ...] = allowed.READ
+    write_roles: tuple[str, ...] = allowed.EDIT
+
+    def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
+        _alias()  # switched off answers 503 before sign-in is even checked
+        super().initial(request, *args, **kwargs)
 
     def run(self, request: Request, work: Callable[[Editor], Any], *, write: bool) -> Any:
         """Run `work` in one transaction on the write alias; roll back reads and checks."""
@@ -91,7 +106,12 @@ class _StaffView(APIView):
         try:
             with transaction.atomic(using=alias):
                 with connection.cursor() as cursor:
-                    editor = Editor(cursor, connection.connection, actor(request))
+                    editor = Editor(
+                        cursor,
+                        connection.connection,
+                        actor(request),
+                        roles_for(self, request.method) if write else (),
+                    )
                     result = work(editor)
                 if check or not write:
                     transaction.set_rollback(True, using=alias)
@@ -126,7 +146,7 @@ class _StaffView(APIView):
         if origin and ("*" in allowed or origin in allowed):
             response["Access-Control-Allow-Origin"] = "*" if "*" in allowed else origin
             response["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
-            response["Access-Control-Allow-Headers"] = "Content-Type"
+            response["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
             response["Access-Control-Max-Age"] = "600"
             if "*" not in allowed:
                 response["Vary"] = "Origin"
@@ -545,6 +565,8 @@ class BoundariesView(_FileView):
 
 
 class VerifyView(_StaffView):
+    write_roles = allowed.VERIFY
+
     def post(self, request: Request, ref: str) -> Response:
         from pap.staff import verify
 

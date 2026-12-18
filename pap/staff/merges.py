@@ -58,6 +58,7 @@ def _person(editor: Editor, ref: Any, what: str) -> tuple[UUID, str, str]:
         raise EditError(404, "not_found", f"No record has the ID {ref!r}.")
     if row[2] != "person":
         raise bad(f"{row[1]!r} is a {row[2]}, not a person")
+    editor.allow(row[3])  # a merge writes on both people: both must be in scope
     return UUID(str(row[0])), row[1], row[3]
 
 
@@ -201,6 +202,11 @@ def reverse(editor: Editor, merge_id: str, body: Any) -> dict[str, Any]:
     if row[3]:
         raise EditError(409, "already_reversed", "This merge is reversed already.")
     old, kept = UUID(str(row[1])), UUID(str(row[2]))
+    editor.ledger.cursor.execute(
+        "SELECT state_code FROM entity WHERE id = ANY(%s)", ([str(old), str(kept)],)
+    )
+    for (state,) in editor.ledger.cursor.fetchall():
+        editor.allow(state)
     moved = _family(editor, old)
     editor.ledger.cursor.execute(
         "INSERT INTO merge_log (action_code, from_person_id, into_person_id, reverses_merge_id, "

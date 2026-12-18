@@ -1,6 +1,10 @@
 """Upload a filled v2 collection template (the "PAP xl sheet template v2") from the website.
 
-Two steps, no sign-in (owner decision, 16 Dec 2026):
+Two steps:
+
+Both steps need a signed-in person holding the extractor role (or admin) for the file's
+state (Authorization: Bearer <access token>, see pap/accounts/); a file for another state
+answers 403 out_of_scope.
 
 1. POST /staff/v1/collection-uploads/check    multipart form: `file` (.xlsx)
    Checks the sheet against template v2 and runs the whole load inside a transaction that
@@ -22,7 +26,8 @@ Both steps answer 503 when uploads are not set up on this server (no `importer` 
 login) and 429 after too many uploads from one connection (DEFAULT_THROTTLE_RATES
 "uploads"). Browsers on the origins in PAP_UPLOAD_ALLOWED_ORIGINS may call them (CORS).
 
-Every upload is recorded as the importer service account. This is not part of the public
+The loaded rows are recorded as the importer service account (only the importer writes
+loader claims); the log line names the signed-in person who uploaded. This is not part of the public
 read API: serve it only from a process that has the `importer` database alias. Photos are
 not taken here (use `load_collection --photos`).
 """
@@ -44,9 +49,13 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from pap.accounts.authentication import StaffJWTAuthentication
+from pap.accounts.permissions import StaffOnly
 from pap.api.reports.throttles import ReportRateThrottle
-from pap.ingest.collection.upload import Upload, upload
+from pap.ingest.collection.upload import OutOfScope, Upload, upload
 from pap.ingest.constants import MAX_WORKBOOK_BYTES
+from pap.staff import permissions as allowed
+from pap.staff.actor import actor
 from pap.staff.explain import explain
 from pap.util.constants import NO_STORE
 from pap.util.response import ApiError, bad_request, unavailable
@@ -101,8 +110,16 @@ def _confirmed_sha256(token: str) -> str | None:
 
 
 class _UploadView(APIView):
+    authentication_classes = [StaffJWTAuthentication]
+    permission_classes = [StaffOnly]
     parser_classes = [MultiPartParser]
     throttle_classes = [UploadRateThrottle]
+    read_roles: tuple[str, ...] = allowed.ADMIN_ONLY
+    write_roles: tuple[str, ...] = allowed.UPLOAD
+
+    def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
+        _ready()  # not set up answers 503 before sign-in is even checked
+        super().initial(request, *args, **kwargs)
 
     def run(self, request: Request, *, check: bool) -> tuple[Upload, dict[str, Any]]:
         """Save the sent file to a temporary folder, check (and load) it, explain it."""
@@ -123,11 +140,30 @@ class _UploadView(APIView):
             _check_file(path)
             if not check:
                 self.require_confirmation(request, path)
-            result = upload(path, check=check, using=alias)
+            person = actor(request)
+            try:
+                result = upload(
+                    path,
+                    check=check,
+                    using=alias,
+                    allow_state=lambda state: person.covers(state, self.write_roles),
+                )
+            except OutOfScope as exc:
+                raise ApiError(
+                    403,
+                    "out_of_scope",
+                    f"Your role does not cover state {exc.state!r}, which this file is for.",
+                    {"state": exc.state},
+                ) from exc
             report = explain(result, path)
         log.info(
             "collection upload",
-            extra={"sha256": result.found.sha256, "outcome": result.outcome, "check": check},
+            extra={
+                "sha256": result.found.sha256,
+                "outcome": result.outcome,
+                "check": check,
+                "uploaded_by": str(person.id),
+            },
         )
         return result, report
 
@@ -152,7 +188,7 @@ class _UploadView(APIView):
         if origin and ("*" in allowed or origin in allowed):
             response["Access-Control-Allow-Origin"] = "*" if "*" in allowed else origin
             response["Access-Control-Allow-Methods"] = "POST, OPTIONS"
-            response["Access-Control-Allow-Headers"] = "Content-Type"
+            response["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
             response["Access-Control-Max-Age"] = "600"
             if "*" not in allowed:
                 response["Vary"] = "Origin"

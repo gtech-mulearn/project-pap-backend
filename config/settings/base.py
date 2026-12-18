@@ -6,6 +6,7 @@ Environment modules (dev, test, staging, prod) import from here and override.
 from __future__ import annotations
 
 import os
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -48,9 +49,15 @@ PAP_APPS = [
     "pap.db",
     "pap.ingest",
     "pap.api",
+    "pap.accounts",
 ]
 
 INSTALLED_APPS = [
+    # Only because djangorestframework-simplejwt and Django's password tools import their
+    # models. Their tables are never created or read (migrations are off; staff accounts
+    # live in "user" and user_credential, see pap/accounts/).
+    "django.contrib.contenttypes",
+    "django.contrib.auth",
     "rest_framework",
     *PAP_APPS,
 ]
@@ -133,6 +140,64 @@ STAFF_ALLOWED_ORIGINS = env_list("PAP_STAFF_ALLOWED_ORIGINS", ",".join(UPLOAD_AL
 MEDIA_DIR = env("PAP_MEDIA_DIR", "")
 ARCHIVE_DIR = env("PAP_ARCHIVE_DIR", "")
 
+# ------------------------------------------------------------------ staff sign-in
+# Staff sign in with a password and get short-lived JSON Web Tokens (pap/accounts/). No
+# sign-up: the database manager runs `manage.py create_admin` once; admins add everyone else.
+# Sign-in reads and writes "user", user_credential, user_session and auth_event through
+# this database alias (the public login pap_read cannot read them). Missing alias or an
+# empty PAP_JWT_SIGNING_KEY: every staff address answers 503.
+AUTH_DATABASE = env("PAP_AUTH_DATABASE", STAFF_EDIT_DATABASE)
+# At least 32 characters, different from DJANGO_SECRET_KEY. Changing it signs everyone out.
+JWT_SIGNING_KEY = env("PAP_JWT_SIGNING_KEY", "")
+# Fernet key (base64, 32 bytes) that encrypts authenticator-app secrets in user_credential.
+# Changing it voids every enrolment (admins then reset 2FA). Empty: 2FA cannot be set up,
+# so roles that need 2FA (admin, editor) cannot get past sign-in.
+MFA_KEY = env("PAP_MFA_KEY", "")
+# The refresh token travels only in an httpOnly cookie limited to /staff/v1/auth/.
+AUTH_COOKIE_SECURE = env_bool("PAP_AUTH_COOKIE_SECURE", True)
+AUTH_COOKIE_SAMESITE = env("PAP_AUTH_COOKIE_SAMESITE", "Strict")
+# Browsers on these origins may sign in and refresh (the cookie is sent with credentials,
+# so "*" is never honoured here: list each console origin).
+AUTH_ALLOWED_ORIGINS = [
+    o for o in env_list("PAP_AUTH_ALLOWED_ORIGINS", ",".join(STAFF_ALLOWED_ORIGINS)) if o != "*"
+]
+ACCESS_TOKEN_MINUTES = int(env("PAP_ACCESS_TOKEN_MINUTES", "10"))
+SESSION_HOURS = int(env("PAP_SESSION_HOURS", "12"))
+
+SIMPLE_JWT = {
+    "ALGORITHM": "HS256",
+    # A placeholder keeps simplejwt importable when the key is unset; pap/accounts refuses
+    # to sign or accept any token until PAP_JWT_SIGNING_KEY is set.
+    "SIGNING_KEY": JWT_SIGNING_KEY or "unset-sign-in-is-off",
+    "ISSUER": "pap-staff",
+    "AUDIENCE": "pap-staff",
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=ACCESS_TOKEN_MINUTES),
+    "REFRESH_TOKEN_LIFETIME": timedelta(hours=SESSION_HOURS),
+    "AUTH_HEADER_TYPES": ("Bearer",),
+    "USER_ID_FIELD": "id",
+    "USER_ID_CLAIM": "user_id",
+    "UPDATE_LAST_LOGIN": False,
+    "LEEWAY": 0,
+}
+
+# Argon2id first; Django re-hashes an older format at the next sign-in.
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.Argon2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+]
+AUTH_PASSWORD_VALIDATORS = [
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+        "OPTIONS": {"user_attributes": ("username", "display_name")},
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+        "OPTIONS": {"min_length": 12},
+    },
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
 
 class DisableMigrations(dict[str, None]):
     """Answer `None` (no migrations module) for every app label."""
@@ -170,6 +235,9 @@ REST_FRAMEWORK = {
         "reports": "10/hour",
         "uploads": "60/hour",
         "staff_edits": "600/hour",
+        # Sign-in steps (password, 2FA code) per connection and per account name.
+        "sign_in": "10/minute",
+        "sign_in_account": "20/hour",
     },
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }

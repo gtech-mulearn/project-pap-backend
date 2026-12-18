@@ -14,6 +14,7 @@ from django.db import connection
 from django.test import Client, override_settings
 
 from pap.api.tests import pages
+from pap.staff.tests.conftest import ADMIN
 from pap.staff.tests.test_edits import ON, REASON, send, url
 from pap.staff.tests.test_new_places import add
 
@@ -69,10 +70,10 @@ def test_add_and_relabel_a_topic(client: Client, loaded: None) -> None:
     )
     assert relabel.status_code == 200, relabel.json()
     row = one(
-        "SELECT t.label ->> 'en', t.label ->> 'ml', u.service_key FROM topic t "
+        "SELECT t.label ->> 'en', t.label ->> 'ml', u.username FROM topic t "
         "JOIN \"user\" u ON u.id = t.updated_by WHERE t.code = 'coastal_safety'"
     )
-    assert row == ("Coastal safety", "തീരസുരക്ഷ", "staff_console")
+    assert row == ("Coastal safety", "തീരസുരക്ഷ", ADMIN)  # the signed-in person
     missing = send(client, "patch", "/staff/v1/topics/nothing", {"label": {}, "reason": REASON})
     assert missing.status_code == 404
     listed = client.get("/staff/v1/topics").json()["data"]["topics"]

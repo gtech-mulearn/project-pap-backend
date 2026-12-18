@@ -209,6 +209,30 @@ $$;
 COMMENT ON FUNCTION public.pap_check_claim_chain() IS 'BEFORE INSERT on claim: routing key, contiguous chain and predecessor hash, same-field supersession.';
 
 --
+-- Name: pap_check_credential_user(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.pap_check_credential_user() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM "user" WHERE id = NEW.user_id AND account_kind_code = 'human'
+    ) THEN
+        RAISE EXCEPTION 'user %: only human accounts sign in with a password', NEW.user_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+--
+-- Name: FUNCTION pap_check_credential_user(); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.pap_check_credential_user() IS 'BEFORE INSERT OR UPDATE OF user_id on user_credential: service accounts never get a password.';
+
+--
 -- Name: pap_check_entity_types(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -552,6 +576,33 @@ $$;
 COMMENT ON FUNCTION public.pap_reject_column_change() IS 'BEFORE UPDATE: refuses changes to the columns named in the trigger arguments.';
 
 --
+-- Name: pap_session_close_only(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.pap_session_close_only() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.revoked_at IS NOT NULL THEN
+        RAISE EXCEPTION 'user_session %: a closed session never reopens', OLD.id
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF (NEW.id, NEW.created_at, NEW.user_id, NEW.expires_at)
+        IS DISTINCT FROM (OLD.id, OLD.created_at, OLD.user_id, OLD.expires_at) THEN
+        RAISE EXCEPTION 'user_session %: only rotation, 2FA and closing may change a session', OLD.id
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+--
+-- Name: FUNCTION pap_session_close_only(); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.pap_session_close_only() IS 'BEFORE UPDATE on user_session: a session may rotate its refresh token, pass 2FA and close once; it never reopens or moves to another account.';
+
+--
 -- Name: pap_uuidv7(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -752,6 +803,26 @@ CREATE TABLE public.affidavit_liability (
 --
 
 COMMENT ON TABLE public.affidavit_liability IS 'One declared liability line in a filing.';
+
+--
+-- Name: auth_event; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.auth_event (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    event_code text NOT NULL,
+    user_id uuid,
+    actor_id uuid,
+    details jsonb,
+    CONSTRAINT auth_event_event_code_check CHECK ((event_code = ANY (ARRAY['sign_in_ok'::text, 'sign_in_failed'::text, 'locked'::text, 'mfa_failed'::text, 'recovery_code_used'::text, 'signed_out'::text, 'refresh_reused'::text, 'password_changed'::text, 'password_reset_by_admin'::text, 'mfa_enrolled'::text, 'mfa_reset_by_admin'::text, 'user_created'::text, 'user_updated'::text, 'user_deactivated'::text, 'user_reactivated'::text, 'role_granted'::text, 'role_revoked'::text])))
+);
+
+--
+-- Name: TABLE auth_event; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.auth_event IS 'Private, append-only. Sign-in and account events. user_id is the account concerned (empty for a sign-in with an unknown name); actor_id is who acted (empty when nobody was signed in). No IP address, browser or email is kept.';
 
 --
 -- Name: boundary; Type: TABLE; Schema: public; Owner: -
@@ -2886,24 +2957,94 @@ CREATE TABLE public."user" (
     last_sign_in_at timestamp with time zone,
     deactivated_at timestamp with time zone,
     email_sha256 text,
+    username text,
     CONSTRAINT user_account_kind_code_check CHECK ((account_kind_code = ANY (ARRAY['human'::text, 'service'::text]))),
     CONSTRAINT user_check1 CHECK ((((account_kind_code = 'service'::text) AND (service_key IS NOT NULL) AND (auth_issuer IS NULL) AND (auth_subject IS NULL)) OR ((account_kind_code = 'human'::text) AND (service_key IS NULL) AND (auth_issuer IS NOT NULL) AND (auth_subject IS NOT NULL)))),
     CONSTRAINT user_email_sha256_check CHECK ((email_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT user_email_sha256_human_check CHECK (((email_sha256 IS NULL) OR (account_kind_code = 'human'::text))),
-    CONSTRAINT user_service_key_check CHECK ((service_key ~ '^[a-z][a-z0-9_]*$'::text))
+    CONSTRAINT user_service_key_check CHECK ((service_key ~ '^[a-z][a-z0-9_]*$'::text)),
+    CONSTRAINT user_username_check CHECK ((username ~ '^[a-z][a-z0-9._-]{2,31}$'::text)),
+    CONSTRAINT user_username_human_check CHECK (((username IS NULL) OR (account_kind_code = 'human'::text)))
 );
 
 --
 -- Name: TABLE "user"; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public."user" IS 'Private. One person or service account that signs in to the backend or writes rows. No email (only email_sha256, a one-way hash), phone or password.';
+COMMENT ON TABLE public."user" IS 'Private. One person or service account that signs in to the backend or writes rows. No email (only email_sha256, a one-way hash) and no phone. Passwords live in user_credential.';
 
 --
 -- Name: COLUMN "user".email_sha256; Type: COMMENT; Schema: public; Owner: -
 --
 
 COMMENT ON COLUMN public."user".email_sha256 IS 'Lower-case hex SHA-256 of the trimmed, lower-cased sign-in email (never the email). Matches "Verified by" in the collection sheet to a checker. Human accounts only.';
+
+--
+-- Name: COLUMN "user".username; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public."user".username IS 'Sign-in name, lower case (3 to 32 of a-z 0-9 . _ -, starting with a letter). Human accounts only. Never shown publicly.';
+
+--
+-- Name: user_credential; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.user_credential (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    user_id uuid NOT NULL,
+    password_hash text NOT NULL,
+    password_changed_at timestamp with time zone DEFAULT now() NOT NULL,
+    must_change_password boolean DEFAULT true NOT NULL,
+    failed_attempts integer DEFAULT 0 NOT NULL,
+    locked_until timestamp with time zone,
+    totp_secret_enc text,
+    totp_confirmed_at timestamp with time zone,
+    totp_last_step bigint,
+    recovery_code_hashes text[] DEFAULT '{}'::text[] NOT NULL,
+    CONSTRAINT user_credential_failed_attempts_check CHECK ((failed_attempts >= 0)),
+    CONSTRAINT user_credential_password_hash_check CHECK ((password_hash ~ '^[a-z0-9_]+\$'::text)),
+    CONSTRAINT user_credential_totp_check CHECK (((totp_confirmed_at IS NULL) OR (totp_secret_enc IS NOT NULL)))
+);
+
+--
+-- Name: TABLE user_credential; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.user_credential IS 'Private. Sign-in secrets of one human account: password hash, lock, encrypted TOTP secret, recovery code hashes. Never granted to pap_read.';
+
+--
+-- Name: COLUMN user_credential.password_hash; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.user_credential.password_hash IS 'Django password hasher string (argon2$argon2id$...). Never the password.';
+
+--
+-- Name: COLUMN user_credential.must_change_password; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.user_credential.must_change_password IS 'True after an admin sets the password: the person must choose their own before doing anything else.';
+
+--
+-- Name: COLUMN user_credential.totp_secret_enc; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.user_credential.totp_secret_enc IS 'Authenticator-app secret, encrypted by the application (Fernet, key PAP_MFA_KEY). Set at enrolment; 2FA is on once totp_confirmed_at is set.';
+
+--
+-- Name: COLUMN user_credential.totp_last_step; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.user_credential.totp_last_step IS 'The last 30-second TOTP step accepted: a code is never accepted twice.';
+
+--
+-- Name: COLUMN user_credential.recovery_code_hashes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.user_credential.recovery_code_hashes IS 'SHA-256 hashes of the unused one-time recovery codes. A used code is removed.';
 
 --
 -- Name: user_link_role; Type: TABLE; Schema: public; Owner: -
@@ -2934,6 +3075,31 @@ CREATE TABLE public.user_link_role (
 --
 
 COMMENT ON TABLE public.user_link_role IS 'One date-bounded role for a user, nationally (admin and service roles only), in a state or in one district.';
+
+--
+-- Name: user_session; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.user_session (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    user_id uuid NOT NULL,
+    refresh_jti text NOT NULL,
+    mfa_passed boolean DEFAULT false NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    last_refreshed_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    revoke_reason text,
+    CONSTRAINT user_session_expires_check CHECK ((expires_at > created_at)),
+    CONSTRAINT user_session_revoke_reason_check CHECK ((revoke_reason = ANY (ARRAY['signed_out'::text, 'refresh_reused'::text, 'password_changed'::text, 'password_reset_by_admin'::text, 'mfa_reset_by_admin'::text, 'deactivated'::text, 'signed_out_everywhere'::text]))),
+    CONSTRAINT user_session_revoked_check CHECK (((revoked_at IS NULL) = (revoke_reason IS NULL)))
+);
+
+--
+-- Name: TABLE user_session; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.user_session IS 'Private. One staff sign-in. Access tokens name it (sid) and are refused once it is revoked or expired. refresh_jti is the only refresh token that may be used next.';
 
 --
 -- Name: vocabulary_term; Type: TABLE; Schema: public; Owner: -
@@ -3162,6 +3328,13 @@ ALTER TABLE ONLY public.affidavit_liability
 
 ALTER TABLE ONLY public.affidavit
     ADD CONSTRAINT affidavit_pkey PRIMARY KEY (id);
+
+--
+-- Name: auth_event auth_event_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_event
+    ADD CONSTRAINT auth_event_pkey PRIMARY KEY (id);
 
 --
 -- Name: boundary boundary_key; Type: CONSTRAINT; Schema: public; Owner: -
@@ -4200,6 +4373,20 @@ ALTER TABLE ONLY public.topic
     ADD CONSTRAINT topic_pkey PRIMARY KEY (id);
 
 --
+-- Name: user_credential user_credential_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_credential
+    ADD CONSTRAINT user_credential_pkey PRIMARY KEY (id);
+
+--
+-- Name: user_credential user_credential_user_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_credential
+    ADD CONSTRAINT user_credential_user_id_key UNIQUE (user_id);
+
+--
 -- Name: user user_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4226,6 +4413,20 @@ ALTER TABLE ONLY public."user"
 
 ALTER TABLE ONLY public."user"
     ADD CONSTRAINT user_service_key_key UNIQUE (service_key);
+
+--
+-- Name: user_session user_session_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_session
+    ADD CONSTRAINT user_session_pkey PRIMARY KEY (id);
+
+--
+-- Name: user user_username_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public."user"
+    ADD CONSTRAINT user_username_key UNIQUE (username);
 
 --
 -- Name: vocabulary_term vocabulary_term_key; Type: CONSTRAINT; Schema: public; Owner: -
@@ -4325,6 +4526,18 @@ CREATE INDEX affidavit_current_public_id_idx ON ONLY public.affidavit_current US
 --
 
 CREATE INDEX affidavit_current_source_record_id_idx ON ONLY public.affidavit_current USING btree (source_record_id);
+
+--
+-- Name: auth_event_actor_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX auth_event_actor_id_idx ON public.auth_event USING btree (actor_id);
+
+--
+-- Name: auth_event_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX auth_event_user_id_idx ON public.auth_event USING btree (user_id, created_at);
 
 --
 -- Name: boundary_geometry_idx; Type: INDEX; Schema: public; Owner: -
@@ -5077,6 +5290,12 @@ CREATE INDEX user_link_role_role_id_idx ON public.user_link_role USING btree (ro
 CREATE INDEX user_link_role_user_id_idx ON public.user_link_role USING btree (user_id);
 
 --
+-- Name: user_session_user_id_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX user_session_user_id_open_idx ON public.user_session USING btree (user_id) WHERE (revoked_at IS NULL);
+
+--
 -- Name: work_current_department_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -5231,6 +5450,12 @@ CREATE TRIGGER affidavit_liability_own_entity BEFORE INSERT OR UPDATE ON public.
 --
 
 CREATE TRIGGER affidavit_own_entity BEFORE INSERT OR UPDATE ON public.affidavit FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('affidavit', 'state_code');
+
+--
+-- Name: auth_event auth_event_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER auth_event_append_only BEFORE DELETE OR UPDATE ON public.auth_event FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
 
 --
 -- Name: boundary boundary_audit; Type: TRIGGER; Schema: public; Owner: -
@@ -6313,6 +6538,18 @@ CREATE TRIGGER topic_organisation_entity_types BEFORE INSERT OR UPDATE ON public
 CREATE TRIGGER user_audit BEFORE UPDATE ON public."user" FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
 
 --
+-- Name: user_credential user_credential_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER user_credential_audit BEFORE UPDATE ON public.user_credential FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: user_credential user_credential_human; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER user_credential_human BEFORE INSERT OR UPDATE OF user_id ON public.user_credential FOR EACH ROW EXECUTE FUNCTION public.pap_check_credential_user();
+
+--
 -- Name: user user_kind_recheck; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -6335,6 +6572,18 @@ CREATE TRIGGER user_link_role_entity_types BEFORE INSERT OR UPDATE ON public.use
 --
 
 CREATE TRIGGER user_link_role_kind BEFORE INSERT OR UPDATE ON public.user_link_role FOR EACH ROW EXECUTE FUNCTION public.pap_check_user_role();
+
+--
+-- Name: user_session user_session_close_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER user_session_close_only BEFORE UPDATE ON public.user_session FOR EACH ROW EXECUTE FUNCTION public.pap_session_close_only();
+
+--
+-- Name: user_session user_session_no_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER user_session_no_delete BEFORE DELETE ON public.user_session FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
 
 --
 -- Name: vocabulary_term vocabulary_term_audit; Type: TRIGGER; Schema: public; Owner: -
@@ -6652,6 +6901,20 @@ ALTER TABLE ONLY public.affidavit
 
 ALTER TABLE ONLY public.affidavit
     ADD CONSTRAINT affidavit_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: auth_event auth_event_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_event
+    ADD CONSTRAINT auth_event_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public."user"(id);
+
+--
+-- Name: auth_event auth_event_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_event
+    ADD CONSTRAINT auth_event_user_id_fkey FOREIGN KEY (user_id) REFERENCES public."user"(id);
 
 --
 -- Name: boundary boundary_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -9342,6 +9605,27 @@ ALTER TABLE ONLY public."user"
     ADD CONSTRAINT user_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
 
 --
+-- Name: user_credential user_credential_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_credential
+    ADD CONSTRAINT user_credential_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: user_credential user_credential_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_credential
+    ADD CONSTRAINT user_credential_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: user_credential user_credential_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_credential
+    ADD CONSTRAINT user_credential_user_id_fkey FOREIGN KEY (user_id) REFERENCES public."user"(id);
+
+--
 -- Name: user_link_role user_link_role_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9389,6 +9673,13 @@ ALTER TABLE ONLY public.user_link_role
 
 ALTER TABLE ONLY public.user_link_role
     ADD CONSTRAINT user_link_role_user_id_fkey FOREIGN KEY (user_id) REFERENCES public."user"(id);
+
+--
+-- Name: user_session user_session_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_session
+    ADD CONSTRAINT user_session_user_id_fkey FOREIGN KEY (user_id) REFERENCES public."user"(id);
 
 --
 -- Name: user user_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -10101,3 +10392,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0016', 'rev
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0017', 'page_read_grants', '69bff4efe31d1156efd211d32e62dcfefcbaa54f6248dbd965273b467dd216ed');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0018', 'staff_email_hash', '8203b7b17e59b999fe0b3606df8d6d3ee0665d051f6a6e774381fad6ebf7df25');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0019', 'external_id_retire', '0789b1cb79149af5a4851c6ba2c1c31596c36b0a8c58e59c8a50b9cf9e7391bd');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0020', 'staff_sign_in', '22f907615094b3debb48ec0f6b3780f5dad9f295566d44b91bb46df17a8957c4');
