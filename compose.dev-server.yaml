@@ -38,8 +38,8 @@ services:
       PAP_INTERIM_VERIFIED_NOTE: ${PAP_INTERIM_VERIFIED_NOTE:-}
       # Public media site for portraits (empty = no portrait links in the API).
       PAP_MEDIA_BASE_URL: ${PAP_MEDIA_BASE_URL:-}
-      # Staff API /staff/v1/ (no sign-in yet, owner decision 16 Dec 2026). Off (503) unless
-      # PAP_STAFF_EDITS_ENABLED is true. Writes need POSTGRES_IMPORTER_USER/PASSWORD; on the
+      # Staff API /staff/v1/ (staff sign-in with JSON Web Tokens, pap/accounts/). Off (503)
+      # unless PAP_STAFF_EDITS_ENABLED is true. Writes need POSTGRES_IMPORTER_USER/PASSWORD; on the
       # dev server this is pap_admin (owner decision 18 Dec 2026, dev only: staging and
       # production run staff writes in a separate process with a least-privilege login).
       PAP_STAFF_EDITS_ENABLED: ${PAP_STAFF_EDITS_ENABLED:-false}
@@ -47,6 +47,13 @@ services:
       POSTGRES_IMPORTER_PASSWORD:
       PAP_STAFF_ALLOWED_ORIGINS: ${PAP_STAFF_ALLOWED_ORIGINS:-*}
       PAP_UPLOAD_ALLOWED_ORIGINS: ${PAP_UPLOAD_ALLOWED_ORIGINS:-*}
+      # Staff sign-in: every /staff/v1/ address answers 503 until PAP_JWT_SIGNING_KEY is set
+      # (32+ random characters). PAP_MFA_KEY (Fernet) is needed for admins and editors (2FA).
+      # Browser sign-in only from PAP_AUTH_ALLOWED_ORIGINS (the console's origins; "*" ignored).
+      PAP_JWT_SIGNING_KEY:
+      PAP_MFA_KEY:
+      PAP_AUTH_ALLOWED_ORIGINS: ${PAP_AUTH_ALLOWED_ORIGINS:-}
+      PAP_AUTH_COOKIE_SAMESITE: ${PAP_AUTH_COOKIE_SAMESITE:-Strict}
       # Uploaded files, stored once under their SHA-256 (pap/staff/storage.py). Media is
       # public (served read-only by the pap-media site); the archive is private.
       PAP_MEDIA_DIR: /data/media

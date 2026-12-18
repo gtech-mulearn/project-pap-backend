@@ -1,4 +1,4 @@
-"""Upload of the v2 template from the website: check, confirm, upload. No sign-in."""
+"""Upload of the v2 template from the website: check, confirm, upload (extractor or admin)."""
 
 from __future__ import annotations
 
@@ -44,7 +44,8 @@ def test_off_until_set_up(client: Client, workbook: Path) -> None:
 
 
 @override_settings(**READY)
-def test_no_sign_in_needed_and_post_only(client: Client, workbook: Path) -> None:
+def test_sign_in_needed_and_post_only(client: Client, workbook: Path) -> None:
+    assert _post(Client(), CHECK, workbook).status_code == 401
     assert _post(client, CHECK, workbook).status_code == 200
     assert client.get(CHECK).status_code == 405
     assert client.get(UPLOAD).status_code == 405

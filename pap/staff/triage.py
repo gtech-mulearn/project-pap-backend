@@ -257,6 +257,9 @@ def close_report(editor: Editor, reference: str, body: Any) -> dict[str, Any]:
         raise bad("only a corrected report names a claim")
     if target is None:
         raise bad("this report names no record: give the record the note goes on in `record_id`")
+    editor.allow(
+        editor.ledger.fetch_required("SELECT state_code FROM entity WHERE id = %s", (target,))[0]
+    )
     event_id, event_state = None, None
     if event is not None:
         found = editor.ledger.fetch_required(

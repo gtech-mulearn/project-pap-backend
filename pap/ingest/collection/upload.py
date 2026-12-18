@@ -15,6 +15,7 @@ change. A bug in the loader raises and undoes everything (nothing partial is kep
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,14 @@ from pap.ingest.collection.importer import CollectionImporter
 from pap.ingest.collection.reader import Collection, read_collection
 from pap.ingest.ledger import Ledger
 from pap.ingest.photos import PhotoFile
+
+
+class OutOfScope(Exception):
+    """The file is for a state the uploading person may not load (nothing was written)."""
+
+    def __init__(self, state: str) -> None:
+        super().__init__(state)
+        self.state = state
 
 
 class _Rollback(Exception):
@@ -86,8 +95,12 @@ def upload(
     photo_files: dict[str, PhotoFile] | None = None,
     media_dir: Path | None = None,
     using: str = DEFAULT_DB_ALIAS,
+    allow_state: Callable[[str], bool] | None = None,
 ) -> Upload:
-    """Check and load one file through the database connection `using`."""
+    """Check and load one file through the database connection `using`.
+
+    `allow_state` (the website upload) says whether the uploading person may load the file's
+    state; when it says no, OutOfScope is raised before anything is written."""
     photo_files = photo_files or {}
     found = read_collection(path)
     result = Upload(found)
@@ -96,6 +109,8 @@ def upload(
         return result
 
     state = found.state_code or ""
+    if allow_state is not None and not allow_state(state):
+        raise OutOfScope(state)
     connection = connections[using]
     try:
         with transaction.atomic(using=using), connection.cursor() as cursor:

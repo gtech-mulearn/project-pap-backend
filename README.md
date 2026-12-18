@@ -37,3 +37,23 @@ docker compose exec -e DJANGO_SETTINGS_MODULE=config.settings.test web pytest
 docker compose exec web ruff check .
 docker compose exec web mypy .
 ```
+
+## Staff sign-in
+
+The staff API under `/staff/v1/` needs a signed-in account. Nobody can sign up. The database manager creates the first admin, and admins create every other account and grant its roles through `/staff/v1/users`. The roles are admin, editor, checker and extractor, and `pap/staff/permissions.py` lists what each one may do. Admin and editor must also use an authenticator app (TOTP).
+
+Before you start the API, set these values in `.env` (see `.env.example`):
+
+- `PAP_JWT_SIGNING_KEY`: at least 32 random characters, different from `DJANGO_SECRET_KEY`. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+- `PAP_MFA_KEY`: the key that encrypts the authenticator secrets. Generate one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. If you lose it, every person has to set up their authenticator again.
+- `PAP_AUTH_ALLOWED_ORIGINS`: the console's origins, separated by commas. `*` is not accepted.
+
+If a key is missing, every staff address answers 503. To apply sign-in to an existing database, run alter `database/alters/0020_staff_sign_in.sql` first.
+
+Create the first admin. The command asks for the password twice and makes the account a national admin who must change the password at first sign-in.
+
+```sh
+docker compose exec web python manage.py create_admin --username <name> --display-name "<Full name>" --email <address>
+```
+
+The email is stored only as its SHA-256 hash, and people can sign in with it or with the username. The frontend contract is the "Signing in" section of `api-staff-edits-frontend.md` in the workspace.
