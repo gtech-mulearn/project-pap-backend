@@ -93,8 +93,10 @@ class _AuthView(APIView):
     authentication_classes = [StaffJWTAuthentication]
     permission_classes = [StaffOnly]
     methods = "GET, POST, OPTIONS"
-    # Signed-in addresses that stay open while a password change or 2FA setup is owed.
+    # About oneself: open to anyone signed in, even with no role, and while a password
+    # change or 2FA setup is owed.
     allow_pending = True
+    any_role = True
     read_roles: tuple[str, ...] = STAFF_ROLES
     write_roles: tuple[str, ...] = STAFF_ROLES
 

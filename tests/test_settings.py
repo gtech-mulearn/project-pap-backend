@@ -1,4 +1,6 @@
+import pytest
 from django.conf import settings
+from django.db import connection
 
 
 def test_migrations_are_disabled_for_every_app():
@@ -12,13 +14,32 @@ def test_database_is_postgresql():
 
 
 def test_django_builtin_model_apps_are_absent():
-    builtin_apps = {
-        "django.contrib.admin",
-        "django.contrib.auth",
-        "django.contrib.contenttypes",
-        "django.contrib.sessions",
-    }
-    assert builtin_apps.isdisjoint(settings.INSTALLED_APPS)
+    # auth and contenttypes are installed only because djangorestframework-simplejwt
+    # imports their models; staff accounts live in "user" and user_credential.
+    assert {"django.contrib.admin", "django.contrib.sessions"}.isdisjoint(settings.INSTALLED_APPS)
+
+
+DJANGO_TABLES = (
+    "auth_user",
+    "auth_group",
+    "auth_permission",
+    "auth_group_permissions",
+    "auth_user_groups",
+    "auth_user_user_permissions",
+    "django_content_type",
+    "django_migrations",
+    "django_session",
+    "django_admin_log",
+)
+
+
+@pytest.mark.django_db
+def test_django_auth_tables_are_never_created():
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT tablename FROM pg_tables WHERE tablename = ANY(%s)", [list(DJANGO_TABLES)]
+        )
+        assert cursor.fetchall() == []
 
 
 def test_public_api_uses_json_without_django_auth():

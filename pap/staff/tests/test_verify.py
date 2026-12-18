@@ -15,6 +15,7 @@ from django.db import connection
 from django.test import Client, override_settings
 
 from pap.api.tests import pages
+from pap.staff.tests.conftest import ADMIN
 from pap.staff.tests.test_edits import ON, REASON, bare_person, person_id, send, url
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
@@ -34,7 +35,7 @@ def loaded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def events(public_id: str) -> list[tuple[str, str]]:
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT c.field_key, u.service_key FROM claim_event v "
+            "SELECT c.field_key, u.username FROM claim_event v "
             "JOIN claim c ON c.id = v.claim_id JOIN entity e ON e.id = c.entity_id "
             'JOIN "user" u ON u.id = v.created_by '
             "WHERE e.public_id = %s AND v.event_type_code = 'verified' ORDER BY 1",
@@ -71,11 +72,11 @@ def test_verified_drops_the_question_mark(client: Client, loaded: None) -> None:
     assert response.status_code == 200, response.json()
     data = response.json()["data"]
     assert data["verified"] == ["name.en"] and data["already_verified"] == []
-    assert events(pid) == [("name.en", "staff_console")]
+    assert events(pid) == [("name.en", ADMIN)]
     assert public_name(client, pid)["verified"] is True
     again = verify(client, pid, {"fields": ["name.en"]})
     assert again.json()["data"]["already_verified"] == ["name.en"]
-    assert events(pid) == [("name.en", "staff_console")]
+    assert events(pid) == [("name.en", ADMIN)]
 
     # Every value shown, when no field is named; the reason defaults.
     everything = verify(client, pid)

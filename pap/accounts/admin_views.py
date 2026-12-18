@@ -30,6 +30,7 @@ from pap.accounts.views import _AuthView
 class _AdminView(_AuthView):
     methods = "GET, POST, PATCH, DELETE, OPTIONS"
     allow_pending = False
+    any_role = False
     read_roles: tuple[str, ...] = ()  # admin only
     write_roles: tuple[str, ...] = ()
 

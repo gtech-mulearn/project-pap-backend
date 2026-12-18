@@ -16,6 +16,22 @@ def hash_password(raw: str) -> str:
     return str(make_password(raw))
 
 
+class _Person:
+    """What Django's similarity check reads from a user: the names and a `_meta` that labels
+    them (it expects a model, and staff accounts are not Django models)."""
+
+    class _Meta:
+        @staticmethod
+        def get_field(name: str) -> SimpleNamespace:
+            return SimpleNamespace(verbose_name=name.replace("_", " "))
+
+    _meta = _Meta()
+
+    def __init__(self, username: str, display_name: str) -> None:
+        self.username = username
+        self.display_name = display_name
+
+
 @lru_cache(maxsize=1)
 def _dummy_hash() -> str:
     """A real hash of nothing anyone knows, so an unknown name costs as much as a wrong
@@ -52,10 +68,7 @@ def problems(raw: object, username: str, display_name: str) -> list[str]:
     if raw != raw.strip():
         return ["the password starts or ends with a space"]
     try:
-        validate_password(
-            raw,
-            user=SimpleNamespace(username=username, display_name=display_name),  # type: ignore[arg-type]
-        )
+        validate_password(raw, user=_Person(username, display_name))  # type: ignore[arg-type]
     except ValidationError as exc:
         return [str(m) for m in exc.messages]
     return []

@@ -6,6 +6,8 @@ A view names its roles per kind of request:
 Admin passes everywhere. CORS preflights (OPTIONS) pass without a token: browsers never
 send one with them. A person who still owes a password change or 2FA setup gets 403 with
 that as the code, except on the addresses that let them do it (`allow_pending = True`).
+Addresses about oneself (me, own password, own 2FA) set `any_role = True`: open to anyone
+signed in, even with no role left.
 Record-level state scope is checked where the record is known (pap/staff/edits.py).
 """
 
@@ -37,6 +39,8 @@ class StaffOnly(BasePermission):  # type: ignore[misc]
         pending = user.pending
         if pending and not getattr(view, "allow_pending", False):
             raise ApiError(403, pending[0], PENDING_MESSAGES[pending[0]])
+        if getattr(view, "any_role", False):
+            return True  # about oneself: open to anyone signed in, with or without roles
         roles = roles_for(view, request.method)
         if not user.has_role(roles):
             needed = ", ".join(roles) if roles else "admin"
