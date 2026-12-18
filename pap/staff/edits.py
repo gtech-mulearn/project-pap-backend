@@ -30,6 +30,7 @@ from uuid import UUID
 
 from django.utils import timezone
 
+from pap.accounts.principal import StaffPrincipal
 from pap.ingest import text
 from pap.ingest.ledger import Ledger, SourceRow
 from pap.ingest.projector import Projector, Shown, as_date, is_withdrawn, shown_claims
@@ -136,14 +137,30 @@ def parse_request(body: Any, allowed: set[str] = BODY_KEYS) -> Request:
 
 
 class Editor:
-    """Edits within one transaction, recorded as the acting staff account."""
+    """Edits within one transaction, recorded as the acting staff account.
 
-    def __init__(self, cursor: Any, raw_connection: Any, actor: str = STAFF_CONSOLE) -> None:
+    `actor` is the signed-in person (or, in scripts and tests, a service key). `roles` are
+    the roles that allow this request's writes: a person may write only records of a state
+    one of those grants covers (`allow`). Reads pass no roles and are not limited.
+    """
+
+    def __init__(
+        self,
+        cursor: Any,
+        raw_connection: Any,
+        actor: str | StaffPrincipal = STAFF_CONSOLE,
+        roles: tuple[str, ...] = (),
+    ) -> None:
         self.ledger = Ledger(cursor, raw_connection)
         # The source of the record being created (an evidence link's ID names its document).
         self.creating_source: SourceRow | None = None
+        self.principal = actor if isinstance(actor, StaffPrincipal) else None
+        self.roles = roles
         try:
-            self.ledger.act_as(actor)
+            if isinstance(actor, StaffPrincipal):
+                self.ledger.act_as_user(actor.id)
+            else:
+                self.ledger.act_as(actor)
         except RuntimeError as exc:
             raise EditError(503, "not_set_up", f"Edits are not set up here: {exc}.") from exc
         self.projector = Projector(self.ledger)
@@ -176,8 +193,23 @@ class Editor:
             )
         return Record(UUID(str(row[0])), row[1], kind, row[3], redirected_from)
 
+    def allow(self, state: str) -> None:
+        """Refuse a write on a state the signed-in person's grants for this action do not
+        cover (403 out_of_scope). Service accounts and reads are not limited here."""
+        if self.principal is None or not self.roles:
+            return
+        if not self.principal.covers(state, self.roles):
+            raise EditError(
+                403,
+                "out_of_scope",
+                f"Your role does not cover records of state {state!r}.",
+                {"state": state, "roles": list(self.roles)},
+            )
+
     def lock(self, record: Record) -> None:
-        """One edit of a record at a time (held until the transaction ends)."""
+        """One edit of a record at a time (held until the transaction ends). Every write on
+        an existing record takes this lock first, so the state scope is checked here."""
+        self.allow(record.state)
         self.ledger.cursor.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(record.entity_id),)
         )
@@ -334,6 +366,7 @@ class Editor:
             or self.ledger.fetchone("SELECT 1 FROM state WHERE state_code = %s", (state,)) is None
         ):
             raise bad(f"`state` {state!r} is not a known state code")
+        self.allow(state)
         request = parse_request({k: v for k, v in body.items() if k not in ("force_new", "state")})
         self_citing = bool(kind.extra.get("cites_itself"))  # a new source is its own document
         if self_citing and request.source:
@@ -1001,6 +1034,7 @@ class Editor:
 
     def source(self, state: str, given: dict[str, Any]) -> SourceRow:
         """The source a request names: an existing source record, or a new web link."""
+        self.allow(state)  # every write that cites a source writes into `state`
         kind = given.get("kind", "official_document")
         if kind not in SOURCE_KINDS:
             raise bad(f"`source.kind` is one of: {', '.join(SOURCE_KINDS)}")
