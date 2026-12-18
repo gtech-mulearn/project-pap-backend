@@ -49,7 +49,7 @@ def _failed() -> ApiError:
 _ACCOUNT = (
     "SELECT u.id, u.is_active, c.password_hash, c.failed_attempts, "
     "c.locked_until IS NOT NULL AND c.locked_until > now(), c.totp_confirmed_at IS NOT NULL, "
-    "c.totp_secret_enc, c.totp_last_step, c.recovery_code_hashes "
+    "c.totp_secret_enc, c.totp_last_step, c.recovery_code_hashes, c.password_changed_at "
     'FROM "user" u JOIN user_credential c ON c.user_id = u.id '
     "WHERE u.account_kind_code = 'human' AND "
 )
@@ -66,6 +66,7 @@ class _Account:
     secret_enc: str | None
     last_step: int | None
     recovery: list[str]
+    password_changed: str
 
 
 def _account(cur: Any, where: str, value: str) -> _Account | None:
@@ -83,6 +84,7 @@ def _account(cur: Any, where: str, value: str) -> _Account | None:
         row[6],
         row[7],
         list(row[8] or []),
+        row[9].isoformat() if row[9] else "",
     )
 
 
@@ -157,7 +159,13 @@ def sign_in(login: object, password: object) -> SignIn:
                     )
                 if account.mfa_enrolled:
                     # The failure count is NOT reset here: wrong codes keep counting.
-                    note = {"u": str(account.id), "n": secrets.token_hex(8)}
+                    # Tied to this password: a change or an admin reset in the next
+                    # five minutes voids the step.
+                    note = {
+                        "u": str(account.id),
+                        "p": account.password_changed,
+                        "n": secrets.token_hex(8),
+                    }
                     result = SignIn(mfa_token=signing.dumps(note, salt=MFA_STEP_SALT))
                 else:
                     result = _signed_in(cur, account, mfa_passed=False)
@@ -173,6 +181,7 @@ def sign_in_mfa(mfa_token: object, code: object) -> SignIn:
     try:
         note = signing.loads(mfa_token, salt=MFA_STEP_SALT, max_age=MFA_STEP_SECONDS)
         user_id = UUID(str(note["u"]))
+        password_seen = str(note["p"])
     except (signing.BadSignature, KeyError, TypeError, ValueError) as exc:
         raise ApiError(
             401, "mfa_step_expired", "This step has expired. Sign in with your password again."
@@ -181,7 +190,13 @@ def sign_in_mfa(mfa_token: object, code: object) -> SignIn:
     error = _failed()
     with db.cursor(acting=user_id) as cur:
         account = _account(cur, "u.id = %s", str(user_id))
-        if account is None or not account.active or account.locked or not account.mfa_enrolled:
+        if (
+            account is None
+            or not account.active
+            or account.locked
+            or not account.mfa_enrolled
+            or account.password_changed != password_seen
+        ):
             db.event(cur, "mfa_failed", user_id, details={"reason": "not_allowed"})
         else:
             secret = mfa.decrypt(account.secret_enc) if account.secret_enc else None

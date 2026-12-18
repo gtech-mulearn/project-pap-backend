@@ -24,7 +24,8 @@ COPY config ./config
 COPY pap ./pap
 COPY manage.py ./
 
-RUN useradd --system --uid 10001 --home-dir /app pap
+RUN useradd --system --uid 10001 --home-dir /app pap \
+    && install -d -o pap -g pap -m 700 /var/cache/pap
 USER pap
 
 EXPOSE 8000

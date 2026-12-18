@@ -318,6 +318,22 @@ def test_deactivated_between_the_steps(client: Client) -> None:
     assert answer.status_code == 401
 
 
+def test_password_changed_between_the_steps(client: Client) -> None:
+    secret = pyotp.random_base32()
+    user = make_user("mini.k", (("editor", "kl"),), totp_secret=secret)
+    token = _password_step(client, "mini.k")
+    # An admin reset (or the person's own change) in the next five minutes.
+    one(
+        "UPDATE user_credential "
+        "SET password_changed_at = password_changed_at + interval '1 second' "
+        "WHERE user_id = %s RETURNING user_id",
+        (str(user),),
+    )
+    answer = post(client, MFA, {"mfa_token": token, "code": pyotp.TOTP(secret).now()})
+    assert answer.status_code == 401
+    assert one("SELECT count(*) FROM user_session WHERE user_id = %s", (str(user),))[0] == 0
+
+
 def test_email_is_matched_by_hash_only(client: Client) -> None:
     user = make_user("nila.k", (("checker", "kl"),), email="nila@example.org")
     row = one('SELECT row_to_json(u)::text FROM "user" u WHERE id = %s', (str(user),))[0]
