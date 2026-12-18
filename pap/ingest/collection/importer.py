@@ -2148,7 +2148,7 @@ class CollectionImporter:
             if work is None:
                 found = self.ledger.fetchone(
                     "SELECT entity_id FROM external_id WHERE state_code = %s AND system_code = "
-                    "'work_order_reference' AND external_key = %s",
+                    "'work_order_reference' AND external_key = %s AND retired_at IS NULL",
                     (self.state, str(row.get("project"))),
                 )
                 work = (

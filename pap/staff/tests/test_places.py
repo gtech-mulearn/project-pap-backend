@@ -250,8 +250,8 @@ def test_the_keys_inside_a_place_id_cannot_be_edited(client: Client, loaded: Non
         (AC77, "delimitation_year"),
     ):
         response = edit(client, public_id, {field: 5})
-        assert response.status_code == 400, (field, response.content)
-        assert response.json()["error"]["code"] == "unknown_field"
+        assert response.status_code == 422, (field, response.content)
+        assert response.json()["error"]["code"] == "part_of_id"
 
 
 @override_settings(**ON)

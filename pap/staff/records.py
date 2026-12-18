@@ -35,9 +35,11 @@ import logging
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import unquote
+from uuid import UUID
 
 from django.conf import settings
 from django.db import DatabaseError, IntegrityError, connections, transaction
+from rest_framework.parsers import MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -205,6 +207,24 @@ class RestoreView(_StaffView):
         return Response(self.run(request, work, write=True))
 
 
+class ObservationSourcesView(_StaffView):
+    """A field observation's documents: GET lists them, POST adds one."""
+
+    def get(self, request: Request, ref: str) -> Response:
+        return Response(
+            self.run(request, lambda e: e.observation_sources(e.find(_ref(ref))), write=False)
+        )
+
+    def post(self, request: Request, ref: str) -> Response:
+        def work(e: Editor) -> Any:
+            record = e.find(_ref(ref))
+            e.lock(record)
+            return e.add_observation_source(record, request.data)
+
+        result = self.run(request, work, write=True)
+        return Response(result, status=200 if result.get("check") else 201)
+
+
 class FieldView(_StaffView):
     def delete(self, request: Request, ref: str, field_key: str) -> Response:
         def work(e: Editor) -> Any:
@@ -213,3 +233,333 @@ class FieldView(_StaffView):
             return e.clear(record, field_key, request.data)
 
         return Response(self.run(request, work, write=True))
+
+
+class ExternalIdsView(_StaffView):
+    """A record's official IDs (external_id): GET lists live and retired, POST adds one."""
+
+    def get(self, request: Request, ref: str) -> Response:
+        from pap.staff import crosswalk
+
+        def work(e: Editor) -> Any:
+            return crosswalk.listing(e, e.find(_ref(ref)))
+
+        return Response(self.run(request, work, write=False))
+
+    def post(self, request: Request, ref: str) -> Response:
+        from pap.staff import crosswalk
+
+        def work(e: Editor) -> Any:
+            record = e.find(_ref(ref))
+            e.lock(record)
+            return crosswalk.add(e, record, request.data)
+
+        result = self.run(request, work, write=True)
+        return Response(result, status=200 if result.get("check") else 201)
+
+
+class ExternalIdRetireView(_StaffView):
+    def post(self, request: Request, pk: UUID) -> Response:
+        from pap.staff import crosswalk
+
+        return Response(
+            self.run(request, lambda e: crosswalk.retire(e, pk, request.data), write=True)
+        )
+
+
+# ---------------------------------------------------------------- reference rows
+
+
+class TopicsView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import reference
+
+        return Response(self.run(request, reference.topics, write=False))
+
+    def post(self, request: Request) -> Response:
+        from pap.staff import reference
+
+        result = self.run(request, lambda e: reference.add_topic(e, request.data), write=True)
+        return Response(result, status=200 if result.get("check") else 201)
+
+
+class TopicView(_StaffView):
+    def patch(self, request: Request, code: str) -> Response:
+        from pap.staff import reference
+
+        return Response(
+            self.run(request, lambda e: reference.edit_topic(e, code, request.data), write=True)
+        )
+
+
+class TopicLabelsView(_StaffView):
+    def post(self, request: Request, code: str) -> Response:
+        from pap.staff import reference
+
+        result = self.run(
+            request, lambda e: reference.add_topic_label(e, code, request.data), write=True
+        )
+        return Response(result, status=200 if result.get("check") else 201)
+
+
+class TopicLabelView(_StaffView):
+    def delete(self, request: Request, code: str, ref: str) -> Response:
+        from pap.staff import reference
+
+        state = request.query_params.get("state")
+        return Response(
+            self.run(
+                request,
+                lambda e: reference.remove_topic_label(e, code, _ref(ref), state, request.data),
+                write=True,
+            )
+        )
+
+
+class LocalBodyTypesView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import reference
+
+        return Response(self.run(request, reference.local_body_types, write=False))
+
+
+class LocalBodyTypeView(_StaffView):
+    def patch(self, request: Request, code: str) -> Response:
+        from pap.staff import reference
+
+        return Response(
+            self.run(
+                request, lambda e: reference.edit_local_body_type(e, code, request.data), write=True
+            )
+        )
+
+
+class CoverageView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import reference
+
+        place = str(request.query_params.get("place", "")).strip()
+        if not place:
+            raise ApiError(400, "bad_request", "Name the place in `place`.")
+        return Response(self.run(request, lambda e: reference.coverage(e, place), write=False))
+
+    def put(self, request: Request) -> Response:
+        from pap.staff import reference
+
+        return Response(
+            self.run(request, lambda e: reference.set_coverage(e, request.data), write=True)
+        )
+
+
+# ---------------------------------------------------------------- reports and RTI requests
+
+
+class ReportsView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import triage
+
+        state = request.query_params.get("state") or None
+        return Response(self.run(request, lambda e: triage.reports(e, state), write=False))
+
+
+class ReportView(_StaffView):
+    def get(self, request: Request, reference: str) -> Response:
+        from pap.staff import triage
+
+        return Response(self.run(request, lambda e: triage.report(e, reference), write=False))
+
+
+class ReportActionView(_StaffView):
+    """POST reports/{ref}/check | sources | close."""
+
+    def post(self, request: Request, reference: str, action: str) -> Response:
+        from pap.staff import triage
+
+        actions = {
+            "check": triage.check_report,
+            "sources": triage.add_report_source,
+            "close": triage.close_report,
+        }
+        work = actions.get(action)
+        if work is None:
+            raise ApiError(404, "not_found", f"No report action {action!r}.")
+        result = self.run(request, lambda e: work(e, reference, request.data), write=True)
+        return Response(result, status=201 if action == "sources" and not result["check"] else 200)
+
+
+class RtiRequestsView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import triage
+
+        place = request.query_params.get("place") or None
+        return Response(self.run(request, lambda e: triage.rti_requests(e, place), write=False))
+
+    def post(self, request: Request) -> Response:
+        from pap.staff import triage
+
+        result = self.run(request, lambda e: triage.add_rti_request(e, request.data), write=True)
+        return Response(result, status=200 if result.get("check") else 201)
+
+
+class RtiRequestView(_StaffView):
+    def patch(self, request: Request, pk: UUID) -> Response:
+        from pap.staff import triage
+
+        return Response(
+            self.run(
+                request, lambda e: triage.edit_rti_request(e, str(pk), request.data), write=True
+            )
+        )
+
+
+class RtiReplyView(_StaffView):
+    def post(self, request: Request, pk: UUID) -> Response:
+        from pap.staff import triage
+
+        result = self.run(
+            request, lambda e: triage.add_rti_reply(e, str(pk), request.data), write=True
+        )
+        return Response(result, status=200 if result.get("check") else 201)
+
+
+class RtiCloseView(_StaffView):
+    def post(self, request: Request, pk: UUID) -> Response:
+        from pap.staff import triage
+
+        return Response(
+            self.run(
+                request, lambda e: triage.close_rti_request(e, str(pk), request.data), write=True
+            )
+        )
+
+
+# ---------------------------------------------------------------- person merges
+
+
+class MergeQueueView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import merges
+
+        return Response(self.run(request, merges.queue, write=False))
+
+
+class MergeQueueResolveView(_StaffView):
+    def post(self, request: Request, pk: UUID) -> Response:
+        from pap.staff import merges
+
+        return Response(
+            self.run(request, lambda e: merges.resolve(e, str(pk), request.data), write=True)
+        )
+
+
+class MergesView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import merges
+
+        person = request.query_params.get("person") or None
+        return Response(self.run(request, lambda e: merges.merges(e, person), write=False))
+
+    def post(self, request: Request) -> Response:
+        from pap.staff import merges
+
+        result = self.run(request, lambda e: merges.merge(e, request.data), write=True)
+        return Response(result, status=200 if result.get("check") else 201)
+
+
+class MergeReverseView(_StaffView):
+    def post(self, request: Request, pk: UUID) -> Response:
+        from pap.staff import merges
+
+        return Response(
+            self.run(request, lambda e: merges.reverse(e, str(pk), request.data), write=True)
+        )
+
+
+# ---------------------------------------------------------------- files (pap/staff/files.py)
+
+
+class _FileView(_StaffView):
+    parser_classes = [MultiPartParser]
+    limit = 0
+
+    def sent(self, request: Request) -> tuple[Any, dict[str, Any]]:
+        """The uploaded file (refused unread when too large) and the other form fields."""
+        from pap.staff.files import Upload
+
+        sent = request.FILES.get("file")
+        upload = None
+        if sent is not None:
+            if sent.size > self.limit:
+                raise ApiError(
+                    413, "too_large", f"The file is larger than {self.limit // 1024 // 1024} MB."
+                )
+            upload = Upload(sent.name or "", sent.read())
+        form = {key: request.data.get(key) for key in request.data if key != "file"}
+        return upload, form
+
+    def created(self, request: Request, work: Callable[[Editor, str], Any]) -> Response:
+        alias = _alias()
+        result = self.run(request, lambda e: work(e, alias), write=True)
+        status = 200 if result.get("check") or result.get("created") is False else 201
+        return Response(result, status=status)
+
+
+class DocumentsView(_FileView):
+    def post(self, request: Request) -> Response:
+        from pap.staff import files
+
+        self.limit = files.MAX_DOCUMENT_BYTES
+        upload, form = self.sent(request)
+        return self.created(request, lambda e, alias: files.add_document(e, alias, upload, form))
+
+
+class ImagesView(_FileView):
+    def post(self, request: Request, ref: str) -> Response:
+        from pap.ingest.constants import MAX_PHOTO_BYTES
+        from pap.staff import files
+
+        self.limit = MAX_PHOTO_BYTES
+        upload, form = self.sent(request)
+        return self.created(
+            request, lambda e, alias: files.add_image(e, alias, _ref(ref), upload, form)
+        )
+
+
+class BoundariesView(_FileView):
+    def get(self, request: Request, ref: str) -> Response:
+        from pap.staff import files
+
+        return Response(self.run(request, lambda e: files.boundaries(e, _ref(ref)), write=False))
+
+    def post(self, request: Request, ref: str) -> Response:
+        from pap.staff import files
+
+        self.limit = files.MAX_BOUNDARY_BYTES
+        upload, form = self.sent(request)
+        return self.created(
+            request, lambda e, alias: files.add_boundary(e, alias, _ref(ref), upload, form)
+        )
+
+
+# ---------------------------------------------------------------- Verified (pap/staff/verify.py)
+
+
+class VerifyView(_StaffView):
+    def post(self, request: Request, ref: str) -> Response:
+        from pap.staff import verify
+
+        def work(e: Editor) -> Any:
+            record = e.find(_ref(ref))
+            e.lock(record)
+            return verify.verify(e, record, request.data)
+
+        return Response(self.run(request, work, write=True))
+
+
+class UnverifiedView(_StaffView):
+    def get(self, request: Request) -> Response:
+        from pap.staff import verify
+
+        kind = request.query_params.get("kind") or None
+        limit = request.query_params.get("limit")
+        return Response(self.run(request, lambda e: verify.unverified(e, kind, limit), write=False))

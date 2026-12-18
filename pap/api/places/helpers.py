@@ -20,9 +20,21 @@ from uuid import UUID
 
 from django.db.models import QuerySet
 
+from pap.api.common.facts import live, out_of_span_ids
 from pap.db.models import CoverageEntry, LocalBodyDistrict, PlaceCurrent, PlaceOverlap
 from pap.shared.constants import PLACE_DISTRICT, PLACE_LOCAL_BODY
 from pap.util.response import not_found
+
+
+def overlaps() -> QuerySet[PlaceOverlap]:
+    """Live segment mappings (a withdrawn one is no longer used, pap/staff)."""
+    return live(PlaceOverlap.objects.all())
+
+
+def body_districts() -> QuerySet[LocalBodyDistrict]:
+    """District links that hold today: live, started and not ended."""
+    rows = live(LocalBodyDistrict.objects.all())
+    return rows.exclude(id__in=out_of_span_ids(rows.values_list("id", flat=True)))
 
 
 def place_rows() -> QuerySet[PlaceCurrent]:
@@ -55,18 +67,14 @@ def assembly_seat_ids_of(place: PlaceCurrent) -> set[UUID]:
     """
     if place.place_type_code == "ward":
         own = set(
-            PlaceOverlap.objects.filter(place_id=place.entity_id).values_list(
-                "assembly_seat_id", flat=True
-            )
+            overlaps().filter(place_id=place.entity_id).values_list("assembly_seat_id", flat=True)
         )
         if own:
             return own
     body_id = body_id_of(place)
     if body_id is None:
         return set()
-    return set(
-        PlaceOverlap.objects.filter(place_id=body_id).values_list("assembly_seat_id", flat=True)
-    )
+    return set(overlaps().filter(place_id=body_id).values_list("assembly_seat_id", flat=True))
 
 
 def assembly_seats_of(place: PlaceCurrent) -> list[PlaceCurrent]:
@@ -111,9 +119,7 @@ def ancestor_ids(place: PlaceCurrent) -> set[UUID]:
 def district_body_ids(district_id: UUID) -> set[UUID]:
     """The local bodies of a district."""
     return set(
-        LocalBodyDistrict.objects.filter(district_id=district_id).values_list(
-            "local_body_id", flat=True
-        )
+        body_districts().filter(district_id=district_id).values_list("local_body_id", flat=True)
     )
 
 
@@ -122,15 +128,13 @@ def district_of(place: PlaceCurrent) -> PlaceCurrent | None:
     body_id = body_id_of(place)
     if body_id is None:
         return None
-    district_ids = LocalBodyDistrict.objects.filter(local_body_id=body_id).values("district_id")
+    district_ids = body_districts().filter(local_body_id=body_id).values("district_id")
     return PlaceCurrent.objects.filter(entity_id__in=district_ids).order_by("public_id").first()
 
 
 def _district_descendants(scope: PlaceCurrent) -> set[UUID]:
     bodies = district_body_ids(scope.entity_id)
-    seats = set(
-        PlaceOverlap.objects.filter(place_id__in=bodies).values_list("assembly_seat_id", flat=True)
-    )
+    seats = set(overlaps().filter(place_id__in=bodies).values_list("assembly_seat_id", flat=True))
     wards = set(
         PlaceCurrent.objects.filter(local_body_id__in=bodies, place_type_code="ward").values_list(
             "entity_id", flat=True
@@ -157,8 +161,8 @@ def descendant_ids(scope: PlaceCurrent) -> set[UUID]:
         seat_ids = {scope.entity_id}
     types: dict[UUID, str] = {}
     if seat_ids:
-        mapped_ids = PlaceOverlap.objects.filter(assembly_seat_id__in=seat_ids).values_list(
-            "place_id", flat=True
+        mapped_ids = (
+            overlaps().filter(assembly_seat_id__in=seat_ids).values_list("place_id", flat=True)
         )
         types = {
             entity_id: code or ""
@@ -175,9 +179,7 @@ def descendant_ids(scope: PlaceCurrent) -> set[UUID]:
         wards = set(ward_rows.values_list("entity_id", flat=True))
         if seat_ids:
             # Wards with mappings of their own belong only to the segments they name.
-            has_own = set(
-                PlaceOverlap.objects.filter(place_id__in=wards).values_list("place_id", flat=True)
-            )
+            has_own = set(overlaps().filter(place_id__in=wards).values_list("place_id", flat=True))
             wards -= has_own
         ids |= wards
     # Wards mapped to these segments directly (their body may be split between segments).

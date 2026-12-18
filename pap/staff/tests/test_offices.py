@@ -367,7 +367,7 @@ def test_the_term_form_lists_its_fields(client: Client, loaded: None) -> None:
     assert {"party_id", "start_on", "end_on", "end_kind_code", "portfolio.en"} <= set(fields)
     assert fields["party_id"]["literals"] == ["independent"]
     assert fields["person_id"]["create_only"] is True
-    assert kinds["office_term"]["can_create"] is False
+    assert kinds["office_term"]["can_create"] is True  # added through the edit API too
     body = client.get(url(MLA)).json()["data"]
     shown = {f["key"]: f["shown"] for f in body["fields"]}
     assert body["kind"] == "office_term"

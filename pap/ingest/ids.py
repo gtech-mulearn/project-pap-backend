@@ -10,8 +10,11 @@ import hashlib
 
 from pap.shared.constants import (
     PREFIX_AFFIDAVIT,
+    PREFIX_BOUNDARY,
     PREFIX_CANDIDACY,
     PREFIX_CONTEST,
+    PREFIX_COUNCIL_DECISION,
+    PREFIX_COUNCIL_MEETING,
     PREFIX_COUNTRY,
     PREFIX_DISTRICT_LINK,
     PREFIX_ELECTION,
@@ -29,8 +32,10 @@ from pap.shared.constants import (
     PREFIX_ORGANISATION,
     PREFIX_OVERLAP,
     PREFIX_PARTY,
+    PREFIX_PARTY_POSITION,
     PREFIX_PERSON,
     PREFIX_PERSON_LINK,
+    PREFIX_PIN_WARD,
     PREFIX_POST,
     PREFIX_PROMISE,
     PREFIX_PROMISE_PLACE,
@@ -223,3 +228,23 @@ def evidence(promise_public_id: str, evidence_key: str) -> str:
 
 def government_claim(subject_public_id: str, statement_key: str) -> str:
     return f"{PREFIX_GOVERNMENT_CLAIM}{subject_public_id}#{statement_key}"
+
+
+def pin_ward(ward_public_id: str, pin_code: str) -> str:
+    return f"{PREFIX_PIN_WARD}{ward_public_id}#{pin_code}"
+
+
+def party_position(party_public_id: str, person_public_id: str, position_key: str) -> str:
+    return f"{PREFIX_PARTY_POSITION}{party_public_id}#{person_public_id}@{position_key}"
+
+
+def council_meeting(body_public_id: str, meeting_key: str) -> str:
+    return f"{PREFIX_COUNCIL_MEETING}{body_public_id}@{meeting_key}"
+
+
+def council_decision(meeting_public_id: str, decision_key: str) -> str:
+    return f"{PREFIX_COUNCIL_DECISION}{meeting_public_id}#{decision_key}"
+
+
+def boundary(place_public_id: str, version_key: str) -> str:
+    return f"{PREFIX_BOUNDARY}{place_public_id}@{version_key}"

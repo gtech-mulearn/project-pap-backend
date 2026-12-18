@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 from uuid import UUID
@@ -185,6 +185,9 @@ class Editor:
     def claims(self, record: Record) -> dict[str, Shown]:
         return shown_claims(self.ledger, record.entity_id, record.state)
 
+    def is_withdrawn(self, record: Record) -> bool:
+        return record.entity_id in self.withdrawn_among([record.entity_id])
+
     # ------------------------------------------------------------ reading
 
     def describe(self, record: Record) -> dict[str, Any]:
@@ -332,7 +335,10 @@ class Editor:
         ):
             raise bad(f"`state` {state!r} is not a known state code")
         request = parse_request({k: v for k, v in body.items() if k not in ("force_new", "state")})
-        if not request.source:
+        self_citing = bool(kind.extra.get("cites_itself"))  # a new source is its own document
+        if self_citing and request.source:
+            raise bad("a new source cites itself: give its link and details in `values` only")
+        if not request.source and not self_citing:
             raise bad("a new record needs a `source` (the document that records it)")
         values = _as_dict(body.get("values"), "values")
         names = {f.key for f in kind.fields}
@@ -348,10 +354,20 @@ class Editor:
             raise EditError(
                 422, "rule_broken", "The record would break a rule.", {"fields": dict(broken)}
             )
-        source = self.source(state, request.source)
-        self.check_document(kind, set(cleaned), source)
-        self.creating_source = source
+        if self_citing:
+            self.creating_source = None
+        else:
+            source = self.source(state, request.source or {})
+            self.check_document(kind, set(cleaned), source)
+            if kind.extra.get("source_kind"):  # a field observation is ours, whatever it cites
+                source = replace(source, kind=kind.extra["source_kind"])
+            self.creating_source = source
         record = creator(self, kind, cleaned, state, force_new)
+        if self_citing:
+            # The creator stored the source; its own values cite it (rule 1, rule 2).
+            if self.creating_source is None:
+                raise RuntimeError("the source creator did not store the source")
+            source = self.creating_source
         self.lock(record)
         broken = self.record_rules(record, {}, cleaned)
         if broken:
@@ -379,6 +395,20 @@ class Editor:
                 scope_place_id=record.scope,
             )
             written[f.key] = {"value": cleaned[f.key], "claim_id": ref["claim"]}
+        if not written:
+            # A record added with only the keys of its ID (a contest before its figures are
+            # known) still cites the document that records it: a live-state claim (rule 1).
+            self.ledger.correct(
+                record.entity_id,
+                record.state,
+                WITHDRAWN,
+                False,
+                valid_from,
+                source,
+                self._locator(request),
+                request.reason,
+                scope_place_id=record.scope,
+            )
         self.after_change(record)
         return {
             "id": record.public_id,
@@ -651,6 +681,17 @@ class Editor:
                 problems.append(
                     (tightens, "a link-only source stays link-only (its licence was checked)")
                 )
+        dated = record.kind.extra.get("month_in_id")  # an election's poll month is in its ID
+        if dated and after.get(dated) and after.get(dated) != before.get(dated):
+            month = re.search(r"/(\d{4}-\d{2})/", record.public_id)
+            if month and not str(after[dated]).startswith(month.group(1)):
+                problems.append(
+                    (
+                        dated,
+                        f"the poll month {month.group(1)} is part of this election's ID; a poll "
+                        "in another month is another election",
+                    )
+                )
         alias = record.kind.extra.get("external_key")
         if alias:
             key, system, scope_field = alias
@@ -667,7 +708,131 @@ class Editor:
         for key in record.kind.extra.get("not_itself", ()):
             if after.get(key) == record.public_id and before.get(key) != record.public_id:
                 problems.append((key, "a record cannot name itself here"))
+        spans = record.kind.extra.get("one_at_a_time")
+        if spans:
+            problems += self._one_at_a_time(record, before, after, *spans)
+        if record.kind.extra.get("whole_alone"):
+            problems += self._whole_alone(record, before, after)
+        cycle = record.kind.extra.get("no_cycle")
+        if cycle:
+            key, table, column = cycle
+            new = after.get(key)
+            if (
+                new
+                and new != before.get(key)
+                and new != record.public_id
+                and self._leads_back(record, str(new), table, column)
+            ):
+                problems.append((key, f"{new} is already part of this record (a loop)"))
+        level_key = record.kind.extra.get("national_by")
+        if level_key and after.get(level_key) is not None:
+            national = after.get(level_key) in r.NATIONAL_LEVELS
+            if national != (record.state == "in") and after.get(level_key) != before.get(level_key):
+                problems.append(
+                    (
+                        level_key,
+                        "this record is "
+                        + ("national" if record.state == "in" else f"filed under {record.state}")
+                        + "; a change of level cannot move it between national and state: "
+                        "add the record again at the right level",
+                    )
+                )
         return problems
+
+    def _siblings(self, record: Record, query: str) -> list[tuple[UUID, str, dict[str, Shown]]]:
+        """Live records the query names (entity id, public id, claims shown)."""
+        self.ledger.cursor.execute(query, (record.entity_id,))
+        found = [UUID(str(row[0])) for row in self.ledger.cursor.fetchall()]
+        hidden = self.withdrawn_among(found)
+        out = []
+        for eid in found:
+            if eid in hidden:
+                continue
+            row = self.ledger.fetch_required(
+                "SELECT public_id, state_code FROM entity WHERE id = %s", (eid,)
+            )
+            out.append((eid, row[0], shown_claims(self.ledger, eid, row[1])))
+        return out
+
+    def _one_at_a_time(
+        self,
+        record: Record,
+        before: dict[str, Any],
+        after: dict[str, Any],
+        query: str,
+        start: str,
+        end: str,
+        message: str,
+    ) -> list[tuple[str, str]]:
+        """Dated links of one owner may not come to overlap (one district at a time)."""
+        span_before = (as_date(before.get(start)), as_date(before.get(end)))
+        span_after = (as_date(after.get(start)), as_date(after.get(end)))
+        if before and span_before == span_after:
+            return []
+        others = []
+        for _eid, public_id, shown in self._siblings(record, query):
+            first = as_date(shown[start].value) if start in shown else None
+            last = as_date(shown[end].value) if end in shown else None
+            others.append((public_id, (first, last)))
+        known = [p for p, span in others if _overlap(span_before, span)] if before else []
+        new = [p for p, span in others if _overlap(span_after, span) and p not in known]
+        if not new:
+            return []
+        key = end if span_before[1] != span_after[1] else start
+        return [(key, f"{message} ({', '.join(new[:5])})")]
+
+    def _whole_alone(
+        self, record: Record, before: dict[str, Any], after: dict[str, Any]
+    ) -> list[tuple[str, str]]:
+        """A place that lies wholly in one Assembly segment lies in no other."""
+        if before and before.get("overlap_kind_code") == after.get("overlap_kind_code"):
+            return []
+        others = self._siblings(
+            record,
+            "SELECT y.id FROM place_overlap x JOIN place_overlap y "
+            "ON y.place_id = x.place_id AND y.id <> x.id WHERE x.id = %s",
+        )
+        if not others:
+            return []
+        if after.get("overlap_kind_code") == "whole":
+            return [
+                (
+                    "overlap_kind_code",
+                    "this place lies in other segments too ("
+                    + ", ".join(o[1] for o in others[:5])
+                    + "); it cannot lie wholly in this one",
+                )
+            ]
+        whole = [
+            o[1]
+            for o in others
+            if o[2].get("overlap_kind_code") and o[2]["overlap_kind_code"].value == "whole"
+        ]
+        if whole and not before:
+            return [
+                (
+                    "assembly_seat_id",
+                    f"this place lies wholly in another segment ({', '.join(whole[:5])}); "
+                    "correct that one to 'part' first",
+                )
+            ]
+        return []
+
+    def _leads_back(self, record: Record, start: str, table: str, column: str) -> bool:
+        """Following `column` up from `start` reaches this record (a parent loop)."""
+        found = self.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (start,))
+        current = UUID(str(found[0])) if found else None
+        seen: set[UUID] = set()
+        while current is not None and current not in seen:
+            if current == record.entity_id:
+                return True
+            seen.add(current)
+            row = self.ledger.fetchone(
+                f"SELECT {column} FROM {table} WHERE entity_id = %s",  # noqa: S608 - names from the registry
+                (current,),
+            )
+            current = UUID(str(row[0])) if row and row[0] else None
+        return False
 
     def _overlapping_memberships(
         self, record: Record, before: dict[str, Any], after: dict[str, Any]
@@ -793,6 +958,9 @@ class Editor:
                 (kind.code, f.key),
             )
             self._known_codes[key] = {row[0] for row in self.ledger.cursor.fetchall()}
+            if f.list_name == "topic":  # a topic added in the console (pap/staff/reference.py)
+                self.ledger.cursor.execute("SELECT code FROM topic")
+                self._known_codes[key] |= {row[0] for row in self.ledger.cursor.fetchall()}
         return self._known_codes[key]
 
     def _reference(self, f: r.Field, value: str) -> tuple[Any, str | None]:
@@ -1003,6 +1171,67 @@ class Editor:
             out += [*self.family(child, seen), child]
         return out
 
+    # ------------------------------------------------------------ an observation's documents
+
+    def _observation_only(self, record: Record) -> None:
+        if record.kind.code != "field_observation":
+            raise EditError(
+                422, "not_an_observation", "Only a field observation lists its documents here."
+            )
+
+    def observation_sources(self, record: Record) -> dict[str, Any]:
+        """The documents a field observation cites (its notes and photos)."""
+        self._observation_only(record)
+        self.ledger.cursor.execute(
+            "SELECT c.public_id, c.hash12, c.title ->> 'en', f.source_locators "
+            "FROM field_observation_source f "
+            "JOIN source_current c ON c.entity_id = f.source_record_id "
+            "WHERE f.observation_id = %s ORDER BY f.id",
+            (record.entity_id,),
+        )
+        return {
+            "id": record.public_id,
+            "sources": [
+                {
+                    "id": pid,
+                    "source": hash12 or None,
+                    "title": title,
+                    "locators": json.loads(locators) if isinstance(locators, str) else locators,
+                }
+                for pid, hash12, title, locators in self.ledger.cursor.fetchall()
+            ],
+        }
+
+    def add_observation_source(self, record: Record, body: Any) -> dict[str, Any]:
+        """One more document for a live observation (more notes, a photo). A document is added
+        once; nothing is taken away here (withdraw the observation and add it again instead).
+        The reason is kept with the document's place in it."""
+        self._observation_only(record)
+        request = parse_request(body or {}, {"reason", "source"})
+        if not request.source:
+            raise bad("name the document in `source`")
+        if is_withdrawn(self.claims(record)):
+            raise EditError(
+                409, "withdrawn", "This observation is withdrawn; restore it before adding to it."
+            )
+        source = self.source(record.state, request.source)
+        if self.ledger.fetchone(
+            "SELECT 1 FROM field_observation_source WHERE observation_id = %s "
+            "AND source_record_id = %s",
+            (record.entity_id, source.id),
+        ):
+            raise EditError(409, "exists", "The observation already cites this document.")
+        self.ledger.cursor.execute(
+            "INSERT INTO field_observation_source (observation_id, source_record_id, "
+            "source_locators) VALUES (%s, %s, %s)",
+            (
+                record.entity_id,
+                source.id,
+                json.dumps([{**self._locator(request), "reason": request.reason}]),
+            ),
+        )
+        return {"id": record.public_id, "source": source.hash12 or None, "added": True}
+
     def restore(self, record: Record, body: Any) -> dict[str, Any]:
         request = parse_request(body or {}, {"reason", "source"})
         shown = self.claims(record)
@@ -1030,6 +1259,21 @@ class Editor:
                     "twice.",
                     {"twins": live_twins},
                 )
+        # A link restored beside a newer one would break one-at-a-time rules.
+        values = {k: s.value for k, s in shown.items() if k != WITHDRAWN}
+        clashes: list[tuple[str, str]] = []
+        spans = record.kind.extra.get("one_at_a_time")
+        if spans:
+            clashes += self._one_at_a_time(record, {}, values, *spans)
+        if record.kind.extra.get("whole_alone"):
+            clashes += self._whole_alone(record, {}, values)
+        if clashes:
+            raise EditError(
+                409,
+                "would_clash",
+                "Restoring this record would clash with a live one; correct that first.",
+                {"fields": dict(clashes)},
+            )
         source = (
             self.source(record.state, request.source)
             if request.source
@@ -1093,7 +1337,11 @@ class Editor:
             )
             found += [(UUID(str(a)), b, c) for a, b, c in self.ledger.cursor.fetchall()]
         hidden = self.withdrawn_among([f[0] for f in found])
-        return [{"id": b, "kind": c} for a, b, c in found if a not in hidden]
+        out = [{"id": b, "kind": c} for a, b, c in found if a not in hidden]
+        for query, label in record.kind.row_blockers:
+            self.ledger.cursor.execute(query, (record.entity_id,))
+            out += [{"id": str(row[0]), "kind": label} for row in self.ledger.cursor.fetchall()]
+        return out
 
     def parents(self, record: Record) -> list[UUID]:
         if not record.kind.parents_query:

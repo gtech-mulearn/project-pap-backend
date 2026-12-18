@@ -409,10 +409,15 @@ def test_a_candidate_loaded_under_an_older_key_is_found_on_the_same_ballot(
     is the same candidacy: no second person, nothing for the merge queue."""
     _load(factory.write(tmp_path / "a.xlsx"))
     with connection.cursor() as cursor:
+        # Stand in for a row an older load wrote. Since alter 0019 a mapping can only be
+        # retired, never rewritten, so the guard is switched off for this one statement (the
+        # test's transaction is rolled back, the trigger with it).
+        cursor.execute("ALTER TABLE external_id DISABLE TRIGGER external_id_retire_only")
         cursor.execute(
             "UPDATE external_id SET external_key = 'ac-77:advocate test candidate one' "
             "WHERE system_code = 'eci_result_row' AND external_key = 'ac-77:test candidate one'"
         )
+        cursor.execute("ALTER TABLE external_id ENABLE TRIGGER external_id_retire_only")
     people = _count("SELECT count(*) FROM entity WHERE entity_type_code = 'person'")
     data = factory.rows()
     data["Candidates"][0]["ballot_name_en"] = "Adv, Test Candidate One"

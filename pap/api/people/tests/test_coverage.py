@@ -32,6 +32,8 @@ def _stub(
     monkeypatch.setattr(helpers, "Manifesto", SimpleNamespace(objects=_Rows(promises)))
     monkeypatch.setattr(helpers, "Candidacy", SimpleNamespace(objects=_Rows(affidavits)))
     monkeypatch.setattr(helpers, "AffidavitCurrent", SimpleNamespace(objects=_Rows(affidavits)))
+    # No merges: the person's records carry only their own ID.
+    monkeypatch.setattr(helpers, "merged_ids", lambda person_id: [person_id])
 
 
 PERSON: Any = SimpleNamespace(entity_id="p1")

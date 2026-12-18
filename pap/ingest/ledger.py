@@ -225,16 +225,22 @@ class Ledger:
     def external_id(
         self, entity_id: UUID, state_code: str, system: str, key: str, scope: str = ""
     ) -> None:
+        """Map an outside identifier to a record. A mapping staff retired (alter 0019) is
+        not added again: an editor's decision survives a reload of the same sheet."""
         self.cursor.execute(
             "INSERT INTO external_id (state_code, entity_id, system_code, scope_key, "
-            "external_key) VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-            (state_code, entity_id, system, scope, key),
+            "external_key) SELECT %s, %s, %s, %s, %s WHERE NOT EXISTS ("
+            " SELECT 1 FROM external_id WHERE state_code = %s AND entity_id = %s"
+            " AND system_code = %s AND scope_key = %s AND external_key = %s) "
+            "ON CONFLICT DO NOTHING",
+            (state_code, entity_id, system, scope, key) * 2,
         )
 
     def find_external(self, state_code: str, system: str, key: str, scope: str = "") -> UUID | None:
         row = self.fetchone(
             "SELECT entity_id FROM external_id WHERE state_code = %s AND system_code = %s "
-            "AND scope_key = %s AND external_key = %s",
+            "AND scope_key = %s AND external_key = %s AND retired_at IS NULL "
+            "ORDER BY created_at LIMIT 1",
             (state_code, system, scope, key),
         )
         return UUID(str(row[0])) if row else None
@@ -242,8 +248,8 @@ class Ledger:
     def find_external_everywhere(self, state_code: str, system: str, key: str) -> list[UUID]:
         """Every distinct entity holding this key in any scope (empty, one, or several)."""
         self.cursor.execute(
-            "SELECT DISTINCT entity_id FROM external_id "
-            "WHERE state_code = %s AND system_code = %s AND external_key = %s",
+            "SELECT DISTINCT entity_id FROM external_id WHERE state_code = %s "
+            "AND system_code = %s AND external_key = %s AND retired_at IS NULL",
             (state_code, system, key),
         )
         return [UUID(str(row[0])) for row in self.cursor.fetchall()]
@@ -344,7 +350,9 @@ class Ledger:
             tightened,
         )
 
-    def photo_source(self, photo: Any, title: str, state_code: str) -> UUID:
+    def photo_source(
+        self, photo: Any, title: str, state_code: str, acquired_via: str = "collector_file"
+    ) -> UUID:
         """A stored image file as a source record: licence unknown, not publishable."""
         public_id = ids.source(photo.sha256)
         entity_id = self.entity(public_id, "source_record", state_code)
@@ -352,7 +360,7 @@ class Ledger:
             "INSERT INTO source_record (id, state_code, sha256, archive_key, media_type, "
             "size_bytes, record_type_code, title, licence_code, publishable, collected_at, "
             "acquired_via_code) VALUES (%s, %s, %s, %s, %s, %s, 'photo', %s, 'unknown', "
-            "false, now(), 'collector_file') ON CONFLICT (id, state_code) DO NOTHING",
+            "false, now(), %s) ON CONFLICT (id, state_code) DO NOTHING",
             (
                 entity_id,
                 state_code,
@@ -361,6 +369,7 @@ class Ledger:
                 photo.media_type,
                 photo.size_bytes,
                 _canonical({"en": title}),
+                acquired_via,
             ),
         )
         return entity_id

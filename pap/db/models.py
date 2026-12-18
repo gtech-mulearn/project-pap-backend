@@ -26,6 +26,7 @@ from .people import (
     OrganisationCurrent,
     PartyCurrent,
     PersonCurrent,
+    PersonRedirect,
     Post,
 )
 from .places import PlaceCurrent, PlaceOverlap
@@ -75,6 +76,7 @@ __all__ = [
     "PartyCurrent",
     "PersonCurrent",
     "PersonLink",
+    "PersonRedirect",
     "PlaceCurrent",
     "PlaceOverlap",
     "Post",

@@ -158,6 +158,31 @@ def live[M: Model](rows: QuerySet[M], field: str = "id") -> QuerySet[M]:
     return rows.exclude(**{f"{field}__in": withdrawn})
 
 
+def out_of_span_ids(
+    entity_ids: Iterable[Any], start: str = "from_on", end: str = "to_on"
+) -> set[UUID]:
+    """The records among these that do not hold today: their end date (the `to_on` claim
+    shown) is today or earlier, or their start date is still to come. For dated links (a
+    local body's former district, or one it moves to next year)."""
+    ids = [i for i in entity_ids if i]
+    if not ids:
+        return set()
+    today = timezone.localdate().isoformat()
+    shown = (
+        Claim.objects.filter(entity_id__in=ids, field_key__in=(start, end))
+        .order_by("entity_id", "field_key", "-valid_from", "-chain_seq")
+        .distinct("entity_id", "field_key")
+        .values_list("entity_id", "field_key", "value")
+    )
+    out: set[UUID] = set()
+    for entity_id, key, value in shown:
+        if not isinstance(value, str) or not value:
+            continue
+        if (key == end and value <= today) or (key == start and value > today):
+            out.add(UUID(str(entity_id)))
+    return out
+
+
 def _is_true(value: Any) -> bool:
     return value is True or value == "true"  # jsonb may come back as text
 

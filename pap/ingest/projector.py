@@ -23,6 +23,7 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
+from django.utils import timezone
 from psycopg import sql
 
 from pap.ingest import text
@@ -140,13 +141,22 @@ class Projector:
         if target is None:
             return
         claims = shown_claims(self.ledger, entity_id, state)
-        if is_withdrawn(claims):
+        if is_withdrawn(claims) or (kind == "person" and self.merged_into(entity_id)):
+            # A merged person has no page of their own: their ID redirects to the person kept.
             self.remove(target.table, entity_id, state)
             return
         kept = self.current_kept(target, entity_id, state)
         if kept is None:
             kept = self.saved_kept(target, entity_id, state)
         target.build(self, entity_id, public_id, state, claims, kept)
+
+    def merged_into(self, person_id: UUID) -> UUID | None:
+        """The person a merged person now redirects to (person_redirect, from merge_log)."""
+        found = self.ledger.fetchone(
+            "SELECT target_person_id FROM person_redirect WHERE retired_person_id = %s",
+            (person_id,),
+        )
+        return UUID(str(found[0])) if found else None
 
     def kept_for_withdrawal(self, entity_id: UUID) -> dict[str, Any]:
         """The row's unclaimed columns, as JSON, for the withdrawal claim to save."""
@@ -281,6 +291,24 @@ class Projector:
                 return archive_key
         return None
 
+    def _boundary(self, place_id: UUID, kept: Any) -> Any:
+        """The place's newest live boundary whose shape cites a publishable source. A place
+        with no boundary record keeps what the row has."""
+        self.ledger.cursor.execute(
+            "SELECT id, state_code FROM boundary WHERE place_id = %s "
+            "ORDER BY created_at DESC, id DESC",
+            (place_id,),
+        )
+        found = self.ledger.cursor.fetchall()
+        if not found:
+            return kept
+        for boundary_id, boundary_state in found:
+            claims = shown_claims(self.ledger, UUID(str(boundary_id)), boundary_state)
+            shape = claims.get("geometry_sha256")
+            if shape is not None and shape.publishable and not is_withdrawn(claims):
+                return UUID(str(boundary_id))
+        return None
+
     def office_term(
         self,
         entity_id: UUID,
@@ -298,6 +326,8 @@ class Projector:
             "JOIN post p ON p.id = t.post_id WHERE t.id = %s",
             (entity_id,),
         )
+        # A term of a merged person shows the person kept (the identity row keeps the old ID).
+        person_id = self.merged_into(UUID(str(person_id))) or person_id
         party = value(claims, "party_id")
         party_id = None if "party_id" in claims else kept.get("party_id")
         if party and party != shared.INDEPENDENT:
@@ -462,6 +492,10 @@ class Projector:
         if "district_ids" in claims:
             found = [self._entity_of(d) for d in value(claims, "district_ids") or []]
             row["district_ids"] = [d for d in found if d is not None] or None
+        if row.get("place_type_code") == shared.PLACE_LOCAL_BODY:
+            linked = self._body_districts(entity_id)
+            if linked is not None:
+                row["district_ids"] = linked or None
         for key in (
             "reservation_code",
             "lgd_code",
@@ -472,6 +506,7 @@ class Projector:
             "effective_to",
         ):
             refs[key] = ref(claims, key)
+        row["boundary_id"] = self._boundary(entity_id, row["boundary_id"])
         row["slug"] = _place_slug(row)
         self.write(
             "place_current",
@@ -674,6 +709,51 @@ class Projector:
             {k: v for k, v in refs.items() if v is not None},
         )
 
+    def organisation(
+        self,
+        entity_id: UUID,
+        public_id: str,
+        state: str,
+        claims: dict[str, Shown],
+        kept: dict[str, Any],
+    ) -> None:
+        """organisation_current: names, kind, parent and level from the claims; the kind
+        falls back to the identity row (the loaders write both). The slug follows the name
+        (the ID resolves the page, so an old link still works)."""
+        kind = (
+            value(claims, "org_kind_code")
+            or self.ledger.fetch_required(
+                "SELECT org_kind_code FROM organisation WHERE id = %s", (entity_id,)
+            )[0]
+        )
+        name, name_refs = text_map(claims, "name")
+        short, short_refs = text_map(claims, "short_name")
+        parent = value(claims, "parent_org_id")
+        refs = {
+            "name": name_refs.pop("name_en", None),
+            **name_refs,
+            "short_name": short_refs.pop("short_name_en", None),
+            **short_refs,
+            "org_kind_code": ref(claims, "org_kind_code"),
+            "parent_org_id": ref(claims, "parent_org_id"),
+            "government_level_code": ref(claims, "government_level_code"),
+        }
+        self.write(
+            "organisation_current",
+            entity_id,
+            public_id,
+            state,
+            {
+                "org_kind_code": kind,
+                "name": name or None,
+                "short_name": short or None,
+                "parent_org_id": self._entity_of(parent) if parent else None,
+                "government_level_code": value(claims, "government_level_code"),
+                "slug": text.slugify(name["en"]) if name.get("en") else kept.get("slug"),
+            },
+            {k: v for k, v in refs.items() if v is not None},
+        )
+
     def fund_position(
         self,
         entity_id: UUID,
@@ -798,6 +878,35 @@ class Projector:
             {k: v for k, v in refs.items() if v is not None},
         )
 
+    def _body_districts(self, body_id: UUID) -> list[UUID] | None:
+        """The districts a local body is in today, from its live district links (None when
+        it has no link at all: the row keeps what the loader wrote). A link that ended
+        (`to_on` today or earlier), has not started yet (`from_on` after today) or was
+        withdrawn is left out (the same rule as pap/api/places/helpers.body_districts)."""
+        self.ledger.cursor.execute(
+            "SELECT id, district_id, state_code FROM local_body_district "
+            "WHERE local_body_id = %s ORDER BY created_at",
+            (body_id,),
+        )
+        links = self.ledger.cursor.fetchall()
+        if not links:
+            return None
+        today = timezone.localdate()
+        out: list[UUID] = []
+        for link_id, district_id, state in links:
+            claims = shown_claims(self.ledger, UUID(str(link_id)), state)
+            started = as_date(value(claims, "from_on"))
+            ended = as_date(value(claims, "to_on"))
+            if (
+                is_withdrawn(claims)
+                or (ended is not None and ended <= today)
+                or (started is not None and started > today)
+            ):
+                continue
+            if UUID(str(district_id)) not in out:
+                out.append(UUID(str(district_id)))
+        return out
+
     def _entity_of(self, public_id: Any) -> UUID | None:
         found = self.ledger.fetchone("SELECT id FROM entity WHERE public_id = %s", (public_id,))
         return UUID(str(found[0])) if found else None
@@ -920,6 +1029,7 @@ BUILDERS: dict[str, Target] = {
     "work": Target("work_current", Projector.work, WORK_COLUMNS),
     "fund_scheme": Target("fund_scheme_current", Projector.fund_scheme, ("rules_source_id",)),
     "fund_position": Target("fund_position_current", Projector.fund_position),
+    "organisation": Target("organisation_current", Projector.organisation, ("slug",)),
     "loan": Target("loan_current", Projector.loan),
     "affidavit": Target(
         "affidavit_current",
