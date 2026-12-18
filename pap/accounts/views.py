@@ -95,8 +95,8 @@ class _AuthView(APIView):
     methods = "GET, POST, OPTIONS"
     # Signed-in addresses that stay open while a password change or 2FA setup is owed.
     allow_pending = True
-    read_roles = STAFF_ROLES
-    write_roles = STAFF_ROLES
+    read_roles: tuple[str, ...] = STAFF_ROLES
+    write_roles: tuple[str, ...] = STAFF_ROLES
 
     def finalize_response(
         self, request: Request, response: Response, *args: Any, **kwargs: Any
