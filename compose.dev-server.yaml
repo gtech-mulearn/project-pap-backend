@@ -38,6 +38,19 @@ services:
       PAP_INTERIM_VERIFIED_NOTE: ${PAP_INTERIM_VERIFIED_NOTE:-}
       # Public media site for portraits (empty = no portrait links in the API).
       PAP_MEDIA_BASE_URL: ${PAP_MEDIA_BASE_URL:-}
+      # Staff API /staff/v1/ (no sign-in yet, owner decision 16 Dec 2026). Off (503) unless
+      # PAP_STAFF_EDITS_ENABLED is true. Writes need POSTGRES_IMPORTER_USER/PASSWORD; on the
+      # dev server this is pap_admin (owner decision 18 Dec 2026, dev only: staging and
+      # production run staff writes in a separate process with a least-privilege login).
+      PAP_STAFF_EDITS_ENABLED: ${PAP_STAFF_EDITS_ENABLED:-false}
+      POSTGRES_IMPORTER_USER: ${POSTGRES_IMPORTER_USER:-}
+      POSTGRES_IMPORTER_PASSWORD:
+      PAP_STAFF_ALLOWED_ORIGINS: ${PAP_STAFF_ALLOWED_ORIGINS:-*}
+      PAP_UPLOAD_ALLOWED_ORIGINS: ${PAP_UPLOAD_ALLOWED_ORIGINS:-*}
+      # Uploaded files, stored once under their SHA-256 (pap/staff/storage.py). Media is
+      # public (served read-only by the pap-media site); the archive is private.
+      PAP_MEDIA_DIR: /data/media
+      PAP_ARCHIVE_DIR: /data/archive
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -47,6 +60,17 @@ services:
         source: ${POSTGRES_CA_FILE:?Set the absolute path to the PostgreSQL CA bundle}
         target: /run/pap/postgres-ca.pem
         read_only: true
+        bind:
+          create_host_path: false
+      # Both folders must exist on the VM and be writable by the container user (uid 10001).
+      - type: bind
+        source: ${PAP_MEDIA_HOST_DIR:-/srv/pap-media}
+        target: /data/media
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PAP_ARCHIVE_HOST_DIR:-/srv/pap-archive}
+        target: /data/archive
         bind:
           create_host_path: false
     healthcheck:
