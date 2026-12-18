@@ -1,0 +1,10066 @@
+# PAP API reference
+
+> **Who this is for:** everyone who builds on the Political Accountability Platform (PAP): the website and the staff console teams first, and also partners and researchers. You do not need to know the backend code. Every endpoint has a real request and a real answer that you can copy.
+
+PAP is an open, neutral record of who represents every place in India, what they promised, what public money was sanctioned and spent, and what the official record says happened. Every fact has a source. This document describes **every address the backend answers**: the public read API, the readers' error report form, staff sign-in, staff accounts, the staff edit API and the data sheet upload.
+
+| | |
+|---|---|
+| **Dev server** | `https://pap-api.devwithpranav.in` (shared test data; not the final site) |
+| **Public API** | `/api/v1/` (read-only, no key, JSON) |
+| **Staff API** | `/staff/v1/` (sign-in required) |
+| **Health checks** | `/health/`, `/health/ready/` |
+| **Answer format** | JSON, UTF-8, in one fixed envelope ([section 3](#3-the-answer-envelope)) |
+| **Schema version** | `1.0.0` (in every answer as `schema_version`) |
+| **Last checked against the code** | 19 December 2026 |
+
+### About the examples
+
+- **Public API examples are real answers** from the dev server, taken on 19 December 2026.
+- **Staff API examples are real answers** from the backend's own test suite, which runs the real code against a test database with made-up records. Their IDs, names and numbers are **test data**.
+- **Long answers are shortened:** every list shows only its first one or two items, and very long text ends with `…`. The other keys are left in, so each example still shows the whole shape of the answer.
+- Secrets in the examples are replaced with placeholders such as `<access token>`.
+
+---
+
+## Contents
+
+**Part 1: Basics**
+1. [Quick start](#1-quick-start)
+2. [Environments and base URLs](#2-environments-and-base-urls)
+3. [The answer envelope](#3-the-answer-envelope)
+4. [Facts: values with a source](#4-facts-values-with-a-source)
+5. [Rules every call follows](#5-rules-every-call-follows)
+6. [Errors](#6-errors)
+7. [Code lists](#7-code-lists)
+8. [Who uses the platform: roles](#8-who-uses-the-platform-roles)
+9. [How the frontend uses this API](#9-how-the-frontend-uses-this-api)
+
+**Part 2: Public API (`/api/v1/`)**
+
+10. [Health checks](#10-health-checks)
+11. [Places](#11-places)
+12. [People](#12-people)
+13. [Affidavits (declarations)](#13-affidavits-declarations)
+14. [Parties](#14-parties)
+15. [Elections and contests](#15-elections-and-contests)
+16. [Manifestos](#16-manifestos)
+17. [Promises](#17-promises)
+18. [Works](#18-works)
+19. [Field observations](#19-field-observations)
+20. [Funds and loans](#20-funds-and-loans)
+21. [Source records](#21-source-records)
+22. [Search](#22-search)
+23. [Change log](#23-change-log)
+24. [Overview](#24-overview)
+25. [Report an error](#25-report-an-error)
+
+**Part 3: Staff API (`/staff/v1/`)**
+
+26. [Signing in](#26-signing-in)
+27. [Roles and permissions](#27-roles-and-permissions)
+28. [Staff accounts (admins)](#28-staff-accounts-admins)
+29. [Records: find, read, add, correct, withdraw](#29-records-find-read-add-correct-withdraw)
+30. [Verified](#30-verified)
+31. [Official IDs](#31-official-ids)
+32. [Field observation documents](#32-field-observation-documents)
+33. [Files: documents, images, boundaries](#33-files-documents-images-boundaries)
+34. [Person merges](#34-person-merges)
+35. [Reference lists](#35-reference-lists)
+36. [Readers' reports](#36-readers-reports)
+37. [RTI register](#37-rti-register)
+38. [Data sheet upload](#38-data-sheet-upload)
+
+**Appendices**
+- [A. Every route at a glance](#appendix-a-every-route-at-a-glance)
+- [B. Record kinds and their fields](#appendix-b-record-kinds-and-their-fields)
+- [C. A fetch helper for the console](#appendix-c-a-fetch-helper-for-the-console)
+- [D. What is not built yet](#appendix-d-what-is-not-built-yet)
+
+---
+
+# Part 1: Basics
+
+## 1. Quick start
+
+**Read public data.** You need no key or sign-in:
+
+```bash
+# Who represents the Kalamassery Assembly seat?
+curl "https://pap-api.devwithpranav.in/api/v1/places/ocd-division/country:in/state:kl/delimitation:2008/ac:77/representatives"
+
+# Search by name
+curl "https://pap-api.devwithpranav.in/api/v1/search?q=kalam"
+
+# Every ward of Kalamassery Municipality, with its member
+curl "https://pap-api.devwithpranav.in/api/v1/places/ocd-division/country:in/state:kl/mty:252224/wards"
+```
+
+```js
+const res = await fetch("https://pap-api.devwithpranav.in/api/v1/search?q=kalam");
+const body = await res.json();
+if (body.has_error) {
+  console.error(body.error.code, body.error.message);
+} else {
+  console.log(body.data); // the results
+}
+```
+
+**Use the staff API.** Sign in, then send the access token with every call:
+
+```bash
+# 1. Sign in (the answer sets the refresh cookie and returns an access token)
+curl -c cookies.txt -X POST "https://pap-api.devwithpranav.in/staff/v1/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"login": "your.name", "password": "your password"}'
+
+# 2. Call the staff API with the access token
+curl "https://pap-api.devwithpranav.in/staff/v1/kinds" \
+  -H "Authorization: Bearer <access token>"
+
+# 3. Get a new access token when it expires (every 10 minutes)
+curl -b cookies.txt -c cookies.txt -X POST "https://pap-api.devwithpranav.in/staff/v1/auth/refresh"
+```
+
+A new account must change its password, and admins and editors must also set up two-step sign-in (2FA), before anything else works. [Section 26](#26-signing-in) walks through every step.
+
+## 2. Environments and base URLs
+
+| Environment | Base URL | Notes |
+|---|---|---|
+| Dev | `https://pap-api.devwithpranav.in` | Shared test data. Staff sign-in, edits and uploads are on. |
+| Dev media (portraits) | `https://pap-media.devwithpranav.in` | Image links in `photo` fields point here. |
+| Local | `http://localhost:8000` | `docker compose up`; see the README. |
+| Production | not live yet | Go-live is planned for 10 January 2027. |
+
+All paths in this document are relative to the base URL. For example, `GET /api/v1/places` on dev is `https://pap-api.devwithpranav.in/api/v1/places`.
+
+## 3. The answer envelope
+
+Every answer has the same eight keys, whether the call worked or failed, on the public API, the staff API, the health checks and even an unknown address. Your code can always read `has_error` first.
+
+```json
+{
+  "schema_version": "1.0.0",
+  "as_of": "2026-12-19",
+  "status": 200,
+  "has_error": false,
+  "data": { "...": "the answer" },
+  "error": null,
+  "meta": { "lang": "en", "total": 851, "limit": 50, "offset": 0 },
+  "links": { "self": "/api/v1/places", "next": "/api/v1/places?limit=50&offset=50" }
+}
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `schema_version` | string | The version of this answer format. It changes only when the shape changes in a way that could break you. |
+| `as_of` | date | The day the answer was built (India time). |
+| `status` | number | The HTTP status code, repeated in the body. |
+| `has_error` | boolean | `true` when the call failed (status 400 or more). |
+| `data` | object, list or `null` | The answer. `null` when `has_error` is `true`. |
+| `error` | object or `null` | `{"code", "message", "details"}` when the call failed, otherwise `null`. See [section 6](#6-errors). |
+| `meta` | object | `lang` is always present. Lists add `total`, `limit` and `offset`, and some endpoints add more (each section says what). |
+| `links` | object | `self` is always present. Paged lists add `next` and `prev` when there are more items. |
+
+A failed call looks like this:
+
+Response `404`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": null,
+  "error": {
+    "code": "not_found",
+    "details": null,
+    "message": "No place with this ID."
+  },
+  "has_error": true,
+  "links": {
+    "self": "/api/v1/places/ocd-division/country:in/state:kl/delimitation:2008/ac:999"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 404
+}
+```
+
+## 4. Facts: values with a source
+
+A value that comes from a source document is never sent bare. It comes as a **fact**, which carries its evidence:
+
+```json
+{
+  "value": { "en": "Kalamassery", "ml": "കളമശ്ശേരി" },
+  "claim_id": "01a27da8-9c51-7351-b54d-0a2a8abcb680",
+  "source": "e6ed15f05ab6",
+  "source_url": "https://www.ceo.kerala.gov.in/ceokerala/pdf/govt_orders/legislative-assembly-2026/statistical-report/10-Detailed_Results_1778164525.pdf",
+  "verified": true,
+  "verified_by": "research-team-offline-check"
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `value` | The value itself: text, a number, a date, or a small object such as a party. |
+| `claim_id` | The stored claim that says this: who recorded it, when, and from which document. |
+| `source` | The 12-character ID of the source document. Open it with [`GET /api/v1/records/{source}`](#21-source-records). |
+| `source_url` | The official link the value came from, or `null` if there is none. |
+| `verified` | `false` means "**?**": the value was loaded from its source, but no checker has confirmed it yet. Show a `?` next to it. `true` means a checker confirmed it, or the research team checked it offline (see `verified_by`). |
+| `verified_by` | Who confirmed it, when that is known. Present on dev while the research team's offline check stands in for checker clicks. |
+
+How to show each kind of value:
+
+- **Text** is always a map from language code to text, for example `{"en": "Kalamassery", "ml": "കളമശ്ശേരി"}`. Kerala records hold both English (`en`) and Malayalam (`ml`). Show the reader's language and fall back to `en` when it is missing. A translation is part of the same record, never a second one.
+- **Money** is whole **paise** (1 rupee = 100 paise), so ₹35 lakh is `350000000`. Never parse a string like `"35 lakh"`. Format amounts in the Indian style (lakh, crore) on the page.
+- **Dates** are `YYYY-MM-DD`. Times are ISO 8601 with a time zone.
+- **Percentages** are plain numbers (`50`, `8.5`).
+- **Unknown** is `null`. Show a designed "Not added yet" state rather than `0` or an empty box.
+
+**What the API never shows:** phone numbers, home addresses, email addresses, dates of birth, PAN, voter roll entries and beneficiary names. A person appears only by name, photo, offices and what their affidavit declares.
+
+**Statuses and totals are computed, never typed.** A promise's or a work's status and every total ("spent of released") are worked out from the evidence when you ask. No call sets them. [Section 17](#17-promises) explains the status rules.
+
+## 5. Rules every call follows
+
+### Language: `?lang=en|ml`
+`lang` is `en` (the default) or `ml`. Text values always carry both languages, so `lang` only sets `meta.lang`. Use it to tell the server which language the reader chose. Any other value answers `400 bad_request`.
+
+### Paging: `?limit=&offset=`
+Paged lists take `limit` (1 to 100, default 50) and `offset` (0 or more). A value out of range answers `400`; it is never quietly changed. A paged answer has `meta.total`, `meta.limit` and `meta.offset`, and `links.next` and `links.prev` when there are more pages. Each endpoint says whether it is paged.
+
+```js
+// Read every page of a list
+async function readAll(path) {
+  const rows = [];
+  let next = path;
+  while (next) {
+    const body = await (await fetch(BASE + next)).json();
+    rows.push(...body.data);
+    next = body.links.next; // undefined on the last page
+  }
+  return rows;
+}
+```
+
+### Order
+Lists use the official order (seat number, ward number) or alphabetical order. Nothing is ever ranked by a score or by party. Search's `score` only says how close a name is to the text typed.
+
+### History: `?on=YYYY-MM-DD`
+"As it was on that date" is **not built yet**. An endpoint that cannot answer it returns `501 not_implemented` when you send `on`. Values are always as of today.
+
+### People filters: `?place=&year=&tenure=&election_type=`
+The endpoints that list people (the directory, representatives, a party's holders, elections and contests) share these filters. Each endpoint says which of them it takes.
+
+| Param | Meaning |
+|---|---|
+| `place` | A place ID. Includes everything inside or overlapping it. For several places, send a comma list (`place=<id1>,<id2>`) or repeat the parameter; a row in **any** of them matches. At most 20 places. An unknown place answers `404`. |
+| `year` | Four digits, such as `2022`: everyone who held office at any point in that year. |
+| `tenure` | `first-last`, such as `2021-2026`: everyone whose term overlaps those years. |
+| `election_type` | `assembly`, `lok_sabha` or `local_body`. |
+
+- Without `year` or `tenure`, a list shows **current holders only**. With either, it also lists **past terms**, and each row says which term (`term`, `is_current`).
+- Send `year` or `tenure`, not both (`400`). A malformed value (`year=22`, `tenure=2030-2025`, an unknown `election_type`) answers `400`.
+- A term's years come from its term key. A council key is already a range (`2025-2030`). An Assembly or Lok Sabha key is the election year, and the term runs five years from it, so `2021` means 2021 to 2026.
+
+### Caching
+Every successful public `GET` sends `Cache-Control: public, max-age=60, stale-while-revalidate=300` and an `ETag`. Send the ETag back in `If-None-Match`: when nothing changed, the answer is `304 Not Modified` with no body, so the page can reuse what it has. Staff, health, sign-in and error answers are `no-store`: never cache them.
+
+### IDs in URLs
+IDs are stable, never reused and never numbers. Use an ID exactly as an answer gave it.
+
+| Thing | Example ID |
+|---|---|
+| State | `ocd-division/country:in/state:kl` |
+| Lok Sabha seat | `ocd-division/country:in/state:kl/delimitation:2008/pc:12` |
+| Assembly seat | `ocd-division/country:in/state:kl/delimitation:2008/ac:77` |
+| Local body | `ocd-division/country:in/state:kl/mty:252224` (types: `gp`, `bp`, `dp`, `mty`, `mcorp`) |
+| Ward | `ocd-division/country:in/state:kl/mty:252224/delimitation:2025/ward:1` |
+| Person | `pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08` |
+| Party | `pap-party:in/inc` |
+| Election | `pap-election:eci/kl/2026-04/ac-general` |
+| Contest | `pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77` |
+| Affidavit | `pap-affidavit:eci/in/2024-04/pc-general#<seat>#<person>@undated` |
+| Manifesto | `pap-manifesto:eci/in/2019-04/pc-general#pap-party:in/inc@en` |
+| Promise | `pap-promise:eci/in/2019-04/pc-general#pap-party:in/inc@en#1` |
+| Work | `pap-work:kl/mplads/ws-mp353-2024-2025-145306` |
+| Source record | 12 hex characters, such as `e6ed15f05ab6` |
+
+**Encoding IDs in a path:**
+- **Place IDs** go into the path as they are (`/` and `:` are fine).
+- **Every other ID** that holds `#`, `@`, `/` or spaces must be percent-encoded: `#` → `%23`, `@` → `%40`, `/` → `%2F`. In JavaScript, use `encodeURIComponent(id)`.
+- In **query strings**, always encode: `?place=${encodeURIComponent(placeId)}`.
+
+A person who was merged into another keeps working: their old ID answers with the kept person, whose own `id` is in the answer. Redirect the page to that `id`.
+
+### Cross-origin calls (CORS)
+- **Public API:** open to every origin.
+- **Staff API (`/staff/v1/`):** open to the origins the server lists in `PAP_STAFF_ALLOWED_ORIGINS` (`*` on dev).
+- **Sign-in calls (`/staff/v1/auth/`):** open only to the console origins in `PAP_AUTH_ALLOWED_ORIGINS`, with credentials (cookies). On dev that is `http://localhost:3000`. Any other origin gets `403 origin_not_allowed`.
+
+### Rate limits
+| What | Limit | Answer when exceeded |
+|---|---|---|
+| Error reports (`POST /api/v1/reports`) | 10 an hour per connection | `429 too_many_requests` |
+| Sign-in (`/auth/login`, `/auth/login/mfa`) | 10 a minute per connection, 20 an hour per account name | `429 too_many_requests` |
+| Staff writes (`POST`, `PUT`, `PATCH`, `DELETE` on `/staff/v1/`) | 600 an hour per connection | `429 too_many_requests` |
+| Data sheet uploads | 60 an hour per connection | `429 too_many_requests` |
+
+A `429` may carry `error.details.retry_after_seconds` and a `Retry-After` header. Wait that long before trying again.
+
+## 6. Errors
+
+A failed call has `has_error: true`, `data: null`, and an `error` object:
+
+```json
+{ "code": "bad_request", "message": "limit must be 1-100 and offset 0 or more", "details": null }
+```
+
+- **`code`** is a fixed `snake_case` word. Switch on it in your code.
+- **`message`** is plain English, written for people. On staff screens you can show it as it is.
+- **`details`** is `null` or an object with more information, such as the fields that were refused.
+
+Error text never contains stack traces, SQL or server names.
+
+### Codes on every API
+
+| HTTP | `code` | When |
+|---|---|---|
+| 400 | `bad_request` | A parameter or the body was refused. The message says which. |
+| 401 | `unauthorised`, `token_invalid`, `session_ended` | Staff only: not signed in, or the token or session is no longer valid. |
+| 403 | `forbidden` and others | You may not do this. The staff codes are in [section 27](#27-roles-and-permissions). |
+| 404 | `not_found` | No record with that ID, or no such address. |
+| 405 | `method_not_allowed` | Wrong method, such as `POST` to a read-only list. `details.allowed` lists the methods that work. |
+| 409 | various | Staff only: the change clashes with the current data ([section 29](#29-records-find-read-add-correct-withdraw)). |
+| 413 | `too_large` | Staff uploads: the file is too large. |
+| 415 | `unsupported_media_type` | Staff uploads: the file type is not accepted. |
+| 422 | various | Staff only: the change would break a rule. |
+| 429 | `too_many_requests` | Rate limit. See [Rate limits](#rate-limits). |
+| 500 | `server_error` | Something broke on the server. Nothing was saved. Try again; report it if it repeats. |
+| 501 | `not_implemented` | The feature (for example `?on=`) is not built yet. |
+| 503 | `unavailable` | The service or a part of it is off or not set up on this server. |
+
+### Real examples
+
+`400`: limit out of range
+
+Response `400`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": null,
+  "error": {
+    "code": "bad_request",
+    "details": null,
+    "message": "limit must be 1-100 and offset 0 or more"
+  },
+  "has_error": true,
+  "links": {
+    "self": "/api/v1/places?limit=500"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 400
+}
+```
+
+`400`: `year` and `tenure` together
+
+Response `400`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": null,
+  "error": {
+    "code": "bad_request",
+    "details": null,
+    "message": "send either year or tenure, not both"
+  },
+  "has_error": true,
+  "links": {
+    "self": "/api/v1/people?year=2021&tenure=2021-2026"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 400
+}
+```
+
+`405`: wrong method
+
+Response `405`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": null,
+  "error": {
+    "code": "method_not_allowed",
+    "details": {
+      "allowed": [
+        "GET"
+      ]
+    },
+    "message": "Use GET for this address."
+  },
+  "has_error": true,
+  "links": {
+    "self": "/api/v1/places"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 405
+}
+```
+
+`501`: history not built yet
+
+Response `501`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": null,
+  "error": {
+    "code": "not_implemented",
+    "details": null,
+    "message": "History (?on=YYYY-MM-DD) is not available yet; values are as of today."
+  },
+  "has_error": true,
+  "links": {
+    "self": "/api/v1/places?on=2024-01-01"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 501
+}
+```
+
+## 7. Code lists
+
+These are the fixed codes the API sends and accepts. Always show a label for a code; never show the raw code to readers.
+
+**Place types** (`type` on a place):
+
+| Code | Meaning |
+|---|---|
+| `state` | A state or union territory |
+| `lok_sabha_constituency` | A Lok Sabha (parliament) seat |
+| `assembly_constituency` | An Assembly (state legislature) seat |
+| `local_body` | A panchayat, municipality or corporation. `local_body_type` gives which: `gp` grama panchayat, `bp` block panchayat, `dp` district panchayat, `mty` municipality, `mcorp` municipal corporation |
+| `ward` | A ward of a local body |
+| `district` | A revenue district (not loaded on dev yet) |
+
+**Levels** (who holds an office, `level` on a holding; used by `?level=`):
+`chief_minister`, `minister`, `mp`, `mla`, `local_body_head` (president, chairperson, mayor), `local_body_deputy` (vice president, vice chairperson, deputy mayor), `ward_member` (ward member or councillor), `other`. The directory and the representatives strip use `mp`, `mla`, `local_body_head` and `ward_member`.
+
+**Election types** (`?election_type=`): `assembly`, `lok_sabha`, `local_body`. An election's own `type` keeps the ECI code, such as `ac_general` or `pc_general`: `assembly` matches every `ac_…` type and `lok_sabha` every `pc_…` type. Local body elections are not loaded yet.
+
+**Promise and work status** (computed, never typed):
+
+| Code | Show as | Rule |
+|---|---|---|
+| `no_record` | No official record yet | The default. Never "Not started". |
+| `in_progress` | In progress | A sanction, order or progress report is linked, with no completion yet. |
+| `stalled` | Stalled | No money event for 12 months after the due date, or a stop order. |
+| `modified` | Modified | A revised official order changed the scope or amount. |
+| `completed` | Completed | A completion or utilisation certificate. For a promise: every linked work is completed, or there is an official completion report. |
+| `dropped` | Dropped | An official cancellation. |
+
+**Search types** (`?type=` on search): `place`, `person`, `promise`, `work`, `party`, `election`, `source`.
+
+**Field observation kinds** (`?kind=`): `work_site_check`, `ward_sabha_visit`.
+
+**Error report kinds** (`issue_kind`): `number_wrong`, `wrong_person_or_party`, `out_of_date`, `record_missing`, `translation`, `other`.
+
+**Coverage** (the `coverage` list on a place says what is loaded): `available` or `not_added_yet`. When a value is missing, show the designed "Not added yet" or "Requested by RTI" state, never an empty screen.
+
+### Source cards
+
+Wherever a page lists documents ("Sources", "Evidence", a work's paper trail), each document is a **source card**:
+
+```json
+{
+  "id": "11f1b85aeee2",
+  "type": "affidavit_form_26",
+  "title": { "en": "Affidavit, Test Candidate One" },
+  "issued_by": { "en": "Test Office" },
+  "official_reference": null,
+  "document_on": "2031-05-05",
+  "source_url": "https://example.org/pap-test/affidavit.pdf"
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `id` | The source's 12-character ID. Site page: `/source/{id}`. API: `GET /api/v1/records/{id}`. |
+| `type` | The kind of document, such as `sanction_order`, `affidavit_form_26`, `manifesto`, `portal_report`, `press_release`, `form_20`, `member_list` or `other`. |
+| `title`, `issued_by` | Text maps (`issued_by` may be `null`). |
+| `official_reference` | The document's own number ("KWA/ALV/WO/2026/88"), or `null`. |
+| `document_on` | The date on the document, or `null`. |
+| `source_url` | The original link, or `null`. |
+
+> **Note:** a "restricted, link only" source is never shown to the public. A card for one is left out of the list, and a single `source` field is `null`.
+
+## 8. Who uses the platform: roles
+
+Six kinds of people touch PAP. Only four of them sign in.
+
+| Role | Signs in? | What they do | 2FA |
+|---|---|---|---|
+| **Reader** | No | The public. Reads the website and the public API, and reports an error with `POST /api/v1/reports`. | n/a |
+| **Collector** | No | A research team member who fills the data collection workbook (Excel) from official documents. They never use the platform directly. | n/a |
+| **Extractor** | Yes | Uploads a filled workbook to the platform (the data sheet upload, [section 38](#38-data-sheet-upload)). The loaded values go live with a **?**. | optional |
+| **Checker** | Yes | Reviews what was loaded, with its source, and clicks **Verified** on each record ([section 30](#30-verified)). The **?** then drops. | optional |
+| **Editor** | Yes | Corrects, adds, withdraws and restores records by hand ([section 29](#29-records-find-read-add-correct-withdraw)), and handles reference lists, readers' reports, RTI requests, person merges and file uploads. An edit never overwrites: it adds a new value with a reason, which shows a **?** until a checker verifies it. | **required** |
+| **Admin** | Yes | Everything above, in every state, plus staff accounts and role grants ([section 28](#28-staff-accounts-admins)). | **required** |
+
+**How a value moves through the roles:**
+
+```mermaid
+flowchart LR
+    C[Collector<br/>fills the workbook] --> X[Extractor<br/>uploads it]
+    X --> L["Value is live<br/>with a ?"]
+    L --> K[Checker<br/>clicks Verified]
+    K --> V["Value is live,<br/>verified (no ?)"]
+    R[Reader<br/>reports an error] --> E[Editor<br/>corrects the value]
+    E --> L
+    V --> R
+```
+
+- **Nobody can sign up.** The database manager creates the first admin. Admins create every other account and grant its roles.
+- **One person may hold several roles.** For example, a checker who is also an extractor. The platform does not stop a person from verifying their own upload. Keep the roles separate by team practice if that matters.
+- **Roles are granted per state.** An editor for Kerala (`kl`) can change only Kerala records. National records (parties, fronts, state `in`) are open to every holder of the role. Only an admin can be national.
+- **Statuses cannot be set by anyone.** No role can type a promise or work status or a total. They are always computed from the evidence.
+
+The exact permission for every staff address is in [section 27](#27-roles-and-permissions).
+
+## 9. How the frontend uses this API
+
+There are two frontends. The **public website** uses only the public API. The **staff console** uses the staff API (and may read the public API to show how a page looks).
+
+> **Rule:** the public website must never call `/staff/v1/`. Everything a reader sees comes from `/api/v1/`, so the site works with no private data path.
+
+### Public website: which screen calls what
+
+| Screen | Calls |
+|---|---|
+| Landing, search box | `GET /api/v1/search?q=` as the reader types (2 or more letters) |
+| Place page (seat, local body, ward) | `GET /api/v1/places/{id}` for the header, counts, coverage and ward sabha visits; then `…/representatives` for the "who represents you" strip |
+| Seat page, results | `GET /api/v1/places/{id}/elections`, then `GET /api/v1/contests/{id}` for one result |
+| Seat page, past members | `GET /api/v1/places/{id}/terms` |
+| Local body page | `GET /api/v1/places/{id}`, `…/wards` (ward grid), `…/composition` (seats per party), `…/terms` |
+| Lists of places | `GET /api/v1/places?type=&parent=&within=&q=` |
+| District page | `GET /api/v1/places/{district id}` and `GET /api/v1/places?parent={district id}` |
+| People directory | `GET /api/v1/people?level=&party=&place=&year=&tenure=` |
+| Person page | `GET /api/v1/people/{id}` (offices, elections, declaration summary, links, sources) |
+| Person page, full declaration | `GET /api/v1/affidavits/{id}` (the ID from the person's `declaration.id`) |
+| Person page, all declarations | `GET /api/v1/affidavits?person={id}` |
+| Party list | `GET /api/v1/parties` (alphabetical, never ranked) |
+| Party page | `GET /api/v1/parties/{id}` and `GET /api/v1/manifestos?issuer={party id}` |
+| Election page | `GET /api/v1/elections/{id}`; all elections: `GET /api/v1/elections` |
+| Manifesto page | `GET /api/v1/manifestos/{id}` and `GET /api/v1/promises?manifesto={id}` |
+| Place page, promises | `GET /api/v1/manifestos?place={id}` and `GET /api/v1/promises?place={id}` (the status tabs use `meta.status_counts`) |
+| Promise page | `GET /api/v1/promises/{id}` |
+| Works list | `GET /api/v1/works?place=&status=&fund=&fy=&category=` (the total is `meta.totals`) |
+| Work page | `GET /api/v1/works/{id}`, then `GET /api/v1/observations?work={id}` for site checks |
+| Ward sabha, see all | `GET /api/v1/observations?place={ward id}&kind=ward_sabha_visit` |
+| Funds and debt | `GET /api/v1/funds?place={id}`, `GET /api/v1/loans?place={local body id}` |
+| Source page | `GET /api/v1/records/{hash12}` |
+| Constituency overview | `GET /api/v1/overview?place={id}` |
+| "What changed" page and feeds | `GET /api/v1/changes?since=` |
+| "Report an error" form | `POST /api/v1/reports` |
+| Any empty state | `coverage` on `GET /api/v1/places/{id}` says whether a topic is "not added yet" |
+
+**On every public page:**
+- Show each fact's source, the "as of" date (`as_of`), and a **?** on unverified values.
+- Link the "report an error" button to the form, passing the page path and the record's ID.
+- Offer the same page in the other language (`en` and `ml`).
+- Never rank, score or colour parties. Lists come in alphabetical or official order; keep that order.
+
+### Staff console: the main flows
+
+**Sign-in and session.** The access token lives in memory only. The refresh cookie keeps the session going for up to 12 hours.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as Staff member
+    participant C as Console
+    participant A as API /staff/v1/auth
+    U->>C: username or email + password
+    C->>A: POST /login {login, password}
+    alt 2FA is on for the account
+        A-->>C: 200 {signed_in: false, mfa_required: true, mfa_token}
+        U->>C: 6-digit code (or a recovery code)
+        C->>A: POST /login/mfa {mfa_token, code}
+    end
+    A-->>C: 200 {signed_in: true, access, user}<br/>+ Set-Cookie: pap_refresh (httpOnly)
+    C->>C: keep access token in memory<br/>check user.pending
+    alt user.pending is not empty
+        C->>U: show "change password" or "set up 2FA" screen first
+    end
+    loop every call
+        C->>A: Authorization: Bearer <access>
+    end
+    Note over C,A: about 10 minutes later the access token expires
+    C->>A: POST /refresh (cookie sent automatically)
+    A-->>C: 200 {access} + a new cookie (the old one is now dead)
+```
+
+**First sign-in of a new account.** Until `user.pending` is empty, every other staff call answers `403` with the step as its code.
+
+```mermaid
+flowchart TD
+    S[POST /auth/login] --> P{user.pending}
+    P -- password_change_required --> PW[POST /auth/me/password<br/>current_password, new_password]
+    PW --> P2{still pending?}
+    P -- mfa_enrolment_required --> EN[POST /auth/me/mfa/enrol<br/>show QR code]
+    P2 -- mfa_enrolment_required --> EN
+    EN --> CF[POST /auth/me/mfa/confirm<br/>code → 10 recovery codes, shown once]
+    CF --> OK[Ready: every allowed call works]
+    P -- empty --> OK
+    P2 -- empty --> OK
+    P -- mfa_sign_in_required --> RE[Sign out, sign in again with the 2FA code]
+```
+
+**Correct a value, then verify it.** An editor's change and a checker's click are two different people's steps.
+
+```mermaid
+sequenceDiagram
+    participant E as Editor
+    participant K as Checker
+    participant A as API /staff/v1
+    participant P as Public site
+    E->>A: GET /kinds/{kind}/records?q=  (find the record)
+    E->>A: GET /records/{id}  (fields, sources, history, claim_ids)
+    E->>A: PATCH /records/{id}?check=1  (preview the change)
+    A-->>E: 200 {changed: before → after, saved: false}
+    E->>A: PATCH /records/{id}  {values, reason, source, expected}
+    A-->>E: 200 {saved: true}
+    A-->>P: new value goes live with a ?
+    K->>A: GET /unverified  (records still showing ?)
+    K->>A: GET /records/{id}  (check value against the source)
+    K->>A: POST /records/{id}/verify  {expected}
+    A-->>P: the ? drops
+```
+
+**Upload a data sheet.** Check first, confirm, then upload the same file.
+
+```mermaid
+flowchart LR
+    F[Choose .xlsx] --> CH[POST /collection-uploads/check]
+    CH --> R{data.can_upload}
+    R -- false --> FIX[Show the problems.<br/>No upload button.<br/>Fix the sheet and check again]
+    R -- true --> W[Show headline, totals and warnings.<br/>Ask to confirm]
+    W --> UP[POST /collection-uploads<br/>file + confirm_token]
+    UP --> D{status}
+    D -- 201 --> DONE[Show the upload report]
+    D -- 400 confirmation_required --> CH
+    D -- 422 rejected / checks_failed --> FIX
+```
+
+**Handle a reader's error report.**
+
+```mermaid
+flowchart LR
+    R[Reader: POST /api/v1/reports] --> Q[Staff: GET /staff/v1/reports]
+    Q --> O[GET /reports/ref]
+    O --> CK[POST /reports/ref/check]
+    CK --> FX{Is the reader right?}
+    FX -- yes --> ED[Correct the record<br/>PATCH /records/id] --> CL["POST /reports/ref/close<br/>resolution: corrected + claim_id"]
+    FX -- no --> CL2["POST /reports/ref/close<br/>resolution: explained + note"]
+    CL --> N[A dated public note appears on the record's page]
+    CL2 --> N
+    O -.-> SRC[POST /reports/ref/sources<br/>keep the reader's link as a source]
+```
+
+**Merge two records of one person.**
+
+```mermaid
+flowchart LR
+    MQ[GET /merge-queue<br/>loader's 'maybe the same person'] --> RS[POST /merge-queue/id/resolve<br/>match_existing / mint_new / reject]
+    M[POST /merges<br/>from_person_id → into_person_id] --> P[Old ID now opens the kept person]
+    P -.undo.-> RV[POST /merges/merge_id/reverse]
+```
+
+### Special notes for the console
+
+> **Show only what the person can do.** Read `GET /staff/v1/auth/me` once after sign-in. It lists the person's roles and states. Hide buttons that their roles do not allow rather than letting them hit `403 role_required`.
+
+> **Always preview writes.** Every staff write accepts `?check=1`. The server runs the whole change, answers with the before and after, and saves nothing. Use it for a "review your change" step.
+
+> **Send `expected`.** Edit forms should send the `claim_id` of each field the person saw. If someone else changed that field in the meantime, the answer is `409 changed_meanwhile` and nothing is saved, so no one silently overwrites another person's work.
+
+> **Every write needs a `reason`.** It is stored with the change and shown in the record's history.
+
+> **Delete means withdraw.** A withdrawn record leaves every public page and total, but its history stays, and it can be restored.
+
+> **One refresh at a time.** Two tabs refreshing with the same cookie at the same moment sign the person out, because the server treats the second use as a stolen cookie. Run one refresh and share its result between tabs.
+
+---
+
+# Part 2: Public API (`/api/v1/`)
+
+Everything here is read-only, needs no key or sign-in, and is open to every origin. The one write is the readers' error report ([section 25](#25-report-an-error)).
+
+## 10. Health checks
+
+Two probes for load balancers and uptime monitors. They are never cached.
+
+### `GET /health/`
+Liveness: the API process answers. It does not touch the database, so a database outage does not restart healthy containers.
+
+```bash
+curl "https://pap-api.devwithpranav.in/health/"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "status": "ok"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/health/"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /health/ready/`
+Readiness: the API's database answers. When it does not, the answer is `503 unavailable` with `details.checks` showing which part failed.
+
+```bash
+curl "https://pap-api.devwithpranav.in/health/ready/"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "checks": {
+      "database": true
+    },
+    "status": "ok"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/health/ready/"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 11. Places
+
+A **place** is a state, a Lok Sabha seat, an Assembly seat, a local body, a ward or a district. Seats and local bodies overlap; they do not nest. A ward belongs to one local body.
+
+> **Note:** ward numbers changed in the 2025 delimitation. Never join wards on their number; use the ward ID, which carries the delimitation year.
+
+### `GET /api/v1/places`
+Lists places. **Paged.**
+
+| Param | Meaning |
+|---|---|
+| `type` | Only this place type ([code list](#7-code-lists)), such as `assembly_constituency` or `ward`. |
+| `parent` | Only the places directly below this place, such as the local bodies of a district or the wards of a local body. |
+| `within` | Every place anywhere inside this place (not the place itself). |
+| `q` | The English or Malayalam name contains this text (case ignored). |
+| `limit`, `offset` | Paging. |
+
+Order: place type, then seat or ward number, then English name. Each item is a card: `head` is the current head (MP, MLA, president, mayor or ward member) for list cards, and `local_body_count` and `ward_count` are counts for seats.
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/places?limit=3"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "363a34a61fc24200db10a01f83d74291"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": [
+    {
+      "delimitation_year": 2008,
+      "head": null,
+      "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:69",
+      "lgd_code": null,
+      "local_body": null,
+      "local_body_count": 0,
+      "local_body_type": null,
+      "name": {
+        "claim_id": "01a27da8-9c36-7202-9fa7-3df98eb2fe2b",
+        "source": "583d4f4c94f0",
+        "source_url": "https://www.ceo.kerala.gov.in/pdf/03-DELIMITATION/01-FO-KERALA.pdf",
+        "value": {
+          "en": "Kaipamangalam",
+          "ml": "കയ്പമംഗലം"
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "number": 69,
+      "seat_type": "ac",
+      "slug": "kaipamangalam",
+      "type": "assembly_constituency",
+      "ward_count": 0
+    },
+    {
+      "delimitation_year": 2008,
+      "head": null,
+      "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:72",
+      "lgd_code": null,
+      "local_body": null,
+      "local_body_count": 0,
+      "local_body_type": null,
+      "name": {
+        "claim_id": "01a27da8-9c3b-7c26-9bb3-f191f505cb98",
+        "source": "583d4f4c94f0",
+        "source_url": "https://www.ceo.kerala.gov.in/pdf/03-DELIMITATION/01-FO-KERALA.pdf",
+        "value": {
+          "en": "Chalakudy",
+          "ml": "ചാലക്കുടി"
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "number": 72,
+      "seat_type": "ac",
+      "slug": "chalakudy",
+      "type": "assembly_constituency",
+      "ward_count": 0
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "next": "/api/v1/places?limit=3&offset=3",
+    "self": "/api/v1/places?limit=3"
+  },
+  "meta": {
+    "lang": "en",
+    "limit": 3,
+    "offset": 0,
+    "total": 851
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+Filter examples:
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/places?type=assembly_constituency&limit=2"
+curl "https://pap-api.devwithpranav.in/api/v1/places?parent=ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fdelimitation%3A2008%2Fpc%3A12&limit=3"
+curl "https://pap-api.devwithpranav.in/api/v1/places?q=kalam&limit=3"
+```
+
+### `GET /api/v1/places/{id}`
+The page of one place. `{id}` is the place ID as it is, with its slashes.
+
+| Key | Meaning |
+|---|---|
+| `type`, `seat_type`, `number`, `delimitation_year`, `lgd_code` | What the place is. `seat_type` is `ac` or `pc` for seats. `lgd_code` is the official Local Government Directory code of a local body. |
+| `name` | A fact (text map). |
+| `slug` | The ASCII name for the page address. It is cosmetic: the ID is what resolves. |
+| `lok_sabha_seat`, `assembly_seats`, `local_body`, `local_body_type`, `district` | The places it relates to. |
+| `representatives` | Who represents it now. Each holding has `person`, `party` (a fact), `level`, `role`, `term`, `start_on`, `end_on`, `portfolio`, `is_current` and `for_place` (the place the office belongs to). |
+| `summary` | Counts and money: local bodies, wards, people in office, works, completed works, promises, moving promises, debt, and `money` (sanctioned, released and spent paise). All computed. |
+| `coverage` | What is loaded for this place by topic. Use it to show "Not added yet" or "Requested by RTI" instead of an empty section. |
+| `ward_sabha_visits` | A ward's latest ward sabha visits (see [observations](#19-field-observations)). |
+| `check` | How many facts on the page are verified or not, and when they were last checked. |
+| `updated_at` | When anything on the page last changed. |
+
+An Assembly seat:
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/places/ocd-division/country:in/state:kl/delimitation:2008/ac:77"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "9783543009b351f3e6b4b24412ec4dc5"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "assembly_seats": [],
+    "check": {
+      "checker_count": 0,
+      "last_checked_at": null,
+      "unverified_fact_count": 0,
+      "verified_fact_count": 4
+    },
+    "coverage": [],
+    "delimitation_year": 2008,
+    "district": null,
+    "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+    "lgd_code": null,
+    "local_body": null,
+    "local_body_type": null,
+    "lok_sabha_seat": {
+      "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+      "name": {
+        "en": "Ernakulam",
+        "ml": "എറണാകുളം"
+      },
+      "number": 12
+    },
+    "name": {
+      "claim_id": "01a27da8-9c51-7351-b54d-0a2a8abcb680",
+      "source": "e6ed15f05ab6",
+      "source_url": "https://www.ceo.kerala.gov.in/ceokerala/pdf/govt_orders/legislative-assembly-2026/statistical-report/10-Detailed_Results_1778164525.pdf",
+      "value": {
+        "en": "Kalamassery",
+        "ml": "കളമശ്ശേരി"
+      },
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "number": 77,
+    "representatives": [
+      {
+        "end_on": null,
+        "for_place": {
+          "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+          "name": {
+            "en": "Ernakulam",
+            "ml": "എറണാകുളം"
+          },
+          "number": 12,
+          "type": "lok_sabha_constituency"
+        },
+        "is_current": true,
+        "level": "mp",
+        "party": {
+          "claim_id": "01a27da8-ae38-727a-995c-0d9235daef46",
+          "source": "afc322dfed26",
+          "source_url": "https://sansad.in/ls/members",
+          "value": {
+            "id": "pap-party:in/inc",
+            "short_name": {
+              "en": "INC"
+            }
+          },
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "person": {
+          "id": "pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08",
+          "name": {
+            "en": "Hibi Eden",
+            "ml": "ഹൈബി ഈഡൻ"
+          },
+          "photo": "https://pap-media.devwithpranav.in/e7b240c0a023f0e5419525c48a75a02a5fa7ed8c58150cda418d95257505f674.webp",
+          "slug": "hibi-eden"
+        },
+        "portfolio": {
+          "claim_id": "01a241c1-cd0c-7407-8b74-3a64132db6bb",
+          "source": "fe0c7e37ce8f",
+          "source_url": "https://sansad.in/ls/members",
+          "value": {
+            "en": "Member of Parliament (18th Lok Sabha)"
+          },
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "role": "mp",
+        "start_on": {
+          "claim_id": "01a27da8-ae39-770b-9e57-ef4f805f76d5",
+          "source": "afc322dfed26",
+          "source_url": "https://sansad.in/ls/members",
+          "value": "2024-06-04",
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "term": "2024"
+      },
+      {
+        "end_on": null,
+        "for_place": {
+          "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+          "name": {
+            "en": "Kalamassery",
+            "ml": "കളമശ്ശേരി"
+          },
+          "number": 77,
+          "type": "assembly_constituency"
+        },
+        "is_current": true,
+        "level": "mla",
+        "party": {
+          "claim_id": "01a27da8-ae43-761b-8529-8c27170c09fc",
+          "source": "0393c5e92b20",
+          "source_url": "https://niyamasabha.org/codes/cmin-new.htm",
+          "value": {
+            "id": "pap-party:in/iuml",
+            "short_name": {
+              "en": "IUML"
+            }
+          },
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "person": {
+          "id": "pap-person:01a241c1-bfa8-7edc-b6b4-37f3823324d6",
+          "name": {
+            "en": "V.E Abdul Gafoor",
+            "ml": "വി. ഇ. അബ്ദുൽ ഗഫൂർ"
+          },
+          "photo": "https://pap-media.devwithpranav.in/d3eb5cf97d03893d27b502a9a655b4d4c4242b0d41868d7ab56ad503979f915d.jpg",
+          "slug": "v-e-abdul-gafoor"
+        },
+        "portfolio": {
+          "claim_id": "01a241c1-ccab-7c9f-ae40-cb34d084a122",
+          "source": "6a73424b8abc",
+          "source_url": "https://www.niyamasabha.org/codes/members.htm",
+          "value": {
+            "en": "Minister for Fisheries, Harbour Engineering and Social Justice"
+          },
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "role": "mla",
+        "start_on": {
+          "claim_id": "01a241c1-ccaa-7dbe-8831-5ffcdf753c6c",
+          "source": "6a73424b8abc",
+          "source_url": "https://www.niyamasabha.org/codes/members.htm",
+          "value": "2026-05-21",
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "term": "2026"
+      }
+    ],
+    "seat_type": "ac",
+    "slug": "kalamassery",
+    "summary": {
+      "assembly_seat_count": 0,
+      "completed_work_count": 0,
+      "debt": null,
+      "local_body_count": 6,
+      "local_body_counts": {
+        "gp": 4,
+        "mty": 2
+      },
+      "money": {
+        "released_paise": null,
+        "sanctioned_paise": null,
+        "spent_paise": null
+      },
+      "moving_promise_count": 0,
+      "people_in_office": 168,
+      "promise_count": 0,
+      "ward_count": 164,
+      "work_count": 18
+    },
+    "type": "assembly_constituency",
+    "updated_at": "2026-12-16 07:02:11.469406+00:00",
+    "ward_sabha_visits": []
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/places/ocd-division/country:in/state:kl/delimitation:2008/ac:77"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+A local body (`GET /api/v1/places/ocd-division/country:in/state:kl/mty:252224`) and a ward have the same keys. In Malayalam (`?lang=ml`), only `meta.lang` changes, because every text map already holds both languages.
+
+### `GET /api/v1/places/{id}/representatives`
+Who represents a place: the "who represents you" strip. **Not paged.**
+
+| Param | Meaning |
+|---|---|
+| `level` | Default: `mp,mla,local_body_head,ward_member` (the strip). `all` gives every level, including ministers and deputies. Or a comma list of [levels](#7-code-lists). |
+| `year`, `tenure`, `election_type` | The shared [people filters](#people-filters-placeyeartenureelection_type). With `year` or `tenure`, past holders are listed too. |
+
+For a ward, the strip includes the ward member, the local body's head, the MLA and the MP whose seats overlap it.
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/places/ocd-division/country:in/state:kl/delimitation:2008/ac:77/representatives"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "647c075e7c6f0955c764631224fee4a9"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": [
+    {
+      "end_on": null,
+      "for_place": {
+        "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+        "name": {
+          "en": "Ernakulam",
+          "ml": "എറണാകുളം"
+        },
+        "number": 12,
+        "type": "lok_sabha_constituency"
+      },
+      "is_current": true,
+      "level": "mp",
+      "party": {
+        "claim_id": "01a27da8-ae38-727a-995c-0d9235daef46",
+        "source": "afc322dfed26",
+        "source_url": "https://sansad.in/ls/members",
+        "value": {
+          "id": "pap-party:in/inc",
+          "short_name": {
+            "en": "INC"
+          }
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "person": {
+        "id": "pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08",
+        "name": {
+          "en": "Hibi Eden",
+          "ml": "ഹൈബി ഈഡൻ"
+        },
+        "photo": "https://pap-media.devwithpranav.in/e7b240c0a023f0e5419525c48a75a02a5fa7ed8c58150cda418d95257505f674.webp",
+        "slug": "hibi-eden"
+      },
+      "portfolio": {
+        "claim_id": "01a241c1-cd0c-7407-8b74-3a64132db6bb",
+        "source": "fe0c7e37ce8f",
+        "source_url": "https://sansad.in/ls/members",
+        "value": {
+          "en": "Member of Parliament (18th Lok Sabha)"
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "role": "mp",
+      "start_on": {
+        "claim_id": "01a27da8-ae39-770b-9e57-ef4f805f76d5",
+        "source": "afc322dfed26",
+        "source_url": "https://sansad.in/ls/members",
+        "value": "2024-06-04",
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "term": "2024"
+    },
+    {
+      "end_on": null,
+      "for_place": {
+        "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+        "name": {
+          "en": "Kalamassery",
+          "ml": "കളമശ്ശേരി"
+        },
+        "number": 77,
+        "type": "assembly_constituency"
+      },
+      "is_current": true,
+      "level": "mla",
+      "party": {
+        "claim_id": "01a27da8-ae43-761b-8529-8c27170c09fc",
+        "source": "0393c5e92b20",
+        "source_url": "https://niyamasabha.org/codes/cmin-new.htm",
+        "value": {
+          "id": "pap-party:in/iuml",
+          "short_name": {
+            "en": "IUML"
+          }
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "person": {
+        "id": "pap-person:01a241c1-bfa8-7edc-b6b4-37f3823324d6",
+        "name": {
+          "en": "V.E Abdul Gafoor",
+          "ml": "വി. ഇ. അബ്ദുൽ ഗഫൂർ"
+        },
+        "photo": "https://pap-media.devwithpranav.in/d3eb5cf97d03893d27b502a9a655b4d4c4242b0d41868d7ab56ad503979f915d.jpg",
+        "slug": "v-e-abdul-gafoor"
+      },
+      "portfolio": {
+        "claim_id": "01a241c1-ccab-7c9f-ae40-cb34d084a122",
+        "source": "6a73424b8abc",
+        "source_url": "https://www.niyamasabha.org/codes/members.htm",
+        "value": {
+          "en": "Minister for Fisheries, Harbour Engineering and Social Justice"
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "role": "mla",
+      "start_on": {
+        "claim_id": "01a241c1-ccaa-7dbe-8831-5ffcdf753c6c",
+        "source": "6a73424b8abc",
+        "source_url": "https://www.niyamasabha.org/codes/members.htm",
+        "value": "2026-05-21",
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "term": "2026"
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/places/ocd-division/country:in/state:kl/delimitation:2008/ac:77/representatives"
+  },
+  "meta": {
+    "lang": "en",
+    "total": 2
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /api/v1/places/{id}/wards`
+A local body's ward grid: every ward with its current member and party. **Not paged.** Any place other than a local body answers `400`.
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/places/ocd-division/country:in/state:kl/mty:252224/wards"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "dc84c8a142c02de8b6f52d0e60a978ab"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": [
+    {
+      "id": "ocd-division/country:in/state:kl/mty:252224/delimitation:2025/ward:1",
+      "member": {
+        "id": "pap-person:01a241c1-d4a7-7b53-b66c-4ddd3207f542",
+        "name": {
+          "en": "Siji Gireesh",
+          "ml": "സിജി ഗിരീഷ്"
+        }
+      },
+      "number": 1,
+      "party": {
+        "id": "pap-party:in/cpi_m",
+        "short_name": {
+          "en": "CPI(M)"
+        }
+      }
+    },
+    {
+      "id": "ocd-division/country:in/state:kl/mty:252224/delimitation:2025/ward:2",
+      "member": {
+        "id": "pap-person:01a241c1-d4af-726a-9448-47e53be6b4d1",
+        "name": {
+          "en": "Ali Thayyath",
+          "ml": "അലി തയ്യത്ത്"
+        }
+      },
+      "number": 2,
+      "party": {
+        "id": "pap-party:in/inc",
+        "short_name": {
+          "en": "INC"
+        }
+      }
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/places/ocd-division/country:in/state:kl/mty:252224/wards"
+  },
+  "meta": {
+    "lang": "en",
+    "total": 46
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /api/v1/places/{id}/composition`
+Seats per party in a local body's current council, counted from its ward members. `party.id` is `null` with `independent: true` for independents. `majority_needed` is half the seats plus one. Before any council is loaded, every key is `null` and `parties` is empty.
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/places/ocd-division/country:in/state:kl/mty:252224/composition"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "87e83c1d51fe7cd66925b24e9a4de2c6"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "majority_needed": 24,
+    "parties": [
+      {
+        "party": {
+          "id": "pap-party:in/bjp",
+          "short_name": {
+            "en": "BJP"
+          }
+        },
+        "seat_count": 1
+      },
+      {
+        "party": {
+          "id": "pap-party:in/cpi_m",
+          "short_name": {
+            "en": "CPI(M)"
+          }
+        },
+        "seat_count": 11
+      }
+    ],
+    "seat_total": 46,
+    "term": "2025-2030"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/places/ocd-division/country:in/state:kl/mty:252224/composition"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /api/v1/places/{id}/terms`
+A seat's past and present members, newest term first. For a local body, the council terms that are loaded (term keys only). **Not paged.**
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/places/ocd-division/country:in/state:kl/delimitation:2008/ac:77/terms"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "af982984600831b0a53ad91016037c44"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": [
+    {
+      "is_current": true,
+      "party": {
+        "claim_id": "01a27da8-ae43-761b-8529-8c27170c09fc",
+        "source": "0393c5e92b20",
+        "source_url": "https://niyamasabha.org/codes/cmin-new.htm",
+        "value": {
+          "id": "pap-party:in/iuml",
+          "short_name": {
+            "en": "IUML"
+          }
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "person": {
+        "id": "pap-person:01a241c1-bfa8-7edc-b6b4-37f3823324d6",
+        "name": {
+          "en": "V.E Abdul Gafoor",
+          "ml": "വി. ഇ. അബ്ദുൽ ഗഫൂർ"
+        },
+        "slug": "v-e-abdul-gafoor"
+      },
+      "role": "mla",
+      "start_on": {
+        "claim_id": "01a241c1-ccaa-7dbe-8831-5ffcdf753c6c",
+        "source": "6a73424b8abc",
+        "source_url": "https://www.niyamasabha.org/codes/members.htm",
+        "value": "2026-05-21",
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "term": "2026"
+    },
+    {
+      "is_current": false,
+      "party": {
+        "claim_id": "01a289a2-c050-7657-836e-d51a09eaa634",
+        "source": "a0005606cd3a",
+        "source_url": "https://www.niyamasabha.org/codes/members%20-%2015kla.htm",
+        "value": {
+          "id": "pap-party:in/cpi_m",
+          "short_name": {
+            "en": "CPI(M)"
+          }
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "person": {
+        "id": "pap-person:01a241c1-bf95-7bc3-a937-d1c12240b75d",
+        "name": {
+          "en": "P Rajeeve",
+          "ml": "പി. രാജീവ്"
+        },
+        "slug": "p-rajeeve"
+      },
+      "role": "mla",
+      "start_on": {
+        "claim_id": "01a289a2-c051-7e6b-b6f0-f602b9f6c628",
+        "source": "a0005606cd3a",
+        "source_url": "https://www.niyamasabha.org/codes/members%20-%2015kla.htm",
+        "value": "2021-05-03",
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "term": "2021"
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/places/ocd-division/country:in/state:kl/delimitation:2008/ac:77/terms"
+  },
+  "meta": {
+    "lang": "en",
+    "total": 2
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /api/v1/places/{id}/elections`
+Every contest held for this seat, newest first, with full results. Same items as [`GET /api/v1/contests`](#get-apiv1contests). **Not paged.**
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/places/ocd-division/country:in/state:kl/delimitation:2008/ac:77/elections"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "8ad4f151fbf4d79d1b9a539a6d187976"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": [
+    {
+      "candidates": [
+        {
+          "age_at_election": {
+            "claim_id": "01a241c1-c4e9-7b89-a929-71dd5c3b617b",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": 49,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "candidacy_id": "pap-candidacy:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a241c1-bfa8-7edc-b6b4-37f3823324d6",
+          "declared_winner": {
+            "claim_id": "01a241c1-c4e7-76ef-8736-e2d0bc6dbdfc",
+            "source": "1ecd2e7efb23",
+            "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+            "value": true,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "evm_votes": {
+            "claim_id": "01a241c1-c4e5-7d1a-8e08-62304f6f4965",
+            "source": "1ecd2e7efb23",
+            "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+            "value": 79661,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "name_on_ballot": {
+            "claim_id": "01a241c1-c4e8-7b2a-9c69-ad7584fa489d",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": "Adv. V E Abdul Gafoor",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "party": {
+            "claim_id": "01a241c1-c4e8-70bd-996e-c7a34a5c6a4d",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": {
+              "id": "pap-party:in/iuml",
+              "short_name": {
+                "en": "IUML"
+              }
+            },
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "person": {
+            "id": "pap-person:01a241c1-bfa8-7edc-b6b4-37f3823324d6",
+            "name": {
+              "en": "V.E Abdul Gafoor",
+              "ml": "വി. ഇ. അബ്ദുൽ ഗഫൂർ"
+            },
+            "slug": "v-e-abdul-gafoor"
+          },
+          "position": 1,
+          "postal_votes": {
+            "claim_id": "01a241c1-c4e6-7f75-a753-f5ecf6b51ab3",
+            "source": "1ecd2e7efb23",
+            "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+            "value": 945,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "symbol": {
+            "claim_id": "01a241c1-c4e9-73ee-997d-3191f7f4de82",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": "\"Ladder\"",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "vote_share_pct": 49.35,
+          "votes": {
+            "claim_id": "01a241c1-c4e6-7213-a8ba-83518b6fc56a",
+            "source": "1ecd2e7efb23",
+            "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+            "value": 80606,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          }
+        },
+        {
+          "age_at_election": {
+            "claim_id": "01a241c1-c4f2-735b-9f4a-d0729821527d",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": 59,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "candidacy_id": "pap-candidacy:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a241c1-bf95-7bc3-a937-d1c12240b75d",
+          "declared_winner": {
+            "value": false
+          },
+          "evm_votes": {
+            "claim_id": "01a241c1-c4ef-7ddc-9d31-f86a3c673739",
+            "source": "1ecd2e7efb23",
+            "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+            "value": 63413,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "name_on_ballot": {
+            "claim_id": "01a241c1-c4f1-7498-898d-a64432f829d5",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": "P Rajeeve",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "party": {
+            "claim_id": "01a241c1-c4f1-76a6-bb9a-44e50ab300c1",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": {
+              "id": "pap-party:in/cpi_m",
+              "short_name": {
+                "en": "CPI(M)"
+              }
+            },
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "person": {
+            "id": "pap-person:01a241c1-bf95-7bc3-a937-d1c12240b75d",
+            "name": {
+              "en": "P Rajeeve",
+              "ml": "പി. രാജീവ്"
+            },
+            "slug": "p-rajeeve"
+          },
+          "position": 2,
+          "postal_votes": {
+            "claim_id": "01a241c1-c4ef-7d9e-ba05-84b3f54bb52c",
+            "source": "1ecd2e7efb23",
+            "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+            "value": 881,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "symbol": {
+            "claim_id": "01a241c1-c4f2-798f-a261-af4a5299312b",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": "\"Hammer, Sickle and Star\"",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "vote_share_pct": 39.36,
+          "votes": {
+            "claim_id": "01a241c1-c4f0-78e7-8567-835c5a163720",
+            "source": "1ecd2e7efb23",
+            "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+            "value": 64294,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          }
+        }
+      ],
+      "election": {
+        "count_on": "2026-05-04",
+        "id": "pap-election:eci/kl/2026-04/ac-general",
+        "name": {
+          "en": "Kerala Assembly 2026"
+        },
+        "year": 2026
+      },
+      "electors": {
+        "claim_id": "01a241c1-c527-7371-917e-a84575f4650c",
+        "source": "1ecd2e7efb23",
+        "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+        "value": 197775,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "id": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+      "margin_pct_points": 9.99,
+      "margin_votes": 16312,
+      "nota_votes": {
+        "claim_id": "01a241c1-c526-711a-94af-0427629839e1",
+        "source": "1ecd2e7efb23",
+        "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+        "value": 1319,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "rejected_votes": {
+        "claim_id": "01a241c1-c528-7fbc-b68d-1643154c7532",
+        "source": "1ecd2e7efb23",
+        "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+        "value": 133,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "seat": {
+        "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+        "name": {
+          "en": "Kalamassery",
+          "ml": "കളമശ്ശേരി"
+        },
+        "number": 77,
+        "type": "ac"
+      },
+      "tendered_votes": {
+        "claim_id": "01a241c1-c529-789f-b349-9f87b7728970",
+        "source": "1ecd2e7efb23",
+        "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+        "value": 0,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "turnout_pct": 82.66,
+      "valid_votes": {
+        "claim_id": "01a241c1-c527-7e6a-85bc-1baf71af4597",
+        "source": "1ecd2e7efb23",
+        "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+        "value": 162026,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "valid_votes_calculated": 162026,
+      "votes_polled": {
+        "claim_id": "01a241c1-c529-748c-b22e-bbb6ecfbc6ff",
+        "source": "1ecd2e7efb23",
+        "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+        "value": 163478,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      }
+    },
+    {
+      "candidates": [
+        {
+          "age_at_election": {
+            "claim_id": "01a27da8-a52e-70a7-be36-6fd992910019",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 53,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "candidacy_id": "pap-candidacy:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a241c1-bf95-7bc3-a937-d1c12240b75d",
+          "declared_winner": {
+            "claim_id": "01a241c1-bf9d-76ab-95ee-d477b6c80ab7",
+            "source": "7f86a9c07df7",
+            "source_url": "https://www.ceo.kerala.gov.in/election-history",
+            "value": true,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "evm_votes": {
+            "claim_id": "01a27da8-a531-7600-8ac7-70afabd3efcd",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 75757,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "name_on_ballot": {
+            "claim_id": "01a27da8-a52a-7dbc-b130-87ef5d7683be",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": "P. RAJEEVE",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "party": {
+            "claim_id": "01a27da8-a52c-7e65-aa34-39122ae47236",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": {
+              "id": "pap-party:in/cpi_m",
+              "short_name": {
+                "en": "CPI(M)"
+              }
+            },
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "person": {
+            "id": "pap-person:01a241c1-bf95-7bc3-a937-d1c12240b75d",
+            "name": {
+              "en": "P Rajeeve",
+              "ml": "പി. രാജീവ്"
+            },
+            "slug": "p-rajeeve"
+          },
+          "position": 1,
+          "postal_votes": {
+            "claim_id": "01a27da8-a533-7b8e-92a2-2ad7dbc2f9a5",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 1384,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "symbol": {
+            "claim_id": "01a27da8-a52d-79ce-998a-50dffa74c059",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": "\"Hammer, Sickle and Star\"",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "vote_share_pct": 49.49,
+          "votes": {
+            "claim_id": "01a27da8-a534-752f-840f-b1d17b355f89",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 77141,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          }
+        },
+        {
+          "age_at_election": {
+            "claim_id": "01a27da8-a543-791d-92cd-7e52679a887f",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 44,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "candidacy_id": "pap-candidacy:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a241c1-bfa8-7edc-b6b4-37f3823324d6",
+          "declared_winner": {
+            "value": false
+          },
+          "evm_votes": {
+            "claim_id": "01a27da8-a545-73c8-8373-e590a6bf1891",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 60829,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "name_on_ballot": {
+            "claim_id": "01a27da8-a53e-7599-a6fd-d7d01144be51",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": "V. E. ABDUL GAFOOR",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "party": {
+            "claim_id": "01a27da8-a541-7426-ae2b-1137241ec85c",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": {
+              "id": "pap-party:in/iuml",
+              "short_name": {
+                "en": "IUML"
+              }
+            },
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "person": {
+            "id": "pap-person:01a241c1-bfa8-7edc-b6b4-37f3823324d6",
+            "name": {
+              "en": "V.E Abdul Gafoor",
+              "ml": "വി. ഇ. അബ്ദുൽ ഗഫൂർ"
+            },
+            "slug": "v-e-abdul-gafoor"
+          },
+          "position": 2,
+          "postal_votes": {
+            "claim_id": "01a27da8-a546-7e60-a6a8-802bfb2376f2",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 976,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "symbol": {
+            "claim_id": "01a27da8-a542-7ec2-9947-feab239e0755",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": "\"Ladder\"",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "vote_share_pct": 39.65,
+          "votes": {
+            "claim_id": "01a27da8-a547-78f3-a471-b2619c295b62",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 61805,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          }
+        }
+      ],
+      "election": {
+        "count_on": "2021-05-02",
+        "id": "pap-election:eci/kl/2021-04/ac-general",
+        "name": {
+          "en": "Kerala Assembly 2021"
+        },
+        "year": 2021
+      },
+      "electors": {
+        "claim_id": "01a27da8-9d68-74ea-825a-62d673a24666",
+        "source": "deef23efef21",
+        "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+        "value": 201781,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "id": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+      "margin_pct_points": 9.84,
+      "margin_votes": 15336,
+      "nota_votes": {
+        "claim_id": "01a27da8-9d69-7f53-be47-06b6a9a5c0a2",
+        "source": "deef23efef21",
+        "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+        "value": 1518,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "rejected_votes": {
+        "claim_id": "01a27da8-9d69-7459-a97a-1b5e45ef97c8",
+        "source": "deef23efef21",
+        "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+        "value": 352,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "seat": {
+        "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+        "name": {
+          "en": "Kalamassery",
+          "ml": "കളമശ്ശേരി"
+        },
+        "number": 77,
+        "type": "ac"
+      },
+      "tendered_votes": {
+        "claim_id": "01a27da8-9d6a-761b-a5ad-31ef5469538a",
+        "source": "deef23efef21",
+        "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+        "value": 4,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "turnout_pct": 77.42,
+      "valid_votes": {
+        "claim_id": "01a241c1-c00f-7802-836c-77e06d7d8327",
+        "source": "7f86a9c07df7",
+        "source_url": "https://www.ceo.kerala.gov.in/election-history",
+        "value": 154345,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "valid_votes_calculated": 154345,
+      "votes_polled": {
+        "claim_id": "01a27da8-9d6b-7706-9781-37c0a23ce8bf",
+        "source": "deef23efef21",
+        "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+        "value": 156215,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      }
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/places/ocd-division/country:in/state:kl/delimitation:2008/ac:77/elections"
+  },
+  "meta": {
+    "lang": "en",
+    "total": 2
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 12. People
+
+### `GET /api/v1/people`
+The directory of people in office: one row per **holding** (a person in one office), not per person. **Paged.**
+
+| Param | Meaning |
+|---|---|
+| `level` | One [level](#7-code-lists): `mp`, `mla`, `local_body_head` or `ward_member`. |
+| `party` | A party ID, or `independent` for people with no party. |
+| `place`, `year`, `tenure`, `election_type` | The shared [people filters](#people-filters-placeyeartenureelection_type). |
+| `limit`, `offset` | Paging. |
+
+Order: level (MP, MLA, head, ward member), then local body or place name, ward number, person name. Without `year` or `tenure`, only current holders are listed.
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/people?limit=2"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "056658227fbacd0df2c6bc78e0d3b242"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": [
+    {
+      "committee": null,
+      "end_on": null,
+      "is_current": true,
+      "level": "mp",
+      "local_body": null,
+      "party": {
+        "claim_id": "01a27da8-adf8-7b1a-8fe8-45df769c5f10",
+        "source": "7e3f0bca7f66",
+        "source_url": "https://mplads.mospi.gov.in/digigov/dashboard.html",
+        "value": {
+          "id": "pap-party:in/inc",
+          "short_name": {
+            "en": "INC"
+          }
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "person": {
+        "id": "pap-person:01a241c1-c810-739f-88a0-ad187e21d128",
+        "name": {
+          "en": "Benny Behanan",
+          "ml": "ബെന്നി ബെഹനാൻ"
+        },
+        "photo": "https://pap-media.devwithpranav.in/125074c0adf23d3570a0a89dbadfeee52260da46a74d70a59297fdaaf4438600.webp",
+        "slug": "benny-behanan"
+      },
+      "place": {
+        "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:11",
+        "name": {
+          "en": "Chalakudy",
+          "ml": "ചാലക്കുടി"
+        },
+        "number": 11,
+        "type": "lok_sabha_constituency"
+      },
+      "portfolio": {
+        "claim_id": "01a241c1-cd05-757c-8793-6f0fd6cb9944",
+        "source": "6a73424b8abc",
+        "source_url": "https://www.niyamasabha.org/codes/members.htm",
+        "value": {
+          "en": "Member of Parliament (18th Lok Sabha)"
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "role": "mp",
+      "start_on": {
+        "claim_id": "01a27da8-adf8-7b61-8adf-241ccf934059",
+        "source": "7e3f0bca7f66",
+        "source_url": "https://mplads.mospi.gov.in/digigov/dashboard.html",
+        "value": "2024-06-04",
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "term": "2024"
+    },
+    {
+      "committee": null,
+      "end_on": null,
+      "is_current": true,
+      "level": "mp",
+      "local_body": null,
+      "party": {
+        "claim_id": "01a27da8-ae38-727a-995c-0d9235daef46",
+        "source": "afc322dfed26",
+        "source_url": "https://sansad.in/ls/members",
+        "value": {
+          "id": "pap-party:in/inc",
+          "short_name": {
+            "en": "INC"
+          }
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "person": {
+        "id": "pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08",
+        "name": {
+          "en": "Hibi Eden",
+          "ml": "ഹൈബി ഈഡൻ"
+        },
+        "photo": "https://pap-media.devwithpranav.in/e7b240c0a023f0e5419525c48a75a02a5fa7ed8c58150cda418d95257505f674.webp",
+        "slug": "hibi-eden"
+      },
+      "place": {
+        "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+        "name": {
+          "en": "Ernakulam",
+          "ml": "എറണാകുളം"
+        },
+        "number": 12,
+        "type": "lok_sabha_constituency"
+      },
+      "portfolio": {
+        "claim_id": "01a241c1-cd0c-7407-8b74-3a64132db6bb",
+        "source": "fe0c7e37ce8f",
+        "source_url": "https://sansad.in/ls/members",
+        "value": {
+          "en": "Member of Parliament (18th Lok Sabha)"
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "role": "mp",
+      "start_on": {
+        "claim_id": "01a27da8-ae39-770b-9e57-ef4f805f76d5",
+        "source": "afc322dfed26",
+        "source_url": "https://sansad.in/ls/members",
+        "value": "2024-06-04",
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "term": "2024"
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "next": "/api/v1/people?limit=2&offset=2",
+    "self": "/api/v1/people?limit=2"
+  },
+  "meta": {
+    "lang": "en",
+    "limit": 2,
+    "offset": 0,
+    "total": 813
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+Examples:
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/people?level=mla&limit=2"
+curl "https://pap-api.devwithpranav.in/api/v1/people?level=mla&tenure=2016-2021&limit=2"
+curl "https://pap-api.devwithpranav.in/api/v1/people?party=independent"
+```
+
+### `GET /api/v1/people/{id}`
+One person's page.
+
+| Key | Meaning |
+|---|---|
+| `name`, `gender` | Facts. |
+| `photo` | A link to the portrait, or `null`. |
+| `offices` | Every office held, current first. |
+| `elections` | Every contest they stood in, with the result. |
+| `declaration` | A summary of their latest affidavit: age, education, occupation, declared cases and convictions, asset and liability totals. The full affidavit is at [`GET /api/v1/affidavits/{declaration.id}`](#13-affidavits-declarations). |
+| `affidavits` | Every affidavit they filed, as summaries. |
+| `links` | Official profile pages and other links, each a fact. |
+| `sources` | Source cards for the person page's Sources tab. |
+| `coverage`, `check`, `updated_at` | As on a place. |
+
+> **Note on merged people:** if `{id}` was merged into another person, the answer is the kept person, and their `id` differs from the one you asked for. Redirect the page to the new `id`.
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/people/pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "f24c5c85b15d040fcf70cea1eacb76cc"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "affidavits": [
+      {
+        "age": {
+          "claim_id": "01a27da8-af7b-7241-b951-0506291bfd9b",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": 40,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "declared_case_count": {
+          "claim_id": "01a27da8-af7e-72b3-ae2a-c707fc2a7a72",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": 8,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "declared_conviction_count": {
+          "claim_id": "01a27da8-af7f-77b0-ac4b-c37244cb6b6a",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": 2,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "election": {
+          "id": "pap-election:eci/in/2024-04/pc-general",
+          "name": {
+            "en": "Lok Sabha 2024"
+          },
+          "year": 2024
+        },
+        "filed_on": null,
+        "highest_education": {
+          "claim_id": "01a27da8-af7d-7714-a466-cc747a2e7223",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": "graduate",
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "id": "pap-affidavit:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12#pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08@undated",
+        "occupation": {
+          "claim_id": "01a27da8-af7c-7171-8fb8-2cf749ef282b",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": {
+            "en": "SOCIAL WORKER"
+          },
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "seat": {
+          "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+          "name": {
+            "en": "Ernakulam",
+            "ml": "എറണാകുളം"
+          },
+          "number": 12,
+          "type": "pc"
+        },
+        "totals": {
+          "assets_paise": null,
+          "immovable_paise": null,
+          "liabilities_paise": 429012200,
+          "movable_paise": null
+        }
+      }
+    ],
+    "check": {
+      "checker_count": 0,
+      "last_checked_at": null,
+      "unverified_fact_count": 0,
+      "verified_fact_count": 3
+    },
+    "coverage": {
+      "affidavits": "available",
+      "promises": "not_added_yet",
+      "works": "not_added_yet"
+    },
+    "declaration": {
+      "age": {
+        "claim_id": "01a27da8-af7b-7241-b951-0506291bfd9b",
+        "source": "a5663f20510e",
+        "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+        "value": 40,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "declared_case_count": {
+        "claim_id": "01a27da8-af7e-72b3-ae2a-c707fc2a7a72",
+        "source": "a5663f20510e",
+        "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+        "value": 8,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "declared_conviction_count": {
+        "claim_id": "01a27da8-af7f-77b0-ac4b-c37244cb6b6a",
+        "source": "a5663f20510e",
+        "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+        "value": 2,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "election": {
+        "id": "pap-election:eci/in/2024-04/pc-general",
+        "name": {
+          "en": "Lok Sabha 2024"
+        },
+        "year": 2024
+      },
+      "filed_on": null,
+      "highest_education": {
+        "claim_id": "01a27da8-af7d-7714-a466-cc747a2e7223",
+        "source": "a5663f20510e",
+        "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+        "value": "graduate",
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "id": "pap-affidavit:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12#pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08@undated",
+      "occupation": {
+        "claim_id": "01a27da8-af7c-7171-8fb8-2cf749ef282b",
+        "source": "a5663f20510e",
+        "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+        "value": {
+          "en": "SOCIAL WORKER"
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "seat": {
+        "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+        "name": {
+          "en": "Ernakulam",
+          "ml": "എറണാകുളം"
+        },
+        "number": 12,
+        "type": "pc"
+      },
+      "totals": {
+        "assets_paise": null,
+        "immovable_paise": null,
+        "liabilities_paise": 429012200,
+        "movable_paise": null
+      }
+    },
+    "elections": [
+      {
+        "contest_id": "pap-contest:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+        "declared_winner": true,
+        "election": {
+          "id": "pap-election:eci/in/2024-04/pc-general",
+          "name": {
+            "en": "Lok Sabha 2024"
+          },
+          "year": 2024
+        },
+        "party": {
+          "claim_id": "01a241c1-cb35-7713-9b83-eb8c30ccf6bb",
+          "source": "1ee42c856add",
+          "source_url": "https://www.eci.gov.in/statistical-reports",
+          "value": {
+            "id": "pap-party:in/inc",
+            "short_name": {
+              "en": "INC"
+            }
+          },
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "position": 1,
+        "seat": {
+          "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+          "name": {
+            "en": "Ernakulam",
+            "ml": "എറണാകുളം"
+          },
+          "number": 12,
+          "type": "pc"
+        },
+        "vote_share_pct": 52.97,
+        "votes": {
+          "claim_id": "01a241c1-cb32-78b7-9543-823dfb634ad8",
+          "source": "1ee42c856add",
+          "source_url": "https://www.eci.gov.in/statistical-reports",
+          "value": 482317,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        }
+      },
+      {
+        "contest_id": "pap-contest:eci/in/2019-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+        "declared_winner": true,
+        "election": {
+          "id": "pap-election:eci/in/2019-04/pc-general",
+          "name": {
+            "en": "Lok Sabha 2019"
+          },
+          "year": 2019
+        },
+        "party": {
+          "claim_id": "01a241c1-c8df-775d-a084-bb50726604a2",
+          "source": "48ac3a974d01",
+          "source_url": "https://www.eci.gov.in/statistical-reports",
+          "value": {
+            "id": "pap-party:in/inc",
+            "short_name": {
+              "en": "INC"
+            }
+          },
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "position": 1,
+        "seat": {
+          "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+          "name": {
+            "en": "Ernakulam",
+            "ml": "എറണാകുളം"
+          },
+          "number": 12,
+          "type": "pc"
+        },
+        "vote_share_pct": 50.79,
+        "votes": {
+          "claim_id": "01a241c1-c8db-7724-b759-d8548a702b95",
+          "source": "48ac3a974d01",
+          "source_url": "https://www.eci.gov.in/statistical-reports",
+          "value": 491263,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        }
+      }
+    ],
+    "gender": {
+      "claim_id": "01a27da8-ae3c-7e96-8818-d4f4f4a0fa20",
+      "source": "afc322dfed26",
+      "source_url": "https://sansad.in/ls/members",
+      "value": "male",
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "id": "pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08",
+    "links": [
+      {
+        "kind": "official_profile_page",
+        "url": {
+          "claim_id": "01a27da8-af3d-79b1-b0e5-624e3706d852",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": "https://affidavit.eci.gov.in/show-profile/eyJpdiI6IlJQQTJ2ZHRSZHl3U0ZaVmR2U3NmWEE9PSIsInZhbHVlIjoibEJPYW10ODZXSExtNTNDUHFybEZRdz09IiwibWFjIjoiNzY4OWM0NDE3ODZkZTY0MWM2OTFhODBmNjU1YmVlMGJiYzc1ZTYwNTkzZDFhMWExYmYxOTEzZGM1YzM4YWFmOCIsInRhZyI6Ii…",
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        }
+      }
+    ],
+    "name": {
+      "en": {
+        "claim_id": "01a27da8-ae3a-7201-b740-f93fc6120d76",
+        "source": "afc322dfed26",
+        "source_url": "https://sansad.in/ls/members",
+        "value": "Hibi Eden",
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "ml": {
+        "claim_id": "01a27da8-ae3b-7fbf-9bbb-09b914e4db8f",
+        "source": "afc322dfed26",
+        "source_url": "https://sansad.in/ls/members",
+        "value": "ഹൈബി ഈഡൻ",
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      }
+    },
+    "offices": [
+      {
+        "committee": null,
+        "end_on": null,
+        "is_current": true,
+        "level": "mp",
+        "party": {
+          "claim_id": "01a27da8-ae38-727a-995c-0d9235daef46",
+          "source": "afc322dfed26",
+          "source_url": "https://sansad.in/ls/members",
+          "value": {
+            "id": "pap-party:in/inc",
+            "short_name": {
+              "en": "INC"
+            }
+          },
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "place": {
+          "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+          "name": {
+            "en": "Ernakulam",
+            "ml": "എറണാകുളം"
+          },
+          "number": 12,
+          "type": "lok_sabha_constituency"
+        },
+        "portfolio": {
+          "claim_id": "01a241c1-cd0c-7407-8b74-3a64132db6bb",
+          "source": "fe0c7e37ce8f",
+          "source_url": "https://sansad.in/ls/members",
+          "value": {
+            "en": "Member of Parliament (18th Lok Sabha)"
+          },
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "role": "mp",
+        "start_on": {
+          "claim_id": "01a27da8-ae39-770b-9e57-ef4f805f76d5",
+          "source": "afc322dfed26",
+          "source_url": "https://sansad.in/ls/members",
+          "value": "2024-06-04",
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "term": "2024"
+      },
+      {
+        "committee": null,
+        "end_on": "2024-06-05",
+        "is_current": false,
+        "level": "mp",
+        "party": {
+          "claim_id": "01a289a2-c0fd-7a34-81c0-a97a99867bd3",
+          "source": "a24aa056221e",
+          "source_url": "https://www.eci.gov.in/statistical-reports",
+          "value": {
+            "id": "pap-party:in/inc",
+            "short_name": {
+              "en": "INC"
+            }
+          },
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "place": {
+          "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+          "name": {
+            "en": "Ernakulam",
+            "ml": "എറണാകുളം"
+          },
+          "number": 12,
+          "type": "lok_sabha_constituency"
+        },
+        "portfolio": null,
+        "role": "mp",
+        "start_on": {
+          "claim_id": "01a289a2-c0fe-7496-ad3b-5b39d0a20b62",
+          "source": "a24aa056221e",
+          "source_url": "https://www.eci.gov.in/statistical-reports",
+          "value": "2019-05-25",
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "term": "2019"
+      }
+    ],
+    "photo": "https://pap-media.devwithpranav.in/e7b240c0a023f0e5419525c48a75a02a5fa7ed8c58150cda418d95257505f674.webp",
+    "slug": "hibi-eden",
+    "sources": [
+      {
+        "document_on": "2024-06-05",
+        "id": "e5e36f326577",
+        "issued_by": {
+          "en": "President's Secretariat, Rashtrapati Bhavan"
+        },
+        "official_reference": null,
+        "source_url": "https://presidentofindia.gov.in/press_releases/press-communique-15",
+        "title": {
+          "en": "Press communique: President dissolves the 17th Lok Sabha (5 June 2024)"
+        },
+        "type": "press_release"
+      },
+      {
+        "document_on": null,
+        "id": "fe0c7e37ce8f",
+        "issued_by": {
+          "en": "Lok Sabha Secretariat"
+        },
+        "official_reference": null,
+        "source_url": "https://sansad.in/ls/members",
+        "title": {
+          "en": "Members of Lok Sabha"
+        },
+        "type": "official_roster"
+      }
+    ],
+    "updated_at": "2026-12-04 15:52:25.974895+00:00"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/people/pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 13. Affidavits (declarations)
+
+An affidavit is the declaration a candidate files with the Election Commission (Form 26). The API shows only what was declared.
+
+> **Required note:** whenever criminal cases are shown, also show: "A pending case is not a conviction." Cases come only from affidavits, never from news.
+
+### `GET /api/v1/affidavits?person={id}`
+A person's affidavits, newest first, as summaries. `person` is required (`400` without it). **Not paged.**
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/affidavits?person=pap-person%3A01a241c1-c8d6-7176-994d-312a76fc8a08"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "98c17a040533765cdc044bf97564bfc4"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": [
+    {
+      "age": {
+        "claim_id": "01a27da8-af7b-7241-b951-0506291bfd9b",
+        "source": "a5663f20510e",
+        "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+        "value": 40,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "declared_case_count": {
+        "claim_id": "01a27da8-af7e-72b3-ae2a-c707fc2a7a72",
+        "source": "a5663f20510e",
+        "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+        "value": 8,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "declared_conviction_count": {
+        "claim_id": "01a27da8-af7f-77b0-ac4b-c37244cb6b6a",
+        "source": "a5663f20510e",
+        "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+        "value": 2,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "election": {
+        "id": "pap-election:eci/in/2024-04/pc-general",
+        "name": {
+          "en": "Lok Sabha 2024"
+        },
+        "year": 2024
+      },
+      "filed_on": null,
+      "highest_education": {
+        "claim_id": "01a27da8-af7d-7714-a466-cc747a2e7223",
+        "source": "a5663f20510e",
+        "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+        "value": "graduate",
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "id": "pap-affidavit:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12#pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08@undated",
+      "occupation": {
+        "claim_id": "01a27da8-af7c-7171-8fb8-2cf749ef282b",
+        "source": "a5663f20510e",
+        "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+        "value": {
+          "en": "SOCIAL WORKER"
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "seat": {
+        "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+        "name": {
+          "en": "Ernakulam",
+          "ml": "എറണാകുളം"
+        },
+        "number": 12,
+        "type": "pc"
+      },
+      "totals": {
+        "assets_paise": null,
+        "immovable_paise": null,
+        "liabilities_paise": 429012200,
+        "movable_paise": null
+      }
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/affidavits?person=pap-person%3A01a241c1-c8d6-7176-994d-312a76fc8a08"
+  },
+  "meta": {
+    "lang": "en",
+    "total": 1
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /api/v1/affidavits/{id}`
+The full declaration: personal details, education, occupation, assets, liabilities, criminal cases as declared, totals, and the source. Affidavit IDs contain `#` and `@`; encode the whole ID (`encodeURIComponent`).
+
+| Key | Meaning |
+|---|---|
+| `name_in_affidavit`, `age`, `occupation`, `highest_education`, `filed_on` | Facts, as declared. |
+| `education` | The education lines declared. |
+| `assets`, `liabilities` | Each declared item, with its value in paise. |
+| `cases` | Each declared criminal case: status (pending or convicted), sections, court. |
+| `totals` | Asset and liability totals, computed from the lines. |
+| `declared_case_count`, `declared_conviction_count` | As declared. |
+| `person`, `party`, `seat`, `election`, `source` | What it belongs to and the document it comes from. |
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/affidavits/pap-affidavit:eci/in/2024-04/pc-general%23ocd-division/country:in/state:kl/delimitation:2008/pc:12%23pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08%40undated"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "b41c8f07ca36b54d9e6d0eb8c5927e46"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "age": {
+      "claim_id": "01a27da8-af7b-7241-b951-0506291bfd9b",
+      "source": "a5663f20510e",
+      "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+      "value": 40,
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "assets": [
+      {
+        "amount_paise": {
+          "claim_id": "01a27da8-b053-7bd4-a44a-21713935e6e3",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": 480000000,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "description": null,
+        "id": "pap-affidavit:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12#pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08@undated#asset:immovable-inherited-current-market-value:self",
+        "is_subtotal": true,
+        "kind": "immovable",
+        "owner": "self",
+        "type": null
+      },
+      {
+        "amount_paise": {
+          "claim_id": "01a27da8-b04d-7008-b07d-a5108bc1eb8f",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": 0,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "description": null,
+        "id": "pap-affidavit:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12#pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08@undated#asset:immovable-self-acquired-current-market-value:self",
+        "is_subtotal": true,
+        "kind": "immovable",
+        "owner": "self",
+        "type": null
+      }
+    ],
+    "cases": [
+      {
+        "case_number": {
+          "claim_id": "01a27da8-b171-76b9-a4f1-993ae949e1c2",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": "CC 1036/2021",
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "convicted": null,
+        "court": null,
+        "court_check": null,
+        "declared_status": {
+          "claim_id": "01a27da8-b171-76c2-b8f2-b9098f2b2aab",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": "pending",
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "id": "pap-affidavit:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12#pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08@undated#case:cc-1036-2021",
+        "police_station": null,
+        "sections": null,
+        "sentence": null
+      },
+      {
+        "case_number": {
+          "claim_id": "01a27da8-b16b-7aac-b71c-164b173c893f",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": "CC 1041/2021",
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "convicted": null,
+        "court": null,
+        "court_check": null,
+        "declared_status": {
+          "claim_id": "01a27da8-b16b-73e7-b066-a7d84713a35f",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": "pending",
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "id": "pap-affidavit:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12#pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08@undated#case:cc-1041-2021",
+        "police_station": null,
+        "sections": null,
+        "sentence": null
+      }
+    ],
+    "check": {
+      "checker_count": 0,
+      "last_checked_at": null,
+      "unverified_fact_count": 0,
+      "verified_fact_count": 6
+    },
+    "declared_case_count": {
+      "claim_id": "01a27da8-af7e-72b3-ae2a-c707fc2a7a72",
+      "source": "a5663f20510e",
+      "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+      "value": 8,
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "declared_conviction_count": {
+      "claim_id": "01a27da8-af7f-77b0-ac4b-c37244cb6b6a",
+      "source": "a5663f20510e",
+      "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+      "value": 2,
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "education": [
+      {
+        "id": "pap-affidavit:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12#pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08@undated#education:21e8145ea6b6",
+        "institution": {
+          "claim_id": "01a27da8-afed-74cd-b21f-8104e253719d",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": {
+            "en": "SACRED HEART COLLEGE THEVARA"
+          },
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "qualification": {
+          "claim_id": "01a27da8-afec-7a50-b33f-c7863641db07",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": {
+            "en": "BACHELOR OF COMMERCE"
+          },
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "year": {
+          "claim_id": "01a27da8-afed-72d0-a9c9-6da4a453e365",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": "2003 - 2004",
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        }
+      }
+    ],
+    "election": {
+      "id": "pap-election:eci/in/2024-04/pc-general",
+      "name": {
+        "en": "Lok Sabha 2024"
+      },
+      "year": 2024
+    },
+    "filed_on": null,
+    "highest_education": {
+      "claim_id": "01a27da8-af7d-7714-a466-cc747a2e7223",
+      "source": "a5663f20510e",
+      "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+      "value": "graduate",
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "id": "pap-affidavit:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12#pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08@undated",
+    "liabilities": [
+      {
+        "amount_paise": {
+          "claim_id": "01a27da8-b0a6-787f-b637-df231adbe8c5",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": 0,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "description": null,
+        "id": "pap-affidavit:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12#pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08@undated#liability:government-dues-total:self",
+        "owner": "self",
+        "type": "government_dues"
+      },
+      {
+        "amount_paise": {
+          "claim_id": "01a27da8-b0aa-7c31-a0c2-2c646ce27a51",
+          "source": "a5663f20510e",
+          "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+          "value": 429012200,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "description": null,
+        "id": "pap-affidavit:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12#pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08@undated#liability:loans-from-banks-financial-institutions-and-others-total:self",
+        "owner": "self",
+        "type": null
+      }
+    ],
+    "name_in_affidavit": {
+      "claim_id": "01a27da8-af7a-795c-a90d-cc4875d49713",
+      "source": "a5663f20510e",
+      "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+      "value": "HIBI EDEN",
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "occupation": {
+      "claim_id": "01a27da8-af7c-7171-8fb8-2cf749ef282b",
+      "source": "a5663f20510e",
+      "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+      "value": {
+        "en": "SOCIAL WORKER"
+      },
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "party": {
+      "claim_id": "01a241c1-cb35-7713-9b83-eb8c30ccf6bb",
+      "source": "1ee42c856add",
+      "source_url": "https://www.eci.gov.in/statistical-reports",
+      "value": {
+        "id": "pap-party:in/inc",
+        "short_name": {
+          "en": "INC"
+        }
+      },
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "person": {
+      "id": "pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08",
+      "name": {
+        "en": "Hibi Eden",
+        "ml": "ഹൈബി ഈഡൻ"
+      },
+      "photo": "https://pap-media.devwithpranav.in/e7b240c0a023f0e5419525c48a75a02a5fa7ed8c58150cda418d95257505f674.webp",
+      "slug": "hibi-eden"
+    },
+    "seat": {
+      "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+      "name": {
+        "en": "Ernakulam",
+        "ml": "എറണാകുളം"
+      },
+      "number": 12,
+      "type": "pc"
+    },
+    "source": {
+      "document_on": null,
+      "id": "a5663f20510e",
+      "issued_by": {
+        "en": "Election Commission of India (affidavit.eci.gov.in)"
+      },
+      "official_reference": null,
+      "source_url": "https://affidavit.eci.gov.in/affidavit-pdf-download/eyJpdiI6IkVHb3p4R1hPZkczd3JiQ2w1WEkxb3c9PSIsInZhbHVlIjoiWjA0bXNoR0tvUHdTamV2UStaQjZSZ2xuV0xweWY4NEdSbDFDQmlMdDNLS0hTV3BTZDVDNjNjV1BZdXAvVW1ZQjNqKzhxM0RHeEM4MVc4TTMvb29OYlYwek5qWHN0MHY0VzJO…",
+      "title": {
+        "en": "Form 26 affidavit, Hibi Eden, 12 Ernakulam, Lok Sabha 2024 (file PC12_1.pdf)"
+      },
+      "type": "affidavit_form_26"
+    },
+    "totals": {
+      "assets_paise": null,
+      "immovable_paise": null,
+      "liabilities_paise": 429012200,
+      "movable_paise": null
+    },
+    "updated_at": "2026-12-16 07:02:11.469406+00:00"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/affidavits/pap-affidavit:eci/in/2024-04/pc-general%23ocd-division/country:in/state:kl/delimitation:2008/pc:12%23pap-person:01a241c1-c8d6-7176-994d-312a76fc8a08@undated"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 14. Parties
+
+Parties are always listed in **alphabetical order** of their short name. They are never ranked, scored or coloured differently.
+
+### `GET /api/v1/parties`
+Every party with its seat counts. An extra row with `id: null` counts independents. **Not paged.**
+
+| Param | Meaning |
+|---|---|
+| `place` | Count seats only inside this place. |
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/parties"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "46ae486e95d56e72d741898f07f56421"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": [
+    {
+      "id": "pap-party:in/aaap",
+      "name": {
+        "en": "AAAP"
+      },
+      "seats": {},
+      "short_name": {
+        "en": "AAAP"
+      },
+      "slug": "aaap"
+    },
+    {
+      "id": "pap-party:in/apoi",
+      "name": {
+        "en": "APoI"
+      },
+      "seats": {},
+      "short_name": {
+        "en": "APoI"
+      },
+      "slug": "apoi"
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/parties"
+  },
+  "meta": {
+    "lang": "en",
+    "total": 36
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /api/v1/parties/{id}`
+One party: its seats, and its current MPs, MLAs and local body heads in `representatives`.
+
+| Param | Meaning |
+|---|---|
+| `place`, `year`, `tenure`, `election_type` | Narrow the `representatives`. |
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/parties/pap-party:in/aaap"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "8d8f9b900c64b2c9ffc6948a350ec93d"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "id": "pap-party:in/aaap",
+    "name": {
+      "claim_id": "01a241c1-c4da-7dad-be50-1f51acaeb6e4",
+      "source": "392c817257bf",
+      "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+      "value": {
+        "en": "AAAP"
+      },
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "representatives": [],
+    "seats": {},
+    "short_name": {
+      "claim_id": "01a241c1-c4da-7dad-be50-1f51acaeb6e4",
+      "source": "392c817257bf",
+      "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+      "value": {
+        "en": "AAAP"
+      },
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "slug": "aaap"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/parties/pap-party:in/aaap"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 15. Elections and contests
+
+An **election** is one poll, such as the 2026 Kerala Assembly general election. A **contest** is one seat's race in it, with every candidate.
+
+### `GET /api/v1/elections`
+Every election we hold results for, newest first. **Not paged.**
+
+| Param | Meaning |
+|---|---|
+| `year`, `tenure` | The election year, or a range of years. |
+| `election_type` | `assembly`, `lok_sabha` or `local_body`. |
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/elections"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "4038943e70c841001aba6c5398a239fa"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": [
+    {
+      "authority": "eci",
+      "count_on": "2026-05-04",
+      "id": "pap-election:eci/kl/2026-04/ac-general",
+      "name": {
+        "en": "Kerala Assembly 2026"
+      },
+      "type": "ac_general",
+      "year": 2026
+    },
+    {
+      "authority": "eci",
+      "count_on": "2024-06-04",
+      "id": "pap-election:eci/in/2024-04/pc-general",
+      "name": {
+        "en": "Lok Sabha 2024"
+      },
+      "type": "pc_general",
+      "year": 2024
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/elections"
+  },
+  "meta": {
+    "lang": "en",
+    "total": 5
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /api/v1/elections/{id}`
+One election with all its contests.
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/elections/pap-election:eci/kl/2026-04/ac-general"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "8a51f6f686077d0926501882c5da1373"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "authority": "eci",
+    "contests": [
+      {
+        "election": {
+          "count_on": "2026-05-04",
+          "id": "pap-election:eci/kl/2026-04/ac-general",
+          "name": {
+            "en": "Kerala Assembly 2026"
+          },
+          "year": 2026
+        },
+        "electors": {
+          "claim_id": "01a27da8-9cf2-72a4-9de4-123c1fd38f27",
+          "source": "5d9232300b52",
+          "source_url": "https://www.ceo.kerala.gov.in/ceokerala/pdf/govt_orders/legislative-assembly-2026/form-20/AC074.pdf",
+          "value": 180412,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "id": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:74",
+        "margin_pct_points": 19.27,
+        "margin_votes": 28434,
+        "nota_votes": {
+          "claim_id": "01a241c1-c444-7b7a-bb64-9d3a688c4fe6",
+          "source": "392c817257bf",
+          "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+          "value": 845,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "rejected_votes": {
+          "claim_id": "01a27da8-9cf4-7a81-be4c-36f642ace99d",
+          "source": "5d9232300b52",
+          "source_url": "https://www.ceo.kerala.gov.in/ceokerala/pdf/govt_orders/legislative-assembly-2026/form-20/AC074.pdf",
+          "value": 293,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "seat": {
+          "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:74",
+          "name": {
+            "en": "Perumbavoor",
+            "ml": "പെരുമ്പാവൂർ"
+          },
+          "number": 74,
+          "type": "ac"
+        },
+        "tendered_votes": {
+          "claim_id": "01a27da8-9cf5-7d4f-9745-330227f308ef",
+          "source": "5d9232300b52",
+          "source_url": "https://www.ceo.kerala.gov.in/ceokerala/pdf/govt_orders/legislative-assembly-2026/form-20/AC074.pdf",
+          "value": 0,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "turnout_pct": 81.94,
+        "valid_votes": null,
+        "valid_votes_calculated": 146684,
+        "votes_polled": {
+          "claim_id": "01a27da8-9cf7-7b30-a201-437366706ceb",
+          "source": "5d9232300b52",
+          "source_url": "https://www.ceo.kerala.gov.in/ceokerala/pdf/govt_orders/legislative-assembly-2026/form-20/AC074.pdf",
+          "value": 147822,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        }
+      },
+      {
+        "election": {
+          "count_on": "2026-05-04",
+          "id": "pap-election:eci/kl/2026-04/ac-general",
+          "name": {
+            "en": "Kerala Assembly 2026"
+          },
+          "year": 2026
+        },
+        "electors": {
+          "claim_id": "01a27da8-9cfa-776e-9966-3ed7128306ed",
+          "source": "4f7b1a0c3250",
+          "source_url": "https://www.ceo.kerala.gov.in/ceokerala/pdf/govt_orders/legislative-assembly-2026/form-20/AC075.pdf",
+          "value": 170480,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "id": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:75",
+        "margin_pct_points": 28.28,
+        "margin_votes": 37008,
+        "nota_votes": {
+          "claim_id": "01a241c1-c4af-7053-8199-aa75abc60484",
+          "source": "392c817257bf",
+          "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+          "value": 666,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "rejected_votes": {
+          "claim_id": "01a27da8-9cfc-7ebc-820f-c6980c845a1b",
+          "source": "4f7b1a0c3250",
+          "source_url": "https://www.ceo.kerala.gov.in/ceokerala/pdf/govt_orders/legislative-assembly-2026/form-20/AC075.pdf",
+          "value": 221,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "seat": {
+          "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:75",
+          "name": {
+            "en": "Angamaly",
+            "ml": "അങ്കമാലി"
+          },
+          "number": 75,
+          "type": "ac"
+        },
+        "tendered_votes": {
+          "claim_id": "01a27da8-9cfd-7736-af85-276520093c84",
+          "source": "4f7b1a0c3250",
+          "source_url": "https://www.ceo.kerala.gov.in/ceokerala/pdf/govt_orders/legislative-assembly-2026/form-20/AC075.pdf",
+          "value": 3,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "turnout_pct": 76.88,
+        "valid_votes": null,
+        "valid_votes_calculated": 130182,
+        "votes_polled": {
+          "claim_id": "01a27da8-9cff-7a79-8fdd-9daa6a300b73",
+          "source": "4f7b1a0c3250",
+          "source_url": "https://www.ceo.kerala.gov.in/ceokerala/pdf/govt_orders/legislative-assembly-2026/form-20/AC075.pdf",
+          "value": 131069,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        }
+      }
+    ],
+    "count_on": "2026-05-04",
+    "id": "pap-election:eci/kl/2026-04/ac-general",
+    "name": {
+      "en": "Kerala Assembly 2026"
+    },
+    "type": "ac_general",
+    "year": 2026
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/elections/pap-election:eci/kl/2026-04/ac-general"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /api/v1/contests`
+Contests with their totals. **Not paged.**
+
+| Param | Meaning |
+|---|---|
+| `election` | Only this election's contests. |
+| `place` | Only these seats (one seat ID or a comma list; each matches exactly). |
+| `year`, `tenure`, `election_type` | As for elections. |
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/contests?place=ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fdelimitation%3A2008%2Fac%3A77"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "1264f989df96738311eba65af43eb6fd"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": [
+    {
+      "candidates": [
+        {
+          "age_at_election": {
+            "claim_id": "01a241c1-c4e9-7b89-a929-71dd5c3b617b",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": 49,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "candidacy_id": "pap-candidacy:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a241c1-bfa8-7edc-b6b4-37f3823324d6",
+          "declared_winner": {
+            "claim_id": "01a241c1-c4e7-76ef-8736-e2d0bc6dbdfc",
+            "source": "1ecd2e7efb23",
+            "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+            "value": true,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "evm_votes": {
+            "claim_id": "01a241c1-c4e5-7d1a-8e08-62304f6f4965",
+            "source": "1ecd2e7efb23",
+            "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+            "value": 79661,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "name_on_ballot": {
+            "claim_id": "01a241c1-c4e8-7b2a-9c69-ad7584fa489d",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": "Adv. V E Abdul Gafoor",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "party": {
+            "claim_id": "01a241c1-c4e8-70bd-996e-c7a34a5c6a4d",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": {
+              "id": "pap-party:in/iuml",
+              "short_name": {
+                "en": "IUML"
+              }
+            },
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "person": {
+            "id": "pap-person:01a241c1-bfa8-7edc-b6b4-37f3823324d6",
+            "name": {
+              "en": "V.E Abdul Gafoor",
+              "ml": "വി. ഇ. അബ്ദുൽ ഗഫൂർ"
+            },
+            "slug": "v-e-abdul-gafoor"
+          },
+          "position": 1,
+          "postal_votes": {
+            "claim_id": "01a241c1-c4e6-7f75-a753-f5ecf6b51ab3",
+            "source": "1ecd2e7efb23",
+            "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+            "value": 945,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "symbol": {
+            "claim_id": "01a241c1-c4e9-73ee-997d-3191f7f4de82",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": "\"Ladder\"",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "vote_share_pct": 49.35,
+          "votes": {
+            "claim_id": "01a241c1-c4e6-7213-a8ba-83518b6fc56a",
+            "source": "1ecd2e7efb23",
+            "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+            "value": 80606,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          }
+        },
+        {
+          "age_at_election": {
+            "claim_id": "01a241c1-c4f2-735b-9f4a-d0729821527d",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": 59,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "candidacy_id": "pap-candidacy:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a241c1-bf95-7bc3-a937-d1c12240b75d",
+          "declared_winner": {
+            "value": false
+          },
+          "evm_votes": {
+            "claim_id": "01a241c1-c4ef-7ddc-9d31-f86a3c673739",
+            "source": "1ecd2e7efb23",
+            "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+            "value": 63413,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "name_on_ballot": {
+            "claim_id": "01a241c1-c4f1-7498-898d-a64432f829d5",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": "P Rajeeve",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "party": {
+            "claim_id": "01a241c1-c4f1-76a6-bb9a-44e50ab300c1",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": {
+              "id": "pap-party:in/cpi_m",
+              "short_name": {
+                "en": "CPI(M)"
+              }
+            },
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "person": {
+            "id": "pap-person:01a241c1-bf95-7bc3-a937-d1c12240b75d",
+            "name": {
+              "en": "P Rajeeve",
+              "ml": "പി. രാജീവ്"
+            },
+            "slug": "p-rajeeve"
+          },
+          "position": 2,
+          "postal_votes": {
+            "claim_id": "01a241c1-c4ef-7d9e-ba05-84b3f54bb52c",
+            "source": "1ecd2e7efb23",
+            "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+            "value": 881,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "symbol": {
+            "claim_id": "01a241c1-c4f2-798f-a261-af4a5299312b",
+            "source": "392c817257bf",
+            "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+            "value": "\"Hammer, Sickle and Star\"",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "vote_share_pct": 39.36,
+          "votes": {
+            "claim_id": "01a241c1-c4f0-78e7-8567-835c5a163720",
+            "source": "1ecd2e7efb23",
+            "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+            "value": 64294,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          }
+        }
+      ],
+      "election": {
+        "count_on": "2026-05-04",
+        "id": "pap-election:eci/kl/2026-04/ac-general",
+        "name": {
+          "en": "Kerala Assembly 2026"
+        },
+        "year": 2026
+      },
+      "electors": {
+        "claim_id": "01a241c1-c527-7371-917e-a84575f4650c",
+        "source": "1ecd2e7efb23",
+        "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+        "value": 197775,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "id": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+      "margin_pct_points": 9.99,
+      "margin_votes": 16312,
+      "nota_votes": {
+        "claim_id": "01a241c1-c526-711a-94af-0427629839e1",
+        "source": "1ecd2e7efb23",
+        "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+        "value": 1319,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "rejected_votes": {
+        "claim_id": "01a241c1-c528-7fbc-b68d-1643154c7532",
+        "source": "1ecd2e7efb23",
+        "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+        "value": 133,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "seat": {
+        "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+        "name": {
+          "en": "Kalamassery",
+          "ml": "കളമശ്ശേരി"
+        },
+        "number": 77,
+        "type": "ac"
+      },
+      "tendered_votes": {
+        "claim_id": "01a241c1-c529-789f-b349-9f87b7728970",
+        "source": "1ecd2e7efb23",
+        "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+        "value": 0,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "turnout_pct": 82.66,
+      "valid_votes": {
+        "claim_id": "01a241c1-c527-7e6a-85bc-1baf71af4597",
+        "source": "1ecd2e7efb23",
+        "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+        "value": 162026,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "valid_votes_calculated": 162026,
+      "votes_polled": {
+        "claim_id": "01a241c1-c529-748c-b22e-bbb6ecfbc6ff",
+        "source": "1ecd2e7efb23",
+        "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+        "value": 163478,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      }
+    },
+    {
+      "candidates": [
+        {
+          "age_at_election": {
+            "claim_id": "01a27da8-a52e-70a7-be36-6fd992910019",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 53,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "candidacy_id": "pap-candidacy:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a241c1-bf95-7bc3-a937-d1c12240b75d",
+          "declared_winner": {
+            "claim_id": "01a241c1-bf9d-76ab-95ee-d477b6c80ab7",
+            "source": "7f86a9c07df7",
+            "source_url": "https://www.ceo.kerala.gov.in/election-history",
+            "value": true,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "evm_votes": {
+            "claim_id": "01a27da8-a531-7600-8ac7-70afabd3efcd",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 75757,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "name_on_ballot": {
+            "claim_id": "01a27da8-a52a-7dbc-b130-87ef5d7683be",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": "P. RAJEEVE",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "party": {
+            "claim_id": "01a27da8-a52c-7e65-aa34-39122ae47236",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": {
+              "id": "pap-party:in/cpi_m",
+              "short_name": {
+                "en": "CPI(M)"
+              }
+            },
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "person": {
+            "id": "pap-person:01a241c1-bf95-7bc3-a937-d1c12240b75d",
+            "name": {
+              "en": "P Rajeeve",
+              "ml": "പി. രാജീവ്"
+            },
+            "slug": "p-rajeeve"
+          },
+          "position": 1,
+          "postal_votes": {
+            "claim_id": "01a27da8-a533-7b8e-92a2-2ad7dbc2f9a5",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 1384,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "symbol": {
+            "claim_id": "01a27da8-a52d-79ce-998a-50dffa74c059",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": "\"Hammer, Sickle and Star\"",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "vote_share_pct": 49.49,
+          "votes": {
+            "claim_id": "01a27da8-a534-752f-840f-b1d17b355f89",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 77141,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          }
+        },
+        {
+          "age_at_election": {
+            "claim_id": "01a27da8-a543-791d-92cd-7e52679a887f",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 44,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "candidacy_id": "pap-candidacy:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a241c1-bfa8-7edc-b6b4-37f3823324d6",
+          "declared_winner": {
+            "value": false
+          },
+          "evm_votes": {
+            "claim_id": "01a27da8-a545-73c8-8373-e590a6bf1891",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 60829,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "name_on_ballot": {
+            "claim_id": "01a27da8-a53e-7599-a6fd-d7d01144be51",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": "V. E. ABDUL GAFOOR",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "party": {
+            "claim_id": "01a27da8-a541-7426-ae2b-1137241ec85c",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": {
+              "id": "pap-party:in/iuml",
+              "short_name": {
+                "en": "IUML"
+              }
+            },
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "person": {
+            "id": "pap-person:01a241c1-bfa8-7edc-b6b4-37f3823324d6",
+            "name": {
+              "en": "V.E Abdul Gafoor",
+              "ml": "വി. ഇ. അബ്ദുൽ ഗഫൂർ"
+            },
+            "slug": "v-e-abdul-gafoor"
+          },
+          "position": 2,
+          "postal_votes": {
+            "claim_id": "01a27da8-a546-7e60-a6a8-802bfb2376f2",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 976,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "symbol": {
+            "claim_id": "01a27da8-a542-7ec2-9947-feab239e0755",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": "\"Ladder\"",
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          },
+          "vote_share_pct": 39.65,
+          "votes": {
+            "claim_id": "01a27da8-a547-78f3-a471-b2619c295b62",
+            "source": "deef23efef21",
+            "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+            "value": 61805,
+            "verified": true,
+            "verified_by": "research-team-offline-check"
+          }
+        }
+      ],
+      "election": {
+        "count_on": "2021-05-02",
+        "id": "pap-election:eci/kl/2021-04/ac-general",
+        "name": {
+          "en": "Kerala Assembly 2021"
+        },
+        "year": 2021
+      },
+      "electors": {
+        "claim_id": "01a27da8-9d68-74ea-825a-62d673a24666",
+        "source": "deef23efef21",
+        "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+        "value": 201781,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "id": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+      "margin_pct_points": 9.84,
+      "margin_votes": 15336,
+      "nota_votes": {
+        "claim_id": "01a27da8-9d69-7f53-be47-06b6a9a5c0a2",
+        "source": "deef23efef21",
+        "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+        "value": 1518,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "rejected_votes": {
+        "claim_id": "01a27da8-9d69-7459-a97a-1b5e45ef97c8",
+        "source": "deef23efef21",
+        "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+        "value": 352,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "seat": {
+        "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+        "name": {
+          "en": "Kalamassery",
+          "ml": "കളമശ്ശേരി"
+        },
+        "number": 77,
+        "type": "ac"
+      },
+      "tendered_votes": {
+        "claim_id": "01a27da8-9d6a-761b-a5ad-31ef5469538a",
+        "source": "deef23efef21",
+        "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+        "value": 4,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "turnout_pct": 77.42,
+      "valid_votes": {
+        "claim_id": "01a241c1-c00f-7802-836c-77e06d7d8327",
+        "source": "7f86a9c07df7",
+        "source_url": "https://www.ceo.kerala.gov.in/election-history",
+        "value": 154345,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "valid_votes_calculated": 154345,
+      "votes_polled": {
+        "claim_id": "01a27da8-9d6b-7706-9781-37c0a23ce8bf",
+        "source": "deef23efef21",
+        "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
+        "value": 156215,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      }
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/contests?place=ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fdelimitation%3A2008%2Fac%3A77"
+  },
+  "meta": {
+    "lang": "en",
+    "total": 2
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /api/v1/contests/{id}`
+One contest with every candidate.
+
+| Key | Meaning |
+|---|---|
+| `electors`, `votes_polled`, `valid_votes`, `rejected_votes`, `nota_votes`, `tendered_votes` | Official totals (facts). |
+| `valid_votes_calculated` | The sum of the candidates' votes, so you can show any gap with the official total. |
+| `turnout_pct`, `margin_votes`, `margin_pct_points` | Computed. |
+| `candidates` | Every candidate, in result order, with person, party, votes, vote share and whether they won. |
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/contests/pap-contest:eci/kl/2026-04/ac-general%23ocd-division/country:in/state:kl/delimitation:2008/ac:77"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "518bf864c6a95ad3c28aef33c7e45b52"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "candidates": [
+      {
+        "age_at_election": {
+          "claim_id": "01a241c1-c4e9-7b89-a929-71dd5c3b617b",
+          "source": "392c817257bf",
+          "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+          "value": 49,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "candidacy_id": "pap-candidacy:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a241c1-bfa8-7edc-b6b4-37f3823324d6",
+        "declared_winner": {
+          "claim_id": "01a241c1-c4e7-76ef-8736-e2d0bc6dbdfc",
+          "source": "1ecd2e7efb23",
+          "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+          "value": true,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "evm_votes": {
+          "claim_id": "01a241c1-c4e5-7d1a-8e08-62304f6f4965",
+          "source": "1ecd2e7efb23",
+          "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+          "value": 79661,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "name_on_ballot": {
+          "claim_id": "01a241c1-c4e8-7b2a-9c69-ad7584fa489d",
+          "source": "392c817257bf",
+          "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+          "value": "Adv. V E Abdul Gafoor",
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "party": {
+          "claim_id": "01a241c1-c4e8-70bd-996e-c7a34a5c6a4d",
+          "source": "392c817257bf",
+          "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+          "value": {
+            "id": "pap-party:in/iuml",
+            "short_name": {
+              "en": "IUML"
+            }
+          },
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "person": {
+          "id": "pap-person:01a241c1-bfa8-7edc-b6b4-37f3823324d6",
+          "name": {
+            "en": "V.E Abdul Gafoor",
+            "ml": "വി. ഇ. അബ്ദുൽ ഗഫൂർ"
+          },
+          "slug": "v-e-abdul-gafoor"
+        },
+        "position": 1,
+        "postal_votes": {
+          "claim_id": "01a241c1-c4e6-7f75-a753-f5ecf6b51ab3",
+          "source": "1ecd2e7efb23",
+          "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+          "value": 945,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "symbol": {
+          "claim_id": "01a241c1-c4e9-73ee-997d-3191f7f4de82",
+          "source": "392c817257bf",
+          "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+          "value": "\"Ladder\"",
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "vote_share_pct": 49.35,
+        "votes": {
+          "claim_id": "01a241c1-c4e6-7213-a8ba-83518b6fc56a",
+          "source": "1ecd2e7efb23",
+          "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+          "value": 80606,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        }
+      },
+      {
+        "age_at_election": {
+          "claim_id": "01a241c1-c4f2-735b-9f4a-d0729821527d",
+          "source": "392c817257bf",
+          "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+          "value": 59,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "candidacy_id": "pap-candidacy:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a241c1-bf95-7bc3-a937-d1c12240b75d",
+        "declared_winner": {
+          "value": false
+        },
+        "evm_votes": {
+          "claim_id": "01a241c1-c4ef-7ddc-9d31-f86a3c673739",
+          "source": "1ecd2e7efb23",
+          "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+          "value": 63413,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "name_on_ballot": {
+          "claim_id": "01a241c1-c4f1-7498-898d-a64432f829d5",
+          "source": "392c817257bf",
+          "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+          "value": "P Rajeeve",
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "party": {
+          "claim_id": "01a241c1-c4f1-76a6-bb9a-44e50ab300c1",
+          "source": "392c817257bf",
+          "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+          "value": {
+            "id": "pap-party:in/cpi_m",
+            "short_name": {
+              "en": "CPI(M)"
+            }
+          },
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "person": {
+          "id": "pap-person:01a241c1-bf95-7bc3-a937-d1c12240b75d",
+          "name": {
+            "en": "P Rajeeve",
+            "ml": "പി. രാജീവ്"
+          },
+          "slug": "p-rajeeve"
+        },
+        "position": 2,
+        "postal_votes": {
+          "claim_id": "01a241c1-c4ef-7d9e-ba05-84b3f54bb52c",
+          "source": "1ecd2e7efb23",
+          "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+          "value": 881,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "symbol": {
+          "claim_id": "01a241c1-c4f2-798f-a261-af4a5299312b",
+          "source": "392c817257bf",
+          "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
+          "value": "\"Hammer, Sickle and Star\"",
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "vote_share_pct": 39.36,
+        "votes": {
+          "claim_id": "01a241c1-c4f0-78e7-8567-835c5a163720",
+          "source": "1ecd2e7efb23",
+          "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+          "value": 64294,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        }
+      }
+    ],
+    "election": {
+      "count_on": "2026-05-04",
+      "id": "pap-election:eci/kl/2026-04/ac-general",
+      "name": {
+        "en": "Kerala Assembly 2026"
+      },
+      "year": 2026
+    },
+    "electors": {
+      "claim_id": "01a241c1-c527-7371-917e-a84575f4650c",
+      "source": "1ecd2e7efb23",
+      "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+      "value": 197775,
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "id": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+    "margin_pct_points": 9.99,
+    "margin_votes": 16312,
+    "nota_votes": {
+      "claim_id": "01a241c1-c526-711a-94af-0427629839e1",
+      "source": "1ecd2e7efb23",
+      "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+      "value": 1319,
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "rejected_votes": {
+      "claim_id": "01a241c1-c528-7fbc-b68d-1643154c7532",
+      "source": "1ecd2e7efb23",
+      "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+      "value": 133,
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "seat": {
+      "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+      "name": {
+        "en": "Kalamassery",
+        "ml": "കളമശ്ശേരി"
+      },
+      "number": 77,
+      "type": "ac"
+    },
+    "tendered_votes": {
+      "claim_id": "01a241c1-c529-789f-b349-9f87b7728970",
+      "source": "1ecd2e7efb23",
+      "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+      "value": 0,
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "turnout_pct": 82.66,
+    "valid_votes": {
+      "claim_id": "01a241c1-c527-7e6a-85bc-1baf71af4597",
+      "source": "1ecd2e7efb23",
+      "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+      "value": 162026,
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "valid_votes_calculated": 162026,
+    "votes_polled": {
+      "claim_id": "01a241c1-c529-748c-b22e-bbb6ecfbc6ff",
+      "source": "1ecd2e7efb23",
+      "source_url": "https://www.ceo.kerala.gov.in/legislative-assembly-2026/boothwise-results",
+      "value": 163478,
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    }
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/contests/pap-contest:eci/kl/2026-04/ac-general%23ocd-division/country:in/state:kl/delimitation:2008/ac:77"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 16. Manifestos
+
+### `GET /api/v1/manifestos`
+Manifestos, with each one's promise count and counts per computed status. Issuers are in alphabetical order. **Paged.**
+
+| Param | Meaning |
+|---|---|
+| `issuer` | A party or front ID. |
+| `election` | An election ID. |
+| `place` | Only manifestos with promises for places inside this place. |
+| `limit`, `offset` | Paging. |
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/manifestos"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "4b7f06a5992343c2b7d5ed2c90a193ca"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": [
+    {
+      "election": {
+        "id": "pap-election:eci/in/2019-04/pc-general",
+        "name": {
+          "en": "Lok Sabha 2019"
+        },
+        "year": 2019
+      },
+      "id": "pap-manifesto:eci/in/2019-04/pc-general#pap-party:in/inc@en",
+      "issued_on": {
+        "claim_id": "01a289a2-d016-7183-9877-2c5d1dc86376",
+        "source": "974ac9c67aca",
+        "source_url": "https://manifesto.inc.in/assets/key-pledges-english-2019.pdf",
+        "value": "2019-04-02",
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "issuer": {
+        "id": "pap-party:in/inc",
+        "kind": "party",
+        "name": {
+          "en": "INC"
+        }
+      },
+      "language": {
+        "claim_id": "01a289a2-d017-7b25-b010-6844cc61b612",
+        "source": "974ac9c67aca",
+        "source_url": "https://manifesto.inc.in/assets/key-pledges-english-2019.pdf",
+        "value": "en",
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "page_count": {
+        "claim_id": "01a289a2-d017-78ef-af75-be3c726de298",
+        "source": "974ac9c67aca",
+        "source_url": "https://manifesto.inc.in/assets/key-pledges-english-2019.pdf",
+        "value": 4,
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "promise_count": 15,
+      "scope": null,
+      "source": {
+        "document_on": "2019-04-02",
+        "id": "974ac9c67aca",
+        "issued_by": {
+          "en": "Indian National Congress (All India Congress Committee)"
+        },
+        "official_reference": null,
+        "source_url": "https://manifesto.inc.in/assets/key-pledges-english-2019.pdf",
+        "title": {
+          "en": "Key Pledges – Congress Manifesto, Lok Sabha Elections 2019 (English)"
+        },
+        "type": "manifesto"
+      },
+      "status_counts": {
+        "no_record": 15
+      },
+      "title": {
+        "claim_id": "01a289a2-d016-752b-b0bf-07ef08d2c10f",
+        "source": "974ac9c67aca",
+        "source_url": "https://manifesto.inc.in/assets/key-pledges-english-2019.pdf",
+        "value": {
+          "en": "Key Pledges – Congress Manifesto, Lok Sabha Elections 2019"
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      }
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/manifestos"
+  },
+  "meta": {
+    "lang": "en",
+    "limit": 50,
+    "offset": 0,
+    "total": 1
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /api/v1/manifestos/{id}`
+One manifesto: details, source, and its promises counted per topic. List its promises with `GET /api/v1/promises?manifesto={id}`. Manifesto IDs contain `#`; encode the whole ID.
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/manifestos/pap-manifesto:eci/in/2019-04/pc-general%23pap-party:in/inc%40en"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "c108f28239bba277e884e41555074c06"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "check": {
+      "checker_count": 0,
+      "last_checked_at": null,
+      "unverified_fact_count": 0,
+      "verified_fact_count": 5
+    },
+    "election": {
+      "id": "pap-election:eci/in/2019-04/pc-general",
+      "name": {
+        "en": "Lok Sabha 2019"
+      },
+      "year": 2019
+    },
+    "how_obtained": {
+      "claim_id": "01a289a2-d018-7cca-bc8a-3d921d85724f",
+      "source": "974ac9c67aca",
+      "source_url": "https://manifesto.inc.in/assets/key-pledges-english-2019.pdf",
+      "value": "online",
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "id": "pap-manifesto:eci/in/2019-04/pc-general#pap-party:in/inc@en",
+    "issued_on": {
+      "claim_id": "01a289a2-d016-7183-9877-2c5d1dc86376",
+      "source": "974ac9c67aca",
+      "source_url": "https://manifesto.inc.in/assets/key-pledges-english-2019.pdf",
+      "value": "2019-04-02",
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "issuer": {
+      "id": "pap-party:in/inc",
+      "kind": "party",
+      "name": {
+        "en": "INC"
+      }
+    },
+    "language": {
+      "claim_id": "01a289a2-d017-7b25-b010-6844cc61b612",
+      "source": "974ac9c67aca",
+      "source_url": "https://manifesto.inc.in/assets/key-pledges-english-2019.pdf",
+      "value": "en",
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "page_count": {
+      "claim_id": "01a289a2-d017-78ef-af75-be3c726de298",
+      "source": "974ac9c67aca",
+      "source_url": "https://manifesto.inc.in/assets/key-pledges-english-2019.pdf",
+      "value": 4,
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "promise_count": 15,
+    "scope": null,
+    "source": {
+      "document_on": "2019-04-02",
+      "id": "974ac9c67aca",
+      "issued_by": {
+        "en": "Indian National Congress (All India Congress Committee)"
+      },
+      "official_reference": null,
+      "source_url": "https://manifesto.inc.in/assets/key-pledges-english-2019.pdf",
+      "title": {
+        "en": "Key Pledges – Congress Manifesto, Lok Sabha Elections 2019 (English)"
+      },
+      "type": "manifesto"
+    },
+    "status_counts": {
+      "no_record": 15
+    },
+    "title": {
+      "claim_id": "01a289a2-d016-752b-b0bf-07ef08d2c10f",
+      "source": "974ac9c67aca",
+      "source_url": "https://manifesto.inc.in/assets/key-pledges-english-2019.pdf",
+      "value": {
+        "en": "Key Pledges – Congress Manifesto, Lok Sabha Elections 2019"
+      },
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "topics": [
+      {
+        "code": "agriculture",
+        "count": 1,
+        "label": null
+      },
+      {
+        "code": "education",
+        "count": 1,
+        "label": null
+      }
+    ],
+    "updated_at": "2026-12-18 14:51:11.771563+00:00"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/manifestos/pap-manifesto:eci/in/2019-04/pc-general%23pap-party:in/inc@en"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 17. Promises
+
+A promise is one line of a manifesto. Its **status is computed** from linked evidence, never typed ([code list](#7-code-lists)):
+
+```mermaid
+flowchart LR
+    N["No official record yet<br/>(default)"] --> I[In progress]
+    I --> S[Stalled]
+    I --> M[Modified]
+    I --> C[Completed]
+    S --> I
+    I --> D[Dropped]
+    N --> D
+```
+
+- **In progress:** a sanction, order or progress report is linked, and there is no completion.
+- **Stalled:** no money event for 12 months after the due date, or a stop order.
+- **Modified:** a revised official order changed the scope or amount, or the promise was delivered in a documented different form.
+- **Completed:** every linked work is completed, or there is an official completion report.
+- **Dropped:** an official cancellation.
+- **Quantified promises** ("500 homes") show documented progress as a fraction (`progress`) and stay In progress until the target is reached.
+- A work is linked to a promise only when a document or the proposer names it. Links are never guessed.
+
+> **Note:** a government's own claim ("97% of promises done") is a separate record (`government_statements`). Show it beside the documented status, never merged into it.
+
+### `GET /api/v1/promises`
+Promises with their computed status. **Paged.**
+
+| Param | Meaning |
+|---|---|
+| `place` | Promises for places inside this place. |
+| `manifesto` | One manifesto's promises. |
+| `topic` | A topic code. |
+| `status` | One status code. Any other value answers `400`. |
+| `limit`, `offset` | Paging. |
+
+`meta.status_counts` counts every status **before** the `status` filter, so status tabs can show their numbers.
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/promises?limit=2"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "352f5e6fe6cefb8fe5ff26287589313d"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": [
+    {
+      "evidence_count": 0,
+      "id": "pap-promise:eci/in/2019-04/pc-general#pap-party:in/inc@en#1",
+      "issuer": {
+        "id": "pap-party:in/inc",
+        "name": {
+          "en": "INC"
+        }
+      },
+      "manifesto_id": "pap-manifesto:eci/in/2019-04/pc-general#pap-party:in/inc@en",
+      "number": 1,
+      "progress": null,
+      "status": "no_record",
+      "target_quantity": null,
+      "target_unit": null,
+      "text": {
+        "claim_id": "01a289a2-f2a5-7ecb-bac1-d0e6cb7b4119",
+        "source": "974ac9c67aca",
+        "source_url": "https://manifesto.inc.in/assets/key-pledges-english-2019.pdf",
+        "value": {
+          "en": "Minimum Income Guarantee To Eliminate Poverty Or Nyuntam Aay Yojana (NYAY): To ensure a life of dignity to all Indians, Congress will introduce the Nyuntam Aay Yojana (NYAY) under which Rs. 72,000/year will be transferred to the poorest 20 …"
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "topic": {
+        "code": "social_welfare",
+        "label": null
+      }
+    },
+    {
+      "evidence_count": 0,
+      "id": "pap-promise:eci/in/2019-04/pc-general#pap-party:in/inc@en#2",
+      "issuer": {
+        "id": "pap-party:in/inc",
+        "name": {
+          "en": "INC"
+        }
+      },
+      "manifesto_id": "pap-manifesto:eci/in/2019-04/pc-general#pap-party:in/inc@en",
+      "number": 2,
+      "progress": null,
+      "status": "no_record",
+      "target_quantity": null,
+      "target_unit": null,
+      "text": {
+        "claim_id": "01a289a2-f2a9-7983-aefa-06b6434fb606",
+        "source": "974ac9c67aca",
+        "source_url": "https://manifesto.inc.in/assets/key-pledges-english-2019.pdf",
+        "value": {
+          "en": "Jobs Revolution: To the youth of India, Congress pledges to make jobs our no.1 priority, both in the public and private sector. We will ensure 34 lakh jobs in the public sector by; a. Filling all 4 lakh central government vacancies before M…"
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      },
+      "topic": {
+        "code": "employment",
+        "label": null
+      }
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "next": "/api/v1/promises?limit=2&offset=2",
+    "self": "/api/v1/promises?limit=2"
+  },
+  "meta": {
+    "lang": "en",
+    "limit": 2,
+    "offset": 0,
+    "status_counts": {
+      "no_record": 2451
+    },
+    "total": 2451
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /api/v1/promises/{id}`
+One promise with its evidence, linked works, timeline, places and the government's statements.
+
+| Key | Meaning |
+|---|---|
+| `status` | Computed status code. |
+| `progress` | For a quantified promise: documented progress against `target_quantity` and `target_unit`. `null` otherwise. |
+| `evidence` | The documents and works that decide the status, each with a source card. |
+| `timeline` | Dated events (sanction, progress, completion) in order. |
+| `government_statements` | Government claims, shown beside the status. |
+| `places`, `topic`, `department`, `due_on`, `manifesto`, `manifesto_page` | Context. |
+
+A real promise from the dev server (its evidence is not loaded yet):
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/promises/pap-promise:eci/in/2019-04/pc-general%23pap-party:in/inc%40en%231"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "5ee78b9e229f2bb5ccee93f9308180cb"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "check": {
+      "checker_count": 0,
+      "last_checked_at": null,
+      "unverified_fact_count": 0,
+      "verified_fact_count": 2
+    },
+    "department": null,
+    "due_on": null,
+    "evidence": [],
+    "evidence_count": 0,
+    "government_statements": [],
+    "id": "pap-promise:eci/in/2019-04/pc-general#pap-party:in/inc@en#1",
+    "issuer": {
+      "id": "pap-party:in/inc",
+      "name": {
+        "en": "INC"
+      }
+    },
+    "manifesto": {
+      "id": "pap-manifesto:eci/in/2019-04/pc-general#pap-party:in/inc@en",
+      "issuer": {
+        "id": "pap-party:in/inc",
+        "name": {
+          "en": "INC"
+        }
+      },
+      "title": {
+        "en": "Key Pledges – Congress Manifesto, Lok Sabha Elections 2019"
+      }
+    },
+    "manifesto_id": "pap-manifesto:eci/in/2019-04/pc-general#pap-party:in/inc@en",
+    "manifesto_page": 2,
+    "number": 1,
+    "places": [],
+    "progress": null,
+    "status": "no_record",
+    "target_quantity": null,
+    "target_unit": null,
+    "text": {
+      "claim_id": "01a289a2-f2a5-7ecb-bac1-d0e6cb7b4119",
+      "source": "974ac9c67aca",
+      "source_url": "https://manifesto.inc.in/assets/key-pledges-english-2019.pdf",
+      "value": {
+        "en": "Minimum Income Guarantee To Eliminate Poverty Or Nyuntam Aay Yojana (NYAY): To ensure a life of dignity to all Indians, Congress will introduce the Nyuntam Aay Yojana (NYAY) under which Rs. 72,000/year will be transferred to the poorest 20 …"
+      },
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "timeline": [],
+    "topic": {
+      "code": "social_welfare",
+      "label": null
+    },
+    "updated_at": "2026-12-18 14:51:11.771563+00:00"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/promises/pap-promise:eci/in/2019-04/pc-general%23pap-party:in/inc@en%231"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+A promise with evidence (test data):
+
+Request (test data):
+
+```http
+GET /api/v1/promises/pap-promise:test/m1/1?on=2026-01-01
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+ETag: "dab2ede7fe857ad3f1a103f84ad97d37"
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "check": {
+      "checker_count": 0,
+      "last_checked_at": null,
+      "unverified_fact_count": 1,
+      "verified_fact_count": 0
+    },
+    "department": null,
+    "due_on": null,
+    "evidence": [],
+    "evidence_count": 0,
+    "government_statements": [],
+    "id": "pap-promise:test/m1/1",
+    "issuer": {
+      "id": "pap-party:in/aaa",
+      "name": {
+        "en": "AAA"
+      }
+    },
+    "manifesto": {
+      "id": "pap-manifesto:test/m1",
+      "issuer": {
+        "id": "pap-party:in/aaa",
+        "name": {
+          "en": "AAA"
+        }
+      },
+      "title": null
+    },
+    "manifesto_id": "pap-manifesto:test/m1",
+    "manifesto_page": null,
+    "number": 1,
+    "places": [],
+    "progress": null,
+    "status": "no_record",
+    "target_quantity": null,
+    "target_unit": null,
+    "text": {
+      "claim_id": "01a28a8d-3ef8-734f-ae61-e9a8be4f7891",
+      "source": "6c6c430078d6",
+      "source_url": "https://example.test/order.pdf",
+      "value": {
+        "en": "Promise 1"
+      },
+      "verified": false,
+      "verified_by": null
+    },
+    "timeline": [],
+    "topic": null,
+    "updated_at": "2026-12-18 19:07:22.130301+00:00"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/promises/pap-promise:test/m1/1?on=2026-01-01"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 18. Works
+
+A **work** is a public project (a road, a building) paid from a fund. Its status follows the same rules as promises.
+
+> **Note:** works that span several seats (KIIFB statewide projects, for example) have `is_multi_seat: true`. They are left out of per-seat totals so nothing is counted twice.
+
+> **Note:** MLA fund (ADS/SDF) release and spend data is not public. For those works, show the sanctioned amount only, with a "Requested by RTI" state, not an empty screen.
+
+### `GET /api/v1/works`
+Works with their money and computed status. **Paged.**
+
+| Param | Meaning |
+|---|---|
+| `place` | Works in places inside this place. (`local_body` is accepted as another name for it.) |
+| `status` | One status code. |
+| `fund` | A fund scheme ID (`pap-scheme:in/mplads`) or a fund group (`mp_fund`). |
+| `fy` | The financial year of sanction: `2025` or `2025-26`. |
+| `category` | A work category code. |
+| `limit`, `offset` | Paging. |
+
+`meta.totals.sanctioned_paise` is the sum of sanctioned amounts of every matching work (not just this page). It is `null` when any amount is unknown.
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/works?limit=2"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "f7fd7c9e9e11bc29fcd4f7c4bd78cbe1"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": [
+    {
+      "carried_out_by": {
+        "en": "ERNAKULAM(DISTRICT COLLECTOR ERNAKULAM_IDA)"
+      },
+      "category": null,
+      "due_on": null,
+      "financial_year_start": 2024,
+      "fund": {
+        "group": "mp_fund",
+        "id": "pap-scheme:in/mplads",
+        "name": {
+          "en": "Members of Parliament Local Area Development Scheme"
+        }
+      },
+      "id": "pap-work:kl/mplads/ws-mp353-2024-2025-145306",
+      "is_multi_seat": false,
+      "project_reference": "WS/MP353/2024-2025/145306",
+      "proposed_by": null,
+      "released_paise": null,
+      "sanctioned_paise": null,
+      "spent_paise": null,
+      "spent_pct_of_released": null,
+      "status": "no_record",
+      "title": {
+        "claim_id": "01a27da8-b87a-7a66-bea0-edba50a6ffde",
+        "source": "67b0865c5f58",
+        "source_url": "https://mplads.mospi.gov.in/digigov/dashboard.html",
+        "value": {
+          "en": "2 lap tops for Panchayathu U.P School- Vellaramkallu, Kalloorkkadu G.P, Muvatupuzha Block"
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      }
+    },
+    {
+      "carried_out_by": {
+        "en": "THRISSUR(DISTRICT COLLECTOR THRISSUR_IDA)"
+      },
+      "category": null,
+      "due_on": null,
+      "financial_year_start": 2025,
+      "fund": {
+        "group": "mp_fund",
+        "id": "pap-scheme:in/mplads",
+        "name": {
+          "en": "Members of Parliament Local Area Development Scheme"
+        }
+      },
+      "id": "pap-work:kl/mplads/ws-mp348-2025-2026-220757",
+      "is_multi_seat": false,
+      "project_reference": "WS/MP348/2025-2026/220757",
+      "proposed_by": null,
+      "released_paise": null,
+      "sanctioned_paise": null,
+      "spent_paise": null,
+      "spent_pct_of_released": null,
+      "status": "no_record",
+      "title": {
+        "claim_id": "01a27da8-b4eb-7a96-9525-9ae18d7c42f4",
+        "source": "f7aed6d045c9",
+        "source_url": "https://mplads.mospi.gov.in/digigov/dashboard.html",
+        "value": {
+          "en": "CHERYEKARA CHENDAM GIRI PADAM ROAD FILLING TARRING IRISH DRAIN AND RAMP IN WARD 7 OF PUTHENCHIRA GP"
+        },
+        "verified": true,
+        "verified_by": "research-team-offline-check"
+      }
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "next": "/api/v1/works?limit=2&offset=2",
+    "self": "/api/v1/works?limit=2"
+  },
+  "meta": {
+    "lang": "en",
+    "limit": 2,
+    "offset": 0,
+    "total": 346,
+    "totals": {
+      "sanctioned_paise": null
+    }
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /api/v1/works/{id}`
+One work: money, status, places, fund, the paper trail of money events, linked promises, site checks and sources.
+
+| Key | Meaning |
+|---|---|
+| `sanctioned_paise`, `released_paise`, `spent_paise` | Money, in paise (facts or computed sums). `null` when unknown. |
+| `spent_pct_of_released` | Computed. |
+| `paper_trail` | Every money event (sanction, release, spend, completion), oldest first, each with its source. |
+| `site_checks` | Field observations of the site. |
+| `promises` | Promises this work is documented to deliver. |
+| `proposed_by`, `carried_out_by` | Who proposed it and the implementing office. |
+
+A real work from the dev server:
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/works/pap-work:kl/mplads/ws-mp353-2024-2025-145306"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "18486a149ea546ac5385add67a6ad5d5"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "carried_out_by": {
+      "en": "ERNAKULAM(DISTRICT COLLECTOR ERNAKULAM_IDA)"
+    },
+    "category": null,
+    "check": null,
+    "due_on": null,
+    "financial_year_start": 2024,
+    "fund": {
+      "group": "mp_fund",
+      "id": "pap-scheme:in/mplads",
+      "name": {
+        "en": "Members of Parliament Local Area Development Scheme"
+      }
+    },
+    "id": "pap-work:kl/mplads/ws-mp353-2024-2025-145306",
+    "is_multi_seat": false,
+    "location_description": null,
+    "paper_trail": [],
+    "places": [
+      {
+        "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:86",
+        "name": {
+          "en": "Muvattupuzha",
+          "ml": "മൂവാറ്റുപുഴ"
+        },
+        "type": "assembly_constituency"
+      }
+    ],
+    "project_reference": "WS/MP353/2024-2025/145306",
+    "promises": [],
+    "proposed_by": null,
+    "released_paise": null,
+    "sanctioned_paise": null,
+    "site_checks": [],
+    "sources": [],
+    "spent_paise": null,
+    "spent_pct_of_released": null,
+    "status": "no_record",
+    "title": {
+      "claim_id": "01a27da8-b87a-7a66-bea0-edba50a6ffde",
+      "source": "67b0865c5f58",
+      "source_url": "https://mplads.mospi.gov.in/digigov/dashboard.html",
+      "value": {
+        "en": "2 lap tops for Panchayathu U.P School- Vellaramkallu, Kalloorkkadu G.P, Muvatupuzha Block"
+      },
+      "verified": true,
+      "verified_by": "research-team-offline-check"
+    },
+    "updated_at": null
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/works/pap-work:kl/mplads/ws-mp353-2024-2025-145306"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+A work with a paper trail (test data):
+
+Request (test data):
+
+```http
+GET /api/v1/works/pap-work:test/w
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+ETag: "d4492180ef34194b0b1b2e4824f2f5d3"
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "carried_out_by": null,
+    "category": "road",
+    "check": {
+      "checker_count": 0,
+      "last_checked_at": null,
+      "unverified_fact_count": 1,
+      "verified_fact_count": 0
+    },
+    "due_on": null,
+    "financial_year_start": 2025,
+    "fund": null,
+    "id": "pap-work:test/w",
+    "is_multi_seat": false,
+    "location_description": null,
+    "paper_trail": [],
+    "places": [
+      {
+        "id": "ocd-division/country:in/state:kl/gp:G1/delimitation:2025/ward:1",
+        "name": null,
+        "type": "ward"
+      }
+    ],
+    "project_reference": null,
+    "promises": [],
+    "proposed_by": null,
+    "released_paise": null,
+    "sanctioned_paise": null,
+    "site_checks": [],
+    "sources": [
+      {
+        "document_on": null,
+        "id": "6c6c430078d6",
+        "issued_by": {
+          "en": "Test department"
+        },
+        "official_reference": null,
+        "source_url": "https://example.test/order.pdf",
+        "title": {
+          "en": "Test official-order"
+        },
+        "type": "government_order"
+      }
+    ],
+    "spent_paise": null,
+    "spent_pct_of_released": null,
+    "status": "no_record",
+    "title": {
+      "claim_id": "01a28a8c-7622-7e43-b56a-e8858d4e4214",
+      "source": "6c6c430078d6",
+      "source_url": "https://example.test/order.pdf",
+      "value": {
+        "en": "Work w"
+      },
+      "verified": false,
+      "verified_by": null
+    },
+    "updated_at": "2026-12-18 19:06:30.782295+00:00"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/works/pap-work:test/w"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 19. Field observations
+
+A **field observation** is something our team saw: a work site check or a ward sabha (ward meeting) visit.
+
+> **Note:** a field observation never replaces an official figure. Show it beside the official value.
+
+### `GET /api/v1/observations`
+Observations, newest first. **Paged.** One of `work` or `place` is required (`400` without either).
+
+| Param | Meaning |
+|---|---|
+| `work` | A work ID: its site checks. |
+| `place` | A place ID: observations in wards inside it, and site checks of works there. |
+| `kind` | `work_site_check` or `ward_sabha_visit`. |
+| `limit`, `offset` | Paging. |
+
+The dev server has no observations yet. An example from test data:
+
+Request (test data):
+
+```http
+GET /api/v1/observations?place=ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fmty%3A999001%2Fdelimitation%3A2025%2Fward%3A3&kind=ward_sabha_visit
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+ETag: "66b74125bcf25657e2b5f0f4b2374084"
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": [
+    {
+      "amount_spent_stated_paise": null,
+      "expected_on": null,
+      "how_known": {
+        "claim_id": "01a28a8e-7d48-7a57-ba0f-aca9105164a9",
+        "source": "b58bef177b2c",
+        "source_url": "https://example.org/pap-test/visit.pdf",
+        "value": "site_visit",
+        "verified": false,
+        "verified_by": null
+      },
+      "id": "pap-observation:ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3#2026-01-20#8a78fdda",
+      "kind": "ward_sabha_visit",
+      "observation": {
+        "claim_id": "01a28a8e-7d4b-701e-b28f-0320250a488b",
+        "source": "b58bef177b2c",
+        "source_url": "https://example.org/pap-test/visit.pdf",
+        "value": {
+          "en": "Ward sabha held; drinking water discussed"
+        },
+        "verified": false,
+        "verified_by": null
+      },
+      "observed_on": {
+        "claim_id": "01a28a8e-7d46-7c5d-a5ff-d0ecec9347ee",
+        "source": "b58bef177b2c",
+        "source_url": "https://example.org/pap-test/visit.pdf",
+        "value": "2026-01-20",
+        "verified": false,
+        "verified_by": null
+      },
+      "source_kind": "our_observation",
+      "sources": [
+        {
+          "document_on": "2031-05-05",
+          "id": "b58bef177b2c",
+          "issued_by": {
+            "en": "Test Office"
+          },
+          "official_reference": null,
+          "source_url": "https://example.org/pap-test/visit.pdf",
+          "title": {
+            "en": "Field visit notes"
+          },
+          "type": "other"
+        }
+      ],
+      "stage_seen": null,
+      "ward": {
+        "id": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3",
+        "name": {
+          "en": "Test Ward",
+          "ml": "ടെസ്റ്റ് വാർഡ്"
+        }
+      },
+      "work": null,
+      "work_done_pct": null
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/observations?place=ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fmty%3A999001%2Fdelimitation%3A2025%2Fward%3A3&kind=ward_sabha_visit"
+  },
+  "meta": {
+    "lang": "en",
+    "limit": 50,
+    "offset": 0,
+    "total": 1
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 20. Funds and loans
+
+### `GET /api/v1/funds?place={id}`
+A seat's or local body's **fund positions** (allocated, sanctioned, released and spent, per scheme and financial year), and for a local body, its loans. `place` is required.
+
+| Param | Meaning |
+|---|---|
+| `place` | Required. A seat or a local body. |
+| `fy` | Only one financial year: `2025` or `2025-26`. |
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/funds?place=ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fdelimitation%3A2008%2Fpc%3A12"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "c415553ea6647f1c5054d96fe4ec0216"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "coverage": {
+      "funds": "available"
+    },
+    "loans": [],
+    "place": {
+      "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+      "name": {
+        "en": "Ernakulam",
+        "ml": "എറണാകുളം"
+      }
+    },
+    "positions": [
+      {
+        "allocated_paise": {
+          "claim_id": "01a2691f-c277-7309-bbca-7f0c400352fc",
+          "source": "e91b713c9ec8",
+          "source_url": "https://mplads.mospi.gov.in/digigov/dashboard.html",
+          "value": 16217726011,
+          "verified": true,
+          "verified_by": "research-team-offline-check"
+        },
+        "as_of": "2026-12-04",
+        "financial_year_start": 2026,
+        "fund": {
+          "group": "mp_fund",
+          "id": "pap-scheme:in/mplads",
+          "name": {
+            "en": "Members of Parliament Local Area Development Scheme"
+          }
+        },
+        "id": "pap-fundposition:in/mplads#ocd-division/country:in/state:kl/delimitation:2008/pc:12@2026/2026-12-04/esakshi/ls18",
+        "released_paise": null,
+        "sanctioned_paise": null,
+        "spent_paise": null
+      }
+    ]
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/funds?place=ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fdelimitation%3A2008%2Fpc%3A12"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /api/v1/loans?place={id}`
+A local body's loans and its outstanding debt. `place` is required.
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/loans?place=ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fmty%3A252224"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "50257d1892beb2086bec4e25383b58ec"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "debt": null,
+    "loans": []
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/loans?place=ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fmty%3A252224"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+With loans (test data):
+
+Request (test data):
+
+```http
+GET /api/v1/loans?place=ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fmty%3A999001
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+ETag: "189604ed612b558d54934edac47c91c2"
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "debt": {
+      "balance_as_of": "2031-03-31",
+      "loan_count": 1,
+      "outstanding_paise": 60000000
+    },
+    "loans": [
+      {
+        "as_of": "2031-03-31",
+        "borrowed_paise": {
+          "claim_id": "01a28a7f-5328-73dd-b482-9776315a62d5",
+          "source": "2b5fd81a94e7",
+          "source_url": "https://example.org/lsgd/loans/testtown.pdf",
+          "value": 100000000,
+          "verified": false,
+          "verified_by": null
+        },
+        "id": "pap-loan:ocd-division/country:in/state:kl/mty:999001#ln-7-2028",
+        "interest_rate_pct": 8.5,
+        "last_repayment_year": 2038,
+        "lender": {
+          "en": "Test Urban Bank"
+        },
+        "outstanding_paise": {
+          "claim_id": "01a28a7f-532c-7aeb-ae8c-a5c94f93ac71",
+          "source": "2b5fd81a94e7",
+          "source_url": "https://example.org/lsgd/loans/testtown.pdf",
+          "value": 60000000,
+          "verified": false,
+          "verified_by": null
+        },
+        "purpose": {
+          "en": "Market complex"
+        }
+      }
+    ]
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/loans?place=ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fmty%3A999001"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 21. Source records
+
+### `GET /api/v1/records/{hash12}`
+One source document: what it is, who issued it, its link, its licence, and the pages that cite it (`used_by`). `{hash12}` is the 12-character source ID from any fact's `source`.
+
+**Paged:** `limit` and `offset` page the `used_by` list, and `meta.total` counts it.
+
+Request (test data):
+
+```http
+GET /api/v1/records/6c6c430078d6
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+ETag: "b84e7c5d094596a6e81d0d2953124a35"
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "collected_at": "2026-12-18 19:07:44.225041+00:00",
+    "document_on": null,
+    "download_url": null,
+    "hash12": "6c6c430078d6",
+    "id": "pap-src:link:6c6c430078d6d11541af759fc5d44ee63a40cd90aa7f65d8c6245a77c4135272",
+    "is_archived": false,
+    "issued_by": {
+      "en": "Test department"
+    },
+    "languages": [],
+    "licence": "not_recorded",
+    "official_reference": null,
+    "original_url": "https://example.test/order.pdf",
+    "page_count": null,
+    "sha256": null,
+    "source_url": "https://example.test/order.pdf",
+    "title": {
+      "en": "Test official-order"
+    },
+    "type": "government_order",
+    "used_by": []
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/records/6c6c430078d6"
+  },
+  "meta": {
+    "lang": "en",
+    "limit": 50,
+    "offset": 0,
+    "total": 0
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 22. Search
+
+### `GET /api/v1/search?q=`
+Finds places, people, promises, works, parties, elections and sources by name. A record matches when its English or Malayalam name contains the text, or is spelled similarly (so small spelling differences such as "Kalamasery" still match). People's names also match the way readers type them: initials and spacing are ignored and common English and Manglish spelling variants are folded, so "V. D. Satheesan", "vd satheesan" and "V D Sadishan" find the same person. Results come grouped by type (places, then people, promises, works, parties, elections, sources), closest match first. Full-text search inside documents is not built yet. **Not paged:** use `limit` only.
+
+| Param | Meaning |
+|---|---|
+| `q` | Required. At least 2 characters. |
+| `type` | Only one [search type](#7-code-lists). |
+| `limit` | 1 to 100, default 50. |
+
+Each result has `type`, `subtype` (for example the place type), `id`, `name`, `slug`, `photo` (people), `roles` (people's current roles) and `score`. `score` only says how close the name is to `q`: it is not a ranking of the record.
+
+> **Note:** search result pages must not be indexed by search engines (`noindex`).
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/search?q=kalam&limit=5"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "bd9a5fedfbc37e832c53f13387f964a7"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": [
+    {
+      "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+      "name": {
+        "en": "Kalamassery",
+        "ml": "കളമശ്ശേരി"
+      },
+      "photo": null,
+      "roles": null,
+      "score": 0.3846154,
+      "slug": "kalamassery",
+      "subtype": "assembly_constituency",
+      "type": "place",
+      "url": null
+    },
+    {
+      "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:69",
+      "name": {
+        "en": "Kaipamangalam",
+        "ml": "കയ്പമംഗലം"
+      },
+      "photo": null,
+      "roles": null,
+      "score": 0.33333334,
+      "slug": "kaipamangalam",
+      "subtype": "assembly_constituency",
+      "type": "place",
+      "url": null
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/search?q=kalam&limit=5"
+  },
+  "meta": {
+    "lang": "en",
+    "limit": 5,
+    "total": 5
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 23. Change log
+
+### `GET /api/v1/changes?since=`
+Every published value recorded on or after a date, **oldest first**. Use it to build "what changed" pages, feeds and mirrors.
+
+| Param | Meaning |
+|---|---|
+| `since` | A date (`2026-12-01`) or timestamp; read as midnight UTC of that day. |
+| `limit` | 1 to 100, default 50. |
+
+Each item: the record `id` and `type`, the `field`, `old_value` and `new_value`, the `claim_id`, the correction `reason` (or `null`), `valid_from`, `changed_at`, and the `source`. A corrected value shows its old value only if the old value was public too.
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/changes?since=2026-12-01&limit=2"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "dcdc05f9956dca4535b798218502dedd"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": [
+    {
+      "changed_at": "2026-12-04 15:52:25.974895+00:00",
+      "claim_id": "01a241c1-be99-7a2d-9232-f328e3e4b2ca",
+      "field": "name.en",
+      "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:11",
+      "new_value": "Chalakudy",
+      "old_value": null,
+      "reason": null,
+      "source": "48ac3a974d01",
+      "source_url": "https://www.eci.gov.in/statistical-reports",
+      "type": "constituency",
+      "valid_from": "2019-05-23"
+    },
+    {
+      "changed_at": "2026-12-04 15:52:25.974895+00:00",
+      "claim_id": "01a241c1-be9c-7277-b720-018d70ed9cc7",
+      "field": "name.en",
+      "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+      "new_value": "Ernakulam",
+      "old_value": null,
+      "reason": null,
+      "source": "48ac3a974d01",
+      "source_url": "https://www.eci.gov.in/statistical-reports",
+      "type": "constituency",
+      "valid_from": "2019-05-23"
+    }
+  ],
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/changes?since=2026-12-01&limit=2"
+  },
+  "meta": {
+    "lang": "en",
+    "limit": 2,
+    "total": 2
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 24. Overview
+
+### `GET /api/v1/overview?place={id}`
+A one-call summary of a place: who represents it by party and level (`representation`), people in office, works by status, promises by topic, and coverage. `place` is required.
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/overview?place=ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fdelimitation%3A2008%2Fpc%3A12"
+```
+
+Response `200`:
+
+```http
+allow: GET, HEAD, OPTIONS
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+etag: "6ec73db75aed8e06cca7533fde7afa85"
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "coverage": {
+      "funds": "not_added_yet",
+      "promises": "not_added_yet",
+      "works": "available"
+    },
+    "people_in_office": 803,
+    "place": {
+      "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+      "name": {
+        "en": "Ernakulam",
+        "ml": "എറണാകുളം"
+      }
+    },
+    "promises_by_topic": [],
+    "representation": {
+      "local_body_head": [
+        {
+          "party": {
+            "id": "pap-party:in/cpi_m",
+            "short_name": {
+              "en": "CPI(M)"
+            }
+          },
+          "seat_count": 1
+        },
+        {
+          "party": {
+            "id": "pap-party:in/inc",
+            "short_name": {
+              "en": "INC"
+            }
+          },
+          "seat_count": 7
+        }
+      ],
+      "mla": [
+        {
+          "party": {
+            "id": "pap-party:in/inc",
+            "short_name": {
+              "en": "INC"
+            }
+          },
+          "seat_count": 6
+        },
+        {
+          "party": {
+            "id": "pap-party:in/iuml",
+            "short_name": {
+              "en": "IUML"
+            }
+          },
+          "seat_count": 1
+        }
+      ],
+      "mp": [
+        {
+          "party": {
+            "id": "pap-party:in/inc",
+            "short_name": {
+              "en": "INC"
+            }
+          },
+          "seat_count": 1
+        }
+      ],
+      "ward_member": [
+        {
+          "party": {
+            "id": "pap-party:in/bjp",
+            "short_name": {
+              "en": "BJP"
+            }
+          },
+          "seat_count": 64
+        },
+        {
+          "party": {
+            "id": "pap-party:in/con_s",
+            "short_name": {
+              "en": "CON(S)"
+            }
+          },
+          "seat_count": 3
+        }
+      ]
+    },
+    "works_by_status": {
+      "no_record": 60
+    }
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/overview?place=ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fdelimitation%3A2008%2Fpc%3A12"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 25. Report an error
+
+### `POST /api/v1/reports`
+A reader reports a wrong or missing fact. The answer is a reference the reader can quote, such as `RPT-2026-0001`.
+
+**Body (JSON):**
+
+| Field | Required | Meaning |
+|---|---|---|
+| `issue_kind` | yes | One of `number_wrong`, `wrong_person_or_party`, `out_of_date`, `record_missing`, `translation`, `other`. |
+| `description` | yes | What is wrong, up to 2,000 characters. Text with an email address or a phone number is refused, to protect the reader. |
+| `page_path` | no | The site path, such as `/en/kl/ac/2008/77`. Query and `#` parts are dropped. |
+| `target_id` | no | The ID of the record that is wrong. It must exist (`400` otherwise). |
+| `suggested_url` | no | A link to the right source (`http://` or `https://`, up to 500 characters). |
+| `lang` | no | `en` (default) or `ml`: the language the reader wrote in. |
+| `submission_key` | no | A UUID the form generates once. Sending the same key again returns the first report's reference instead of making a second report (safe retries). |
+
+Any other field is refused. There is **no email field** on purpose: readers' contact details are not collected.
+
+| Answer | Meaning |
+|---|---|
+| `201` | A new report: `{"reference", "status": "received"}`. |
+| `200` | The same `submission_key` again: the first report's reference. |
+| `400` | A field was refused; `message` says which. |
+| `429` | More than 10 reports an hour from this connection. |
+
+```js
+const key = crypto.randomUUID(); // once per form, reused on retry
+const res = await fetch(`${BASE}/api/v1/reports`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    issue_kind: "number_wrong",
+    description: "The turnout shown is 70.1%, the Form 20 says 71.2%.",
+    page_path: location.pathname,
+    target_id: "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+    submission_key: key,
+    lang: "en",
+  }),
+});
+```
+
+Request (test data):
+
+```http
+POST /api/v1/reports
+Content-Type: application/json
+
+{
+  "issue_kind": "record_missing",
+  "description": "No order"
+}
+```
+
+Response `201`:
+
+```http
+Cache-Control: no-store
+Allow: POST, OPTIONS
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "reference": "RPT-2026-0001",
+    "status": "received"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/api/v1/reports"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 201
+}
+```
+
+A refused report:
+
+Request (test data):
+
+```http
+POST /api/v1/reports
+Content-Type: application/json
+
+{
+  "issue_kind": "other",
+  "description": "call 9847012345"
+}
+```
+
+Response `400`:
+
+```http
+Cache-Control: no-store
+Allow: POST, OPTIONS
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": null,
+  "error": {
+    "code": "bad_request",
+    "details": null,
+    "message": "description contains a phone number; personal contact details are never stored. Please remove it."
+  },
+  "has_error": true,
+  "links": {
+    "self": "/api/v1/reports"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 400
+}
+```
+
+---
+
+# Part 3: Staff API (`/staff/v1/`)
+
+The staff API is for the staff console: signing in, managing staff accounts, correcting and adding records, the checker's Verified action, merges, reference lists, readers' reports, RTI requests, files and the data sheet upload.
+
+**Every call except sign-in needs** `Authorization: Bearer <access token>`. The whole staff API answers `503 unavailable` on a server where staff edits or sign-in are switched off. Staff answers are never cached (`Cache-Control: no-store`).
+
+> **Rule:** the staff API is never used by the public website. Only the console uses it.
+
+## 26. Signing in
+
+Base path: `/staff/v1/auth/`. Sign-in uses JSON Web Tokens: a short-lived **access token** you send with every call, and a **refresh cookie** that keeps the session going.
+
+| Thing | Lifetime | Where it lives |
+|---|---|---|
+| Access token | 10 minutes | In the console's memory only. Never in `localStorage`, `sessionStorage` or a readable cookie. |
+| Refresh cookie `pap_refresh` | Until the session ends | Set by the server: `HttpOnly`, `Secure`, sent only to `/staff/v1/auth/`. JavaScript cannot read it. |
+| Session | 12 hours from sign-in | Refreshing never extends it. After 12 hours the person signs in again. |
+| 2FA step token (`mfa_token`) | 5 minutes | In memory, between the password step and the code step. |
+
+> **Note for browser code:** every call to `/staff/v1/auth/*` must use `credentials: "include"` so the browser sends and stores the cookie. The console's origin must be in the server's allowed list (`http://localhost:3000` on dev); any other origin gets `403 origin_not_allowed`.
+
+> **Note on the cookie:** the refresh cookie is `SameSite=Strict` by default. The dev server uses `SameSite=None` so a console running on `localhost` can sign in to the dev API, which is a different site. Browsers that block third-party cookies may still drop it there; a console hosted on the same site as the API avoids that.
+
+### Sign-in security in short
+- **Account lock:** 5 wrong passwords or codes in a row lock the account for 15 minutes. An admin can unlock it.
+- **One message for every failure:** a wrong name, a wrong password, a locked account and a deactivated account all answer the same `401 sign_in_failed`, so nobody can learn which accounts exist.
+- **Stolen-cookie protection:** each refresh cookie works once. If an old one comes back, the server closes the whole session.
+- **Instant effect:** deactivating an account, revoking a role, changing a password or signing out applies to the very next request.
+- **Privacy:** an email is stored only as a one-way hash. It is never returned. No IP address or browser is recorded.
+
+### `POST /staff/v1/auth/login`
+The password step.
+
+| Field | Meaning |
+|---|---|
+| `login` | The username or the email address. |
+| `password` | The password. |
+
+Answers:
+- **Signed in** (`200`): `{"signed_in": true, "access", "token_type": "Bearer", "access_expires_at", "session_expires_at", "user"}`, plus the `Set-Cookie` for `pap_refresh`. Check `user.pending` next ([below](#what-a-new-account-must-do-first)).
+- **2FA needed** (`200`): `{"signed_in": false, "mfa_required": true, "mfa_token"}`. Ask for the 6-digit code, then call `login/mfa`.
+- **Refused** (`401 sign_in_failed`). Show the message as it is.
+- **Too many tries** (`429`).
+
+Request (test data):
+
+```http
+POST /staff/v1/auth/login
+Content-Type: application/json
+
+{
+  "login": "lata.k",
+  "password": "<password>"
+}
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "mfa_required": true,
+    "mfa_token": "<2FA step token>",
+    "signed_in": false
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/auth/login"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+When 2FA is on:
+
+Request (test data):
+
+```http
+POST /staff/v1/auth/login
+Content-Type: application/json
+
+{
+  "login": "lata.k",
+  "password": "<password>"
+}
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "mfa_required": true,
+    "mfa_token": "<2FA step token>",
+    "signed_in": false
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/auth/login"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+A refused sign-in:
+
+Request (test data):
+
+```http
+POST /staff/v1/auth/login
+Content-Type: application/json
+
+{
+  "login": "devi.k",
+  "password": "<password>"
+}
+```
+
+Response `401`:
+
+```http
+Cache-Control: no-store
+Allow: POST, OPTIONS
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": null,
+  "error": {
+    "code": "sign_in_failed",
+    "details": null,
+    "message": "Sign-in failed. Check your name and password. After 5 failed tries in a row the account is locked for 15 minutes."
+  },
+  "has_error": true,
+  "links": {
+    "self": "/staff/v1/auth/login"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 401
+}
+```
+
+### `POST /staff/v1/auth/login/mfa`
+The code step, within 5 minutes of the password step.
+
+| Field | Meaning |
+|---|---|
+| `mfa_token` | From the password step. |
+| `code` | The 6-digit code from the authenticator app, or a recovery code (`xxxxx-xxxxx`). Each recovery code works once. |
+
+A wrong code answers `401 mfa_failed` and counts toward the account lock. An expired step answers `401 mfa_step_expired`: start again from the password. Changing the password in between also voids the step.
+
+Request (test data):
+
+```http
+POST /staff/v1/auth/login/mfa
+Content-Type: application/json
+
+{
+  "mfa_token": "<2FA step token>",
+  "code": "502644"
+}
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+Set-Cookie: pap_refresh=<refresh token>; path=/staff/v1/auth/; max-age=43200; samesite=Strict; httponly; secure
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "access": "<access token>",
+    "access_expires_at": "2026-12-18T19:18:36+00:00",
+    "session_expires_at": "2026-12-19T07:08:36.777703+00:00",
+    "signed_in": true,
+    "token_type": "Bearer",
+    "user": {
+      "display_name": "Indu K",
+      "id": "01a28a8e-61bc-758d-99bb-c20873d8b3d9",
+      "mfa_enrolled": true,
+      "mfa_required": true,
+      "pending": [],
+      "roles": [
+        {
+          "district_id": null,
+          "role": "editor",
+          "state": "kl"
+        }
+      ],
+      "username": "indu.k"
+    }
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/auth/login/mfa"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `POST /staff/v1/auth/refresh`
+A new access token from the refresh cookie. No body. The answer sets a new cookie and the old one stops working.
+
+- `401 session_ended`: the session is over (signed out, expired, replaced, or the account changed). Show the sign-in screen. The answer also clears the cookie.
+
+Request (test data):
+
+```http
+POST /staff/v1/auth/refresh
+Cookie: pap_refresh=<refresh token>   (the browser sends it; use credentials: 'include')
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+Set-Cookie: pap_refresh=<refresh token>; path=/staff/v1/auth/; max-age=43200; samesite=Strict; httponly; secure
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "access": "<access token>",
+    "access_expires_at": "2026-12-18T19:18:22+00:00",
+    "session_expires_at": "2026-12-19T07:08:22.193773+00:00",
+    "signed_in": true,
+    "token_type": "Bearer",
+    "user": {
+      "display_name": "Ravi K",
+      "id": "01a28a8e-27f4-7ab6-8294-5d884123fa90",
+      "mfa_enrolled": false,
+      "mfa_required": false,
+      "pending": [],
+      "roles": [
+        {
+          "district_id": null,
+          "role": "checker",
+          "state": "kl"
+        }
+      ],
+      "username": "ravi.k"
+    }
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/auth/refresh"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `POST /staff/v1/auth/logout`
+Closes this session and clears the cookie. It works with the access token or with only the cookie, and never fails.
+
+| Param | Meaning |
+|---|---|
+| `everywhere=1` | Close every session of the account, on every device. |
+
+Request (test data):
+
+```http
+POST /staff/v1/auth/logout
+Cookie: pap_refresh=<refresh token>   (the browser sends it; use credentials: 'include')
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+Set-Cookie: pap_refresh=<refresh token>; path=/staff/v1/auth/; samesite=Strict
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "sessions_closed": 0,
+    "signed_out": true
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/auth/logout"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /staff/v1/auth/me`
+Who is signed in: `{id, username, display_name, roles: [{role, state, district_id}], mfa_enrolled, mfa_required, pending}`. Call it after sign-in to decide which controls to show.
+
+Request (test data):
+
+```http
+GET /staff/v1/auth/me
+Authorization: Bearer <access token>
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "display_name": "Wafa K",
+    "id": "01a28a8e-338a-7e92-af7f-8bcb98691e19",
+    "mfa_enrolled": false,
+    "mfa_required": false,
+    "pending": [],
+    "roles": [],
+    "username": "wafa.k"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/auth/me"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### What a new account must do first
+
+`user.pending` (in the sign-in answer and in `/auth/me`) lists the steps still owed, in order. Until it is empty, every other staff call answers `403` with the step as its `code`. `me`, `me/password`, `me/mfa/*` and `logout` stay open.
+
+| `pending` item | What to show | Calls |
+|---|---|---|
+| `password_change_required` | A "choose a new password" screen. An admin set the password, so the person must replace it. | `POST /auth/me/password` |
+| `mfa_enrolment_required` | A "set up two-step sign-in" screen. Their role needs 2FA. | `POST /auth/me/mfa/enrol`, then `POST /auth/me/mfa/confirm` |
+| `mfa_sign_in_required` | "Sign in again with your code": a role that needs 2FA was added during this session. | `POST /auth/logout`, then sign in again |
+
+### `POST /staff/v1/auth/me/password`
+Changes the signed-in person's own password.
+
+| Field | Meaning |
+|---|---|
+| `current_password` | The password they signed in with. |
+| `new_password` | At least 12 characters; not a common password; not all numbers; not like the username or display name; different from the current one. |
+
+A refusal answers `400` with every reason in `details.new_password`. Success closes the person's **other** sessions; this one stays signed in.
+
+Request (test data):
+
+```http
+POST /staff/v1/auth/me/password
+Authorization: Bearer <access token>
+Content-Type: application/json
+
+{
+  "current_password": "<current password>",
+  "new_password": "<new password>"
+}
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "changed": true,
+    "other_sessions_closed": 0
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/auth/me/password"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+A refused new password:
+
+Request (test data):
+
+```http
+POST /staff/v1/auth/me/password
+Authorization: Bearer <access token>
+Content-Type: application/json
+
+{
+  "current_password": "<current password>",
+  "new_password": "<new password>"
+}
+```
+
+Response `400`:
+
+```http
+Cache-Control: no-store
+Allow: POST, OPTIONS
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": null,
+  "error": {
+    "code": "bad_request",
+    "details": null,
+    "message": "The new password must differ from the current one."
+  },
+  "has_error": true,
+  "links": {
+    "self": "/staff/v1/auth/me/password"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 400
+}
+```
+
+### `POST /staff/v1/auth/me/mfa/enrol`
+Starts 2FA setup. Returns `{secret, otpauth_uri}`. Show `otpauth_uri` as a QR code for the authenticator app (Google Authenticator, Microsoft Authenticator, 1Password and similar), and `secret` for typing in by hand. Answers `409` when 2FA is already on.
+
+Request (test data):
+
+```http
+POST /staff/v1/auth/me/mfa/enrol
+Authorization: Bearer <access token>
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "next": "Add it to your authenticator app, then POST a current code to /staff/v1/auth/me/mfa/confirm.",
+    "otpauth_uri": "otpauth://totp/PAP%20staff:<username>?secret=<base32 secret>&issuer=PAP%20staff",
+    "secret": "<base32 secret>"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/auth/me/mfa/enrol"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `POST /staff/v1/auth/me/mfa/confirm`
+Finishes 2FA setup with `{"code"}` from the app. Returns 10 `recovery_codes`.
+
+> **Important:** the recovery codes are shown **only this once**. Ask the person to save them somewhere safe. Each one can replace a code once if they lose their phone.
+
+Request (test data):
+
+```http
+POST /staff/v1/auth/me/mfa/confirm
+Authorization: Bearer <access token>
+Content-Type: application/json
+
+{
+  "code": "947502"
+}
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "enrolled": true,
+    "note": "Keep these codes somewhere safe. Each works once if the phone is lost; they are not shown again.",
+    "recovery_codes": [
+      "<recovery code 1>",
+      "<recovery code 2>",
+      "…"
+    ]
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/auth/me/mfa/confirm"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### Sign-in error codes
+
+| HTTP | `code` | Meaning |
+|---|---|---|
+| 400 | `bad_request` | A field is missing or the wrong type. |
+| 401 | `sign_in_failed` | Wrong name or password, or the account is locked or deactivated. |
+| 401 | `mfa_failed` | Wrong 2FA code. |
+| 401 | `mfa_step_expired` | The 2FA step took more than 5 minutes, or the password changed. Start again. |
+| 401 | `token_invalid` | The access token is missing, malformed or expired. Refresh. |
+| 401 | `session_ended` | The session is over. Sign in again. |
+| 403 | `origin_not_allowed` | The browser's origin is not an allowed console origin. |
+| 403 | `password_change_required`, `mfa_enrolment_required`, `mfa_sign_in_required` | A first-sign-in step is still owed. |
+| 400 | `mfa_failed` | `me/mfa/confirm` only: the 6-digit code is wrong. Ask for the current code. |
+| 403 | `wrong_password` | `me/password` only: the current password is wrong. Five wrong tries lock the account. |
+| 403 | `account_locked` | `me/password` only: the account is locked after wrong passwords. Wait 15 minutes, or ask an admin to unlock it. |
+| 409 | `mfa_already_enrolled` | `me/mfa/enrol` or `confirm`: 2FA is already set up. Only an admin can reset it. |
+| 409 | `mfa_not_started` | `me/mfa/confirm` was called before `me/mfa/enrol`. |
+| 429 | `too_many_requests` | Too many tries from this connection or for this account name. |
+| 503 | `unavailable` | Sign-in is not set up on this server. |
+
+## 27. Roles and permissions
+
+Every staff route needs a role. Admin may do everything, in every state.
+
+| Action | admin | editor | checker | extractor |
+|---|:-:|:-:|:-:|:-:|
+| Read anything on `/staff/v1/` (records, lists, queues, reports) | ✓ | ✓ | ✓ | ✓ |
+| Own account: `/auth/me`, own password, own 2FA, sign out | ✓ | ✓ | ✓ | ✓ |
+| Add, correct, withdraw, restore records; clear a field; official IDs; observation documents | ✓ | ✓ | | |
+| Reference lists (topics, labels, local body types, coverage) | ✓ | ✓ | | |
+| Readers' reports, RTI requests | ✓ | ✓ | | |
+| Person merges and the merge queue | ✓ | ✓ | | |
+| Document, image and boundary uploads | ✓ | ✓ | | |
+| Verified | ✓ | | ✓ | |
+| Data sheet check and upload | ✓ | | | ✓ |
+| Staff accounts and role grants (`/users`) | ✓ | | | |
+
+**State scope.** A grant covers one state (for example `kl`), except an admin grant, which may be national. A write on a record of another state answers `403 out_of_scope`. National records (state `in`, such as parties and fronts) are open to every holder of the role. District grants are stored but not yet enforced per record: a district-only grant does not cover state-wide records.
+
+| HTTP | `code` | Meaning | What to do |
+|---|---|---|---|
+| 401 | `unauthorised` | No access token was sent. | Sign in. |
+| 403 | `role_required` | The person's roles do not allow this. `details.roles` lists the roles that do. | Hide the control instead. |
+| 403 | `out_of_scope` | The record's state is not covered. `details.state` names it. | Hide the control for that record. |
+| 403 | `forbidden` | Not allowed for another reason. | Show the message. |
+
+A refused write:
+
+Request (test data):
+
+```http
+PATCH /staff/v1/records/pap-person%3A01a28a87-c590-734c-86ce-154e7c47f52b
+Content-Type: application/json
+
+{
+  "values": {
+    "name.en": "Someone Else"
+  },
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `403`:
+
+```http
+Cache-Control: no-store
+Allow: GET, PUT, PATCH, DELETE, HEAD, OPTIONS
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": null,
+  "error": {
+    "code": "role_required",
+    "details": {
+      "roles": [
+        "editor"
+      ]
+    },
+    "message": "This needs one of these roles: editor."
+  },
+  "has_error": true,
+  "links": {
+    "self": "/staff/v1/records/pap-person:01a28a87-c590-734c-86ce-154e7c47f52b"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 403
+}
+```
+
+## 28. Staff accounts (admins)
+
+Only admins can use `/staff/v1/users`. Accounts are never deleted, only deactivated, and every change is logged.
+
+### `GET /staff/v1/users`
+Every staff account: `{id, username, display_name, is_active, email_set, mfa_enrolled, must_change_password, locked, last_sign_in_at, roles, revoked_roles}`. The email is never returned; `email_set` only says whether one is on file.
+
+Request (test data):
+
+```http
+GET /staff/v1/users
+```
+
+Response `200`:
+
+```http
+Allow: GET, POST, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "users": [
+      {
+        "created_at": "2026-12-18T19:08:40.235696+00:00",
+        "deactivated_at": null,
+        "display_name": "Listed K",
+        "email_set": true,
+        "id": "01a28a8e-6fe2-73e2-a805-a6360af89e2a",
+        "is_active": true,
+        "last_sign_in_at": null,
+        "locked": false,
+        "mfa_enrolled": false,
+        "must_change_password": false,
+        "revoked_roles": [],
+        "roles": [
+          {
+            "district_id": null,
+            "expires_at": null,
+            "id": "01a28a8e-7011-78a1-b001-0fe7212f3e00",
+            "reason": null,
+            "revoked_at": null,
+            "role": "checker",
+            "starts_at": "2026-12-18T19:08:40.235696+00:00",
+            "state": "kl"
+          }
+        ],
+        "username": "listed.k"
+      },
+      {
+        "created_at": "2026-12-18T19:08:40.235696+00:00",
+        "deactivated_at": null,
+        "display_name": "Main Admin",
+        "email_set": false,
+        "id": "01a28a8e-6fad-7d95-ba7c-f39b1a961d80",
+        "is_active": true,
+        "last_sign_in_at": null,
+        "locked": false,
+        "mfa_enrolled": false,
+        "must_change_password": false,
+        "revoked_roles": [],
+        "roles": [
+          {
+            "district_id": null,
+            "expires_at": null,
+            "id": "01a28a8e-6fde-7e33-bd84-a49ac4bd99aa",
+            "reason": null,
+            "revoked_at": null,
+            "role": "admin",
+            "starts_at": "2026-12-18T19:08:40.235696+00:00",
+            "state": null
+          }
+        ],
+        "username": "main.admin"
+      }
+    ]
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/users"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `POST /staff/v1/users`
+Creates an account.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `username` | yes | 3 to 32 characters: lower-case letters, digits, `.`, `_`, `-`, starting with a letter. It cannot change later. |
+| `display_name` | yes | The name shown in the console and in audit history. |
+| `email` | yes | Stored only as a one-way hash. People can sign in with it instead of the username. |
+| `password` | yes | A temporary password. The person must change it at first sign-in. Give it to them outside the platform. |
+| `roles` | no | A list of `{role, state, reason}`. `state` is required for every role except admin. |
+
+Answers `201` with the new account, or `409 account_exists` when the username or email is already used.
+
+Request (test data):
+
+```http
+POST /staff/v1/users
+Content-Type: application/json
+
+{
+  "username": "new.editor",
+  "display_name": "New Editor",
+  "email": "New.Editor@Example.org",
+  "password": "<password>",
+  "roles": [
+    {
+      "role": "editor",
+      "state": "kl",
+      "reason": "Joins the Ernakulam desk."
+    }
+  ]
+}
+```
+
+Response `201`:
+
+```http
+Allow: GET, POST, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "created_at": "2026-12-18T19:08:38.041567+00:00",
+    "deactivated_at": null,
+    "display_name": "New Editor",
+    "email_set": true,
+    "id": "01a28a8e-674e-7e77-8195-426d36e70826",
+    "is_active": true,
+    "last_sign_in_at": null,
+    "locked": false,
+    "mfa_enrolled": false,
+    "must_change_password": true,
+    "revoked_roles": [],
+    "roles": [
+      {
+        "district_id": null,
+        "expires_at": null,
+        "id": "01a28a8e-677e-76da-ae5d-ffd68e44dd27",
+        "reason": {
+          "en": "Joins the Ernakulam desk."
+        },
+        "revoked_at": null,
+        "role": "editor",
+        "starts_at": "2026-12-18T19:08:38.041567+00:00",
+        "state": "kl"
+      }
+    ],
+    "username": "new.editor"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/users"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 201
+}
+```
+
+### `GET /staff/v1/users/{id}` and `PATCH /staff/v1/users/{id}`
+Read one account, or change its `display_name` and `email`.
+
+Request (test data):
+
+```http
+PATCH /staff/v1/users/01a28a8e-6f30-7526-93e5-eb3e7561f206
+Content-Type: application/json
+
+{
+  "display_name": "  Renamed   Person ",
+  "email": "new@example.org"
+}
+```
+
+Response `200`:
+
+```http
+Allow: GET, PATCH, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "created_at": "2026-12-18T19:08:40.060625+00:00",
+    "deactivated_at": null,
+    "display_name": "Renamed Person",
+    "email_set": true,
+    "id": "01a28a8e-6f30-7526-93e5-eb3e7561f206",
+    "is_active": true,
+    "last_sign_in_at": null,
+    "locked": false,
+    "mfa_enrolled": false,
+    "must_change_password": false,
+    "revoked_roles": [],
+    "roles": [
+      {
+        "district_id": null,
+        "expires_at": null,
+        "id": "01a28a8e-6f5c-7737-a743-70296c439c5c",
+        "reason": null,
+        "revoked_at": null,
+        "role": "checker",
+        "starts_at": "2026-12-18T19:08:40.060625+00:00",
+        "state": "kl"
+      }
+    ],
+    "username": "renamed.k"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/users/01a28a8e-6f30-7526-93e5-eb3e7561f206"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### Account actions: `POST /staff/v1/users/{id}/{action}`
+
+| Action | Body | What it does |
+|---|---|---|
+| `deactivate` | `{reason}` (optional) | Blocks the account and closes all its sessions at once. |
+| `reactivate` | `{reason}` (optional) | Allows the account again. |
+| `password` | `{password}` | Sets a new temporary password. Also unlocks the account and closes its sessions. The person must change it at next sign-in. |
+| `unlock` | none | Ends a lock after failed sign-ins. |
+| `mfa/reset` | none | For a lost phone: turns 2FA off, removes the recovery codes and closes all sessions. The person sets 2FA up again at the next sign-in. |
+
+Request (test data):
+
+```http
+POST /staff/v1/users/01a28a8e-6e75-7578-aa25-aa08962eb37e/unlock
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "created_at": "2026-12-18T19:08:39.871459+00:00",
+    "deactivated_at": null,
+    "display_name": "Forgetful K",
+    "email_set": false,
+    "id": "01a28a8e-6e75-7578-aa25-aa08962eb37e",
+    "is_active": true,
+    "last_sign_in_at": null,
+    "locked": false,
+    "mfa_enrolled": true,
+    "must_change_password": true,
+    "revoked_roles": [],
+    "roles": [
+      {
+        "district_id": null,
+        "expires_at": null,
+        "id": "01a28a8e-6ea2-739d-b91d-94db0e7769f2",
+        "reason": null,
+        "revoked_at": null,
+        "role": "editor",
+        "starts_at": "2026-12-18T19:08:39.871459+00:00",
+        "state": "kl"
+      }
+    ],
+    "username": "forgetful.k"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/users/01a28a8e-6e75-7578-aa25-aa08962eb37e/unlock"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `POST /staff/v1/users/{id}/roles`
+Grants a role: `{role, state, reason}`.
+
+- `role` is `admin`, `editor`, `checker` or `extractor`.
+- `state` is a state code such as `kl`. It is required for every role except admin; leave it out (or `null`) for a national admin.
+- `reason` is optional text.
+
+The answer is the whole account with its new `roles`. A role the person already holds in that state answers `409 already_granted`; a deactivated account answers `409 inactive` (reactivate it first).
+
+Request (test data):
+
+```http
+POST /staff/v1/users/01a28a8e-6c7d-706e-b031-98ead6fb6e44/roles
+Content-Type: application/json
+
+{
+  "role": "editor",
+  "state": "kl"
+}
+```
+
+Response `201`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "created_at": "2026-12-18T19:08:39.362722+00:00",
+    "deactivated_at": null,
+    "display_name": "Role Person",
+    "email_set": false,
+    "id": "01a28a8e-6c7d-706e-b031-98ead6fb6e44",
+    "is_active": true,
+    "last_sign_in_at": null,
+    "locked": false,
+    "mfa_enrolled": false,
+    "must_change_password": false,
+    "revoked_roles": [],
+    "roles": [
+      {
+        "district_id": null,
+        "expires_at": null,
+        "id": "01a28a8e-6cab-70d6-a294-814292b56fad",
+        "reason": null,
+        "revoked_at": null,
+        "role": "checker",
+        "starts_at": "2026-12-18T19:08:39.362722+00:00",
+        "state": "kl"
+      },
+      {
+        "district_id": null,
+        "expires_at": null,
+        "id": "01a28a8e-6cb3-7d12-a465-1686683e9fc6",
+        "reason": null,
+        "revoked_at": null,
+        "role": "editor",
+        "starts_at": "2026-12-18T19:08:39.362722+00:00",
+        "state": "kl"
+      }
+    ],
+    "username": "role.person"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/users/01a28a8e-6c7d-706e-b031-98ead6fb6e44/roles"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 201
+}
+```
+
+### `DELETE /staff/v1/users/{id}/roles/{grant id}`
+Revokes a grant with `{reason}`. The grant moves to `revoked_roles` and stays in history.
+
+Request (test data):
+
+```http
+DELETE /staff/v1/users/01a28a8e-6c7d-706e-b031-98ead6fb6e44/roles/01a28a8e-6cb3-7d12-a465-1686683e9fc6
+Content-Type: application/json
+
+{
+  "reason": "Moved"
+}
+```
+
+Response `200`:
+
+```http
+Allow: DELETE, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "created_at": "2026-12-18T19:08:39.362722+00:00",
+    "deactivated_at": null,
+    "display_name": "Role Person",
+    "email_set": false,
+    "id": "01a28a8e-6c7d-706e-b031-98ead6fb6e44",
+    "is_active": true,
+    "last_sign_in_at": null,
+    "locked": false,
+    "mfa_enrolled": false,
+    "must_change_password": false,
+    "revoked_roles": [
+      {
+        "district_id": null,
+        "expires_at": null,
+        "id": "01a28a8e-6cb3-7d12-a465-1686683e9fc6",
+        "reason": null,
+        "revoked_at": "2026-12-18T19:08:39.362722+00:00",
+        "role": "editor",
+        "starts_at": "2026-12-18T19:08:39.362722+00:00",
+        "state": "kl"
+      }
+    ],
+    "roles": [
+      {
+        "district_id": null,
+        "expires_at": null,
+        "id": "01a28a8e-6cab-70d6-a294-814292b56fad",
+        "reason": null,
+        "revoked_at": null,
+        "role": "checker",
+        "starts_at": "2026-12-18T19:08:39.362722+00:00",
+        "state": "kl"
+      }
+    ],
+    "username": "role.person"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/users/01a28a8e-6c7d-706e-b031-98ead6fb6e44/roles/01a28a8e-6cb3-7d12-a465-1686683e9fc6"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+**Guards:** an admin cannot deactivate themselves or remove their own admin role (`409 not_on_yourself`), and the last active admin can never lose the role (`409 last_admin`).
+
+## 29. Records: find, read, add, correct, withdraw
+
+The console edits 42 **kinds** of record (people, offices, elections, parties, places, promises, works, money, affidavits, sources). They all use the same calls. [Appendix B](#appendix-b-record-kinds-and-their-fields) lists every kind and field.
+
+> **How editing works:** nothing is ever overwritten. Each change appends a new value (a **claim**) that supersedes the old one, with a reason. The old value stays in the record's history. A changed value is unverified (shows **?**) until a checker verifies it. Statuses, totals and IDs are never fields.
+
+`{id}` is the record's public ID, encoded with `encodeURIComponent`, or its internal UUID.
+
+### The write body
+
+Every write (`POST`, `PUT`, `PATCH`, `DELETE`) takes a JSON body like this:
+
+```json
+{
+  "values": { "title.en": "Road to the fish market", "due_on": "2026-03-31" },
+  "reason": "Title corrected from the sanction order.",
+  "source": { "id": "a1b2c3d4e5f6" },
+  "expected": { "title.en": "0193f2c4-..." }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `reason` | **Required on every write**, up to 1,000 characters. Stored with the change. |
+| `values` | Field key → new value (`PATCH`, `PUT`, `POST`). Field keys and value types are in [Appendix B](#appendix-b-record-kinds-and-their-fields). |
+| `source` | Where the value comes from: an existing source `{"id": "<hash12, public ID or UUID>"}`, or a web link `{"url", "title", "publisher"}` with optional `document_on`, `record_type`, `kind` and `link_only`. Optional on a correction (it then cites the source of the value it corrects). **Required when adding a record.** |
+| `expected` | Field → the `claim_id` the person saw. If the field changed since, the answer is `409 changed_meanwhile` and nothing is saved. Always send it from edit forms. |
+| `valid_from` | The date the value took effect, when known. Left out, a correction keeps the date of the value it corrects. |
+| `machine_translated` | A list of text fields holding unreviewed machine translation. |
+| `force_new` | Adding only: add the record even though a similar one exists. |
+| `state` | Adding only: the record's state code. |
+| `cascade` | Withdrawing only: also withdraw the records that belong to this one (a work's money events and place links, for example). |
+
+**Value types:**
+
+| `type` | Send |
+|---|---|
+| `text` | A string in the field's language. A `.ml` field must be in Malayalam script. No phone numbers or emails. |
+| `plain` | A string with no language (a case number, an order number). |
+| `date` | `YYYY-MM-DD`. |
+| `whole`, `year` | A whole number. |
+| `paise` | Whole paise as a number: ₹35 lakh is `350000000`. Never `"35 lakh"`, a decimal or a negative number. |
+| `number` | A number of 0 or more. |
+| `bool` | `true` or `false`. |
+| `code` | A code from the field's `codes` list, or the label the sheet uses (`"Work started"` is read as `work_started`). |
+| `ref` | Another record's public ID. It must exist and must not be withdrawn. |
+
+**Preview any write with `?check=1`.** The server runs the whole change and answers with what it would do, with `"check": true, "saved": false`, and saves nothing. Every write answer carries `check` and `saved`.
+
+### `GET /staff/v1/kinds`
+Every kind with its fields: the console's form schema. Each field has `key`, `type`, `label`, `required`, and depending on its type: `language` (text), `list` and `codes` (code fields: every accepted code, for a drop-down), `targets` (ref fields: which kinds it may point to), and `create_only` (part of the ID: set when adding, never changed). A kind with `can_create: false` cannot be added here (images and boundaries are uploaded; the rest come only from the loaders).
+
+Request (test data):
+
+```http
+GET /staff/v1/kinds
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "kinds": [
+      {
+        "can_create": true,
+        "fields": [
+          {
+            "key": "name.en",
+            "label": "Name (English)",
+            "language": "en",
+            "required": true,
+            "type": "text"
+          },
+          {
+            "key": "name.ml",
+            "label": "Name (Malayalam)",
+            "language": "ml",
+            "required": false,
+            "type": "text"
+          }
+        ],
+        "kind": "person",
+        "label": "Person"
+      },
+      {
+        "can_create": true,
+        "fields": [
+          {
+            "create_only": true,
+            "key": "person_id",
+            "label": "Person",
+            "required": true,
+            "targets": [
+              "person"
+            ],
+            "type": "ref"
+          },
+          {
+            "codes": [
+              "facebook",
+              "instagram"
+            ],
+            "create_only": true,
+            "key": "link_kind_code",
+            "label": "Kind of link",
+            "list": "link_type",
+            "required": true,
+            "type": "code"
+          }
+        ],
+        "kind": "person_link",
+        "label": "Profile link"
+      }
+    ]
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/kinds"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /staff/v1/kinds/{kind}/records?q=`
+Finds records of a kind by the text shown or by ID. `q` needs at least 2 letters. Withdrawn records are found too, so they can be restored.
+
+Request (test data):
+
+```http
+GET /staff/v1/kinds/loan/records?q=bank
+```
+
+Response `200`:
+
+```http
+Allow: GET, POST, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "kind": "loan",
+    "records": []
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/kinds/loan/records?q=bank"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /staff/v1/records/{id}`
+Every field of a record: the value shown, its `claim_id`, source, date, verified flag and full history, plus whether the record is withdrawn. Use the `claim_id`s as `expected` in the edit form.
+
+Request (test data):
+
+```http
+GET /staff/v1/records/pap-person%3A01a28a87-9b52-7afb-9b6a-49d3615cfb43
+```
+
+Response `200`:
+
+```http
+Allow: GET, PUT, PATCH, DELETE, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "fields": [
+      {
+        "history": [
+          {
+            "chain_seq": 1,
+            "claim_id": "01a28a87-9b32-729b-9a05-f31ebff1b1d4",
+            "reason": null,
+            "recorded_at": "2026-12-18T19:01:08.122638+00:00",
+            "recorded_by": "importer",
+            "source": "5402791b5bf9",
+            "source_kind": "official_document",
+            "valid_from": "2032-01-01",
+            "value": "Test Kept Person"
+          }
+        ],
+        "key": "name.en",
+        "label": "Name (English)",
+        "language": "en",
+        "required": true,
+        "shown": {
+          "claim_id": "01a28a87-9b32-729b-9a05-f31ebff1b1d4",
+          "source": "5402791b5bf9",
+          "source_kind": "official_document",
+          "valid_from": "2032-01-01",
+          "value": "Test Kept Person",
+          "verified": false
+        },
+        "type": "text"
+      },
+      {
+        "history": [],
+        "key": "name.ml",
+        "label": "Name (Malayalam)",
+        "language": "ml",
+        "required": false,
+        "shown": null,
+        "type": "text"
+      }
+    ],
+    "id": "pap-person:01a28a87-9b2a-73b6-a1e1-1bcef168853e",
+    "kind": "person",
+    "redirected_from": "pap-person:01a28a87-9b52-7afb-9b6a-49d3615cfb43",
+    "withdrawal_history": [],
+    "withdrawn": false
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/records/pap-person:01a28a87-9b52-7afb-9b6a-49d3615cfb43"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `POST /staff/v1/kinds/{kind}/records`
+Adds a record. A `source` is required. The new record gets the same ID the loaders would give it, so a later workbook upload finds it instead of adding a duplicate. Answers `201` (or `200` with `?check=1`).
+
+- A person whose name matches an existing person answers `409 possible_duplicate`, listing them. Open the existing one, or resend with `force_new: true` if it really is a different person.
+- A record that already exists answers `409 exists` with `details.id`. If it is withdrawn, restore it instead.
+
+Request (test data):
+
+```http
+POST /staff/v1/kinds/front/records
+Content-Type: application/json
+
+{
+  "values": {
+    "short_name.en": "NTF"
+  },
+  "reason": "Spelling fixed from the official list.",
+  "source": {
+    "url": "https://example.org/eci/parties-2031",
+    "title": "List of political parties",
+    "publisher": "Test Election Commission",
+    "record_type": "member_list"
+  }
+}
+```
+
+Response `201`:
+
+```http
+Allow: GET, POST, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "check": false,
+    "created": true,
+    "id": "pap-front:in/ntf",
+    "kind": "front",
+    "saved": true,
+    "source": "68a20f8e8413",
+    "valid_from": "2032-01-01",
+    "values": {
+      "short_name.en": {
+        "claim_id": "01a28a85-a427-760f-89dd-3947faef38be",
+        "value": "NTF"
+      }
+    }
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/kinds/front/records"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 201
+}
+```
+
+### `PATCH /staff/v1/records/{id}` and `PUT /staff/v1/records/{id}`
+`PATCH` corrects some fields. `PUT` sets every editable field; a missing one is refused. The answer lists `changed` (each field's before and after) and `unchanged` (fields that already had that value).
+
+A preview:
+
+Request (test data):
+
+```http
+PATCH /staff/v1/records/pap-person%3A01a28a7d-5acc-76bf-accf-bff0436157ab?check=1
+Content-Type: application/json
+
+{
+  "values": {
+    "name.en": "Test Candidate Won"
+  },
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `200`:
+
+```http
+Allow: GET, PUT, PATCH, DELETE, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "changed": [
+      {
+        "after": {
+          "claim_id": "01a28a7d-5f3a-79cd-9523-13ea1a8d679a",
+          "source": "0a2e5d331c11",
+          "source_kind": "editorial",
+          "valid_from": "2031-05-10",
+          "value": "Test Candidate Won",
+          "verified": false
+        },
+        "before": {
+          "claim_id": "01a28a7d-5b2e-7cdb-a13b-cb500e4f50c2",
+          "value": "Test Candidate One"
+        },
+        "field": "name.en"
+      }
+    ],
+    "check": true,
+    "id": "pap-person:01a28a7d-5acc-76bf-accf-bff0436157ab",
+    "kind": "person",
+    "saved": false,
+    "unchanged": []
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/records/pap-person:01a28a7d-5acc-76bf-accf-bff0436157ab?check=1"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+A saved correction:
+
+Request (test data):
+
+```http
+PATCH /staff/v1/records/pap-person%3A01a28a7d-4d75-70bb-a042-d9ba95b8a031
+Content-Type: application/json
+
+{
+  "values": {
+    "name.en": "Test Candidate Won"
+  },
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `200`:
+
+```http
+Allow: GET, PUT, PATCH, DELETE, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "changed": [],
+    "check": false,
+    "id": "pap-person:01a28a7d-4d75-70bb-a042-d9ba95b8a031",
+    "kind": "person",
+    "saved": true,
+    "unchanged": [
+      "name.en"
+    ]
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/records/pap-person:01a28a7d-4d75-70bb-a042-d9ba95b8a031"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+Someone else changed the field meanwhile:
+
+Request (test data):
+
+```http
+PATCH /staff/v1/records/pap-person%3A01a28a7d-61b1-7eee-9b5d-30e484bbccf9
+Content-Type: application/json
+
+{
+  "values": {
+    "name.en": "Second Edit"
+  },
+  "reason": "Spelling fixed from the official list.",
+  "expected": {
+    "name.en": "01a28a7d-621f-7dd2-8497-9eeabb3f6aaa"
+  }
+}
+```
+
+Response `409`:
+
+```http
+Cache-Control: no-store
+Allow: GET, PUT, PATCH, DELETE, HEAD, OPTIONS
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": null,
+  "error": {
+    "code": "changed_meanwhile",
+    "details": {
+      "shown_now": {
+        "name.en": "01a28a7d-668a-7a5a-9ff7-1e4cfc86567b"
+      }
+    },
+    "message": "These fields changed since you opened the record; reload and try again."
+  },
+  "has_error": true,
+  "links": {
+    "self": "/staff/v1/records/pap-person:01a28a7d-61b1-7eee-9b5d-30e484bbccf9"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 409
+}
+```
+
+### `DELETE /staff/v1/records/{id}/fields/{key}`
+Clears one value (with a `reason`). A required field cannot be cleared.
+
+Request (test data):
+
+```http
+DELETE /staff/v1/records/pap-person%3A01a28a7e-08d5-7ac8-a9c9-24f5cdac9738/fields/name.ml
+Content-Type: application/json
+
+{
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `200`:
+
+```http
+Allow: DELETE, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "changed": [
+      {
+        "after": {
+          "claim_id": "01a28a7e-0cff-7831-80f5-d86c0ab8f402",
+          "source": "0a2e5d331c11",
+          "source_kind": "editorial",
+          "valid_from": "2031-05-10",
+          "value": null,
+          "verified": false
+        },
+        "before": {
+          "claim_id": "01a28a7e-095b-7f00-90c5-0f6bcb663e93",
+          "value": "ടെസ്റ്റ് ഒന്ന്"
+        },
+        "field": "name.ml"
+      }
+    ],
+    "check": false,
+    "id": "pap-person:01a28a7e-08d5-7ac8-a9c9-24f5cdac9738",
+    "kind": "person",
+    "saved": true,
+    "unchanged": []
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/records/pap-person:01a28a7e-08d5-7ac8-a9c9-24f5cdac9738/fields/name.ml"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `DELETE /staff/v1/records/{id}`
+**Withdraws** the record (a soft delete) with a `reason`. It leaves every public page, list, count and total, but its history stays and it can be restored. Records that belong to it block the withdrawal (`409 has_children`) unless you send `cascade: true`.
+
+Request (test data):
+
+```http
+DELETE /staff/v1/records/pap-scheme%3Akl%2Ftest_ads
+Content-Type: application/json
+
+{
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `200`:
+
+```http
+Allow: GET, PUT, PATCH, DELETE, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "also": [],
+    "changed": true,
+    "check": false,
+    "id": "pap-scheme:kl/test_ads",
+    "saved": true,
+    "withdrawn": true
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/records/pap-scheme:kl/test_ads"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `POST /staff/v1/records/{id}/restore`
+Undoes a withdrawal (with a `reason`). After a cascade, restore the parent first, then each child you want back.
+
+Request (test data):
+
+```http
+POST /staff/v1/records/pap-front%3Ain%2Ftf/restore
+Content-Type: application/json
+
+{
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "changed": true,
+    "check": false,
+    "id": "pap-front:in/tf",
+    "saved": true,
+    "withdrawn": false
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/records/pap-front:in/tf/restore"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### Edit error codes
+
+| HTTP | `code` | Meaning, and what to show |
+|---|---|---|
+| 400 | `bad_request` | A value or the request was refused. `details.fields` maps each field to its problem; every problem comes at once. |
+| 400 | `unknown_field` | The kind has no such field. Statuses and totals are never fields. |
+| 404 | `not_found` | No such record or kind. |
+| 409 | `changed_meanwhile` | Someone else edited the field. Reload the record. |
+| 409 | `exists` | The record already exists (`details.id`). Restore it if it is withdrawn. |
+| 409 | `possible_duplicate` | A record with the same name exists (`details`). Open it, or resend with `force_new`. |
+| 409 | `has_children` | Other records belong to this one (`details.children`). Offer `cascade`. |
+| 409 | `still_used` | Live records depend on this one (`details.used_by`). |
+| 409 | `still_named` | Live records name this one in a value (`details.named_by`). |
+| 409 | `withdrawn` | The record is withdrawn. Restore it first. |
+| 409 | `parent_withdrawn` | Restore the parent first (`details.withdrawn_parents`). |
+| 409 | `twin_live` | A replacement of this record is live; restoring both would count one document twice. |
+| 422 | `part_of_id` | The field is part of the ID. Withdraw the record and add the right one. |
+| 422 | `rule_broken` | The change breaks a rule: end before start, a target with no unit, a percentage over 100. `details.fields` names it. |
+| 422 | `wrong_document` | The value needs another kind of source. What a candidate declared needs their affidavit, never news. |
+| 422 | `dated_too_early` | `valid_from` is older than the value shown, so the new value would not show. |
+| 422 | `not_creatable`, `not_editable` | This kind cannot be added or edited here. |
+| 409 | `cycle` | Merges only: the merge would point a person at themselves. |
+| 409 | `already_reversed` | Merges only: this merge was reversed already. |
+| 409 | `resolved` | Merge queue only: the item is resolved already. |
+| 409 | `closed` | Reports and RTI only: the report or request is closed. |
+| 413 | `too_large` | Uploads: the file is larger than allowed. |
+| 422 | `wrong_kind` | Uploads: this kind of record has no images or no boundary. |
+| 503 | `not_set_up`, `unavailable` | Edits or uploads are not set up on this server. |
+| 429 | `too_many_requests` | More than 600 writes an hour from this connection. |
+
+> **Special notes:**
+> - **IDs never change.** Correcting a name or title keeps the ID. The page slug follows the new name, and old links keep working.
+> - **Sources.** A source's file, hash and link never change; its title, publisher, reference, date, type and page count can be corrected. Marking a source link-only (`publishable: false`) cannot be undone here. A source cited by any live record cannot be withdrawn.
+> - **Documents added twice.** A document re-added after its first entry was withdrawn gets a new ID ending in `~2`. The old one then cannot be restored while the new one is live.
+
+## 30. Verified
+
+### `POST /staff/v1/records/{id}/verify`
+The checker's **Verified** button. Needs the checker (or admin) role.
+
+| Field | Meaning |
+|---|---|
+| `fields` | Optional: only these fields. Without it, every value the record shows is verified. |
+| `expected` | Field → the `claim_id` the checker looked at. If a value changed since, the answer is `409 changed_meanwhile` and nothing is verified. |
+| `reason` | Optional. Defaults to "Checked against the cited source." |
+
+The answer lists `verified` (newly verified fields), `already_verified`, and each field's claim ID.
+
+- One verification per value: verifying again adds nothing.
+- A value replaced by a newer edit is never verified; the newer value is what to check.
+- The public pages drop the **?** for a verified value. A later edit brings the **?** back with the new value.
+- A withdrawn record answers `409 withdrawn`.
+
+Request (test data):
+
+```http
+POST /staff/v1/records/pap-person%3A01a28a8c-e402-7d1b-b2a3-cd16174a649a/verify
+Content-Type: application/json
+
+{
+  "fields": [
+    "name.en"
+  ]
+}
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "already_verified": [
+      "name.en"
+    ],
+    "check": false,
+    "claims": {
+      "name.en": "01a28a8c-e419-7fdd-9e92-cfe3f3a4e33b"
+    },
+    "id": "pap-person:01a28a8c-e402-7d1b-b2a3-cd16174a649a",
+    "kind": "person",
+    "saved": true,
+    "verified": []
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/records/pap-person:01a28a8c-e402-7d1b-b2a3-cd16174a649a/verify"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /staff/v1/unverified?kind=&limit=`
+The checker's work queue: records whose current values still show **?**, those waiting longest first. `kind` narrows to one kind; `limit` is up to 200. `more: true` says there are more.
+
+Request (test data):
+
+```http
+GET /staff/v1/unverified?limit=1
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "more": true,
+    "records": [
+      {
+        "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+        "kind": "constituency",
+        "unverified": 4,
+        "waiting_since": "2026-12-18T19:07:02.343376+00:00"
+      }
+    ]
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/unverified?limit=1"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 31. Official IDs
+
+An official ID (ECI number, LGD code, SEC code, Wikidata ID, an order number) is how the loaders find a record. A wrong one sends data to the wrong record, so editors can retire it. It is never deleted, and a retired mapping is never added back by a later upload.
+
+### `GET /staff/v1/records/{id}/external-ids`
+The record's official IDs, live and retired.
+
+Request (test data):
+
+```http
+GET /staff/v1/records/ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fmty%3A999001/external-ids
+```
+
+Response `200`:
+
+```http
+Allow: GET, POST, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "external_ids": [],
+    "id": "ocd-division/country:in/state:kl/mty:999001",
+    "kind": "local_body"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/records/ocd-division/country:in/state:kl/mty:999001/external-ids"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `POST /staff/v1/records/{id}/external-ids`
+Adds an official ID with a `source` and a `reason`. One ID names one record: an ID another live record holds is refused (retire that one first).
+
+Request (test data):
+
+```http
+POST /staff/v1/records/ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fmty%3A999001/external-ids
+Content-Type: application/json
+
+{
+  "reason": "Spelling fixed from the official list.",
+  "source": {
+    "url": "https://example.org/gov/departments",
+    "title": "List of departments",
+    "publisher": "Test Government",
+    "record_type": "government_order"
+  },
+  "system": "wikidata",
+  "key": "Q42"
+}
+```
+
+Response `201`:
+
+```http
+Allow: GET, POST, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "changed": true,
+    "check": false,
+    "external_id": "01a28a85-419c-71e6-8cd7-b5fd153e6104",
+    "id": "ocd-division/country:in/state:kl/mty:999001",
+    "key": "Q42",
+    "saved": true,
+    "scope": null,
+    "source": "cf34b2b701bf",
+    "system": "wikidata"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/records/ocd-division/country:in/state:kl/mty:999001/external-ids"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 201
+}
+```
+
+### `POST /staff/v1/external-ids/{uuid}/retire`
+Retires an official ID with a `reason`.
+
+Request (test data):
+
+```http
+POST /staff/v1/external-ids/01a28a85-1c78-73a4-a85f-29784f42b694/retire
+Content-Type: application/json
+
+{
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "changed": false,
+    "check": false,
+    "external_id": "01a28a85-1c78-73a4-a85f-29784f42b694",
+    "id": "ocd-division/country:in/state:kl/mty:999001",
+    "saved": true
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/external-ids/01a28a85-1c78-73a4-a85f-29784f42b694/retire"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 32. Field observation documents
+
+### `GET` and `POST /staff/v1/records/{id}/observation-sources`
+A field observation's extra documents (photos, notes): list them, or add one with a `source` and a `reason`.
+
+Request (test data):
+
+```http
+POST /staff/v1/records/pap-observation%3Apap-work%3Akl%2Ftest_sdf%2Ftst-1-2025%232032-02-10%237eb3cdc4/observation-sources
+Content-Type: application/json
+
+{
+  "reason": "Spelling fixed from the official list.",
+  "source": {
+    "url": "https://example.org/visits/road-2032.jpg",
+    "title": "Road photo",
+    "publisher": "Test field team",
+    "record_type": "other"
+  }
+}
+```
+
+Response `201`:
+
+```http
+Allow: GET, POST, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "added": true,
+    "check": false,
+    "id": "pap-observation:pap-work:kl/test_sdf/tst-1-2025#2032-02-10#7eb3cdc4",
+    "saved": true,
+    "source": "a68a324eefdb"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/records/pap-observation:pap-work:kl/test_sdf/tst-1-2025%232032-02-10%237eb3cdc4/observation-sources"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 201
+}
+```
+
+## 33. Files: documents, images, boundaries
+
+Each upload is a **multipart form** with `file`, `reason` and the fields below. Where a `source` is taken, send it as the same JSON object as in other writes, encoded as a text field. `?check=1` works as for other writes and writes no file. A file's type is read from its bytes, not its name, and it is stored once under its SHA-256.
+
+```js
+const form = new FormData();
+form.append("file", file);                       // from <input type="file">
+form.append("reason", "Sanction order from the KWA office");
+form.append("title", "Sanction order KWA/ALV/WO/2026/88");
+form.append("publisher", "Kerala Water Authority");
+const res = await fetch(`${BASE}/staff/v1/documents`, {
+  method: "POST",
+  headers: { Authorization: `Bearer ${access}` }, // do not set Content-Type yourself
+  body: form,
+});
+```
+
+### `POST /staff/v1/documents`
+A source document: a PDF or image (jpg, png, webp) up to 50 MB, kept in the private archive as a source record.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `file` | yes | The document. |
+| `title`, `publisher` | yes | What it is and who issued it. |
+| `reason` | yes | Why it is added. |
+| `record_type` | no | The document type (default `other`). |
+| `document_on`, `official_reference`, `original_url` | no | Its date, its own number, its original link. |
+| `licence` | no | Default `unknown`. |
+| `link_only` | no | `true` for a restricted source that may only be linked, never republished. |
+| `state` | no | The state it belongs to. |
+
+The answer's `hash12` is what other writes cite: `"source": {"id": "<hash12>"}`. The same file again answers `200` with `created: false` and the record already kept.
+
+Request (test data):
+
+```http
+POST /staff/v1/documents
+Content-Type: multipart/form-data
+
+(form fields and the file, as listed above)
+```
+
+Response `201`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "check": false,
+    "created": true,
+    "hash12": "0f194320d272",
+    "id": "pap-src:sha256:0f194320d2727267969a3876004697e50371d34cc6e5bf8d9aa0bd2eef0cdfc0",
+    "media_type": "application/pdf",
+    "publishable": true,
+    "saved": true,
+    "size_bytes": 31
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/documents"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 201
+}
+```
+
+### `POST /staff/v1/records/{id}/images`
+An image of a record: a jpg, png or webp up to 5 MB.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `file`, `reason` | yes | |
+| `image_role` | yes | `portrait` (people), `party_symbol` (parties, fronts), `work_photo` (works), `card` or `hero` (any). |
+| `alt.en` | yes | Alt text for screen readers. `alt.ml` is optional. |
+| `credit`, `licence_code`, `source` | no | Who made it, its licence, where it came from. |
+
+A person's newest live portrait becomes their page photo. Withdraw it with `DELETE /records/{image id}`. The image's own source has licence `unknown` and is not publishable until a licence is recorded. The same image twice answers `409 already_added`.
+
+Request (test data):
+
+```http
+POST /staff/v1/records/pap-person%3A01a28a7e-c017-7383-9cde-164fbf113447/images
+Content-Type: multipart/form-data
+
+(form fields and the file, as listed above)
+```
+
+Response `201`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "check": false,
+    "created": true,
+    "file": "8c6806d8d6093084661ba908761d0bc076628c282907d140abe683606d5c0fdd.png",
+    "id": "pap-image:pap-person:01a28a7e-c017-7383-9cde-164fbf113447#portrait:8c6806d8d609",
+    "kind": "entity_image",
+    "saved": true,
+    "subject": "pap-person:01a28a7e-c017-7383-9cde-164fbf113447",
+    "url": null,
+    "values": {
+      "alt.en": {
+        "claim_id": "01a28a7e-c95b-7ae5-9927-6e5bb13ab06c",
+        "value": "Test Candidate One, portrait"
+      },
+      "credit": {
+        "claim_id": "01a28a7e-c960-7ac3-b80a-0d92191e1100",
+        "value": "Test studio"
+      }
+    }
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/records/pap-person:01a28a7e-c017-7383-9cde-164fbf113447/images"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 201
+}
+```
+
+### `GET` and `POST /staff/v1/records/{id}/boundaries`
+A place's boundary versions, and a new version from a GeoJSON file up to 20 MB, for a seat, local body, ward or district. The file holds one Polygon or MultiPolygon in longitude and latitude (EPSG:4326), as a bare shape, a Feature, or a FeatureCollection with one feature.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `file`, `reason` | yes | |
+| `version_key` | yes | Such as `2025`. |
+| `source` | yes | Where the shape comes from. |
+| `version_on`, `is_provisional` | no | Its date, and whether it is provisional. |
+
+Refusals: `422 invalid_shape` (the reason from PostGIS; shapes are never repaired), `409 taken` (the version key is used), `409 same_shape`. The place shows its newest live boundary that cites a publishable source. `GET` lists each version with its digest, size, area, `withdrawn` and `shown`.
+
+Request (test data):
+
+```http
+POST /staff/v1/records/ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fmty%3A999001%2Fdelimitation%3A2025%2Fward%3A3/boundaries
+Content-Type: multipart/form-data
+
+(form fields and the file, as listed above)
+```
+
+Response `201`:
+
+```http
+Allow: GET, POST, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "bounds": [
+      76.27,
+      9.97
+    ],
+    "check": false,
+    "created": true,
+    "id": "pap-boundary:ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3@2026",
+    "kind": "boundary",
+    "place": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3",
+    "points": 5,
+    "publishable": true,
+    "saved": true,
+    "sha256": "a669542992975db18139bb666d9e1736de629be753199b57868a3bb7c7d3be2a",
+    "source": "a423e90c3767"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/records/ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3/boundaries"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 201
+}
+```
+
+**Upload errors:** `413 too_large` (file too large), `415 unsupported_media_type` (type not accepted), `503` (uploads not set up on this server).
+
+## 34. Person merges
+
+When two person records turn out to be one real person, an editor merges them. Nothing is rewritten, so a merge can be undone.
+
+### `POST /staff/v1/merges`
+`{from_person_id, into_person_id, reason}` (optional `source`) merges the first person into the second. The merged person's page goes; their old ID opens the kept person's page; their offices, candidacies, affidavits, works and promises show under the kept person. Answers `201` with a `merge_id`.
+
+Refused with `400` (both IDs name one person, or one is not a person), `409 already_merged` (use the person they point to), `409 withdrawn`, or `409 would_clash` (the two stood in one contest, or held one post at overlapping times; `details.clashes`).
+
+Request (test data):
+
+```http
+POST /staff/v1/merges
+Content-Type: application/json
+
+{
+  "from_person_id": "pap-person:01a28a80-92b2-707d-ae2b-5c7f071b3cd4",
+  "into_person_id": "pap-person:01a28a80-9351-7b9c-99da-128bedaf1fef",
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `201`:
+
+```http
+Allow: GET, POST, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "check": false,
+    "from": "pap-person:01a28a80-92b2-707d-ae2b-5c7f071b3cd4",
+    "into": "pap-person:01a28a80-9351-7b9c-99da-128bedaf1fef",
+    "merge_id": "01a28a80-97f1-7754-99be-24e2519abae5",
+    "merged": true,
+    "saved": true
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/merges"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 201
+}
+```
+
+### `GET /staff/v1/merges?person={id}`
+A person's merges and reversals, newest first.
+
+Request (test data):
+
+```http
+GET /staff/v1/merges?person=pap-person:01a28a80-9351-7b9c-99da-128bedaf1fef
+```
+
+Response `200`:
+
+```http
+Allow: GET, POST, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "merges": [
+      {
+        "action": "merge",
+        "at": "2026-12-18T18:53:31.045481+00:00",
+        "from": "pap-person:01a28a80-92b2-707d-ae2b-5c7f071b3cd4",
+        "id": "01a28a80-97f1-7754-99be-24e2519abae5",
+        "into": "pap-person:01a28a80-9351-7b9c-99da-128bedaf1fef",
+        "reason": {
+          "en": "Spelling fixed from the official list."
+        },
+        "reverses": null
+      }
+    ]
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/merges?person=pap-person:01a28a80-9351-7b9c-99da-128bedaf1fef"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `POST /staff/v1/merges/{merge_id}/reverse`
+Undoes a merge with a `reason`. Reversing twice answers `409 already_reversed`.
+
+Request (test data):
+
+```http
+POST /staff/v1/merges/01a28a80-97f1-7754-99be-24e2519abae5/reverse
+Content-Type: application/json
+
+{
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "check": false,
+    "from": "pap-person:01a28a80-92b2-707d-ae2b-5c7f071b3cd4",
+    "into": "pap-person:01a28a80-9351-7b9c-99da-128bedaf1fef",
+    "merge_id": "01a28a80-97f1-7754-99be-24e2519abae5",
+    "reversed": true,
+    "saved": true
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/merges/01a28a80-97f1-7754-99be-24e2519abae5/reverse"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /staff/v1/merge-queue`
+The loaders' "maybe the same person" questions. In each item, the first person is the one the loader added; the others were already recorded.
+
+Request (test data):
+
+```http
+GET /staff/v1/merge-queue
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "items": [
+      {
+        "id": "01a28a80-ac48-7ae2-a1cf-04be4e6017f6",
+        "people": [
+          {
+            "id": "pap-person:01a28a80-ac41-78e9-8c19-bdc597b3c1ec",
+            "name": "Test Councillor Three"
+          },
+          {
+            "id": "pap-person:01a28a80-ac0e-7f81-8324-25168a3630c4",
+            "name": "Test Councillor Three"
+          }
+        ],
+        "queued_at": "2026-12-18T18:53:37.412244+00:00",
+        "signals": [
+          "same_name"
+        ]
+      }
+    ]
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/merge-queue"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `POST /staff/v1/merge-queue/{uuid}/resolve`
+Decides one item with a `resolution` and a `reason`:
+- `match_existing` with `person_id` (one of the suggested people): merges the added person into them;
+- `mint_new`: they are different people;
+- `reject`: the item was wrong.
+
+Request (test data):
+
+```http
+POST /staff/v1/merge-queue/01a28a80-b053-7742-84f0-a877668122d5/resolve
+Content-Type: application/json
+
+{
+  "reason": "Spelling fixed from the official list.",
+  "resolution": "reject"
+}
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "check": false,
+    "id": "01a28a80-b053-7742-84f0-a877668122d5",
+    "resolution": "reject",
+    "saved": true
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/merge-queue/01a28a80-b053-7742-84f0-a877668122d5/resolve"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 35. Reference lists
+
+Reference rows are vocabulary and display settings, not facts: they change in place, with no claim history. The database records who changed them and when, and the reason goes to the log. Codes never change and are never removed.
+
+### Topics: `GET`, `POST /staff/v1/topics`; `PATCH /staff/v1/topics/{code}`
+The topic list for promises and works. Add one with `{code, label, ...}` (and a `reason`); change its `label` or `manifesto_project_code`.
+
+Request (test data):
+
+```http
+GET /staff/v1/topics
+```
+
+Response `200`:
+
+```http
+Allow: GET, POST, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "topics": [
+      {
+        "code": "coastal_safety",
+        "label": {
+          "en": "Coastal safety",
+          "ml": "തീരസുരക്ഷ"
+        },
+        "labels": [],
+        "manifesto_project_code": null
+      }
+    ]
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/topics"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+Request (test data):
+
+```http
+POST /staff/v1/topics
+Content-Type: application/json
+
+{
+  "code": "coastal_safety",
+  "label": {
+    "en": "Coastal safety"
+  },
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `201`:
+
+```http
+Allow: GET, POST, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "added": true,
+    "check": false,
+    "code": "coastal_safety",
+    "label": {
+      "en": "Coastal safety"
+    },
+    "saved": true
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/topics"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 201
+}
+```
+
+### Topic card departments: `POST /staff/v1/topics/{code}/organisations`; `DELETE /staff/v1/topics/{code}/organisations/{org id}?state=`
+The departments shown on a topic's card in one state: `{organisation_id, state, sort_order, reason}`. A display setting only, never a fact or an input to a status or total.
+
+Request (test data):
+
+```http
+POST /staff/v1/topics/drinking_water/organisations
+Content-Type: application/json
+
+{
+  "organisation_id": "pap-org:kl/test-water-authority",
+  "sort_order": 1,
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `201`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "added": true,
+    "check": false,
+    "code": "drinking_water",
+    "organisation_id": "pap-org:kl/test-water-authority",
+    "saved": true,
+    "state": "kl"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/topics/drinking_water/organisations"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 201
+}
+```
+
+### Local body types: `GET /staff/v1/local-body-types`; `PATCH /staff/v1/local-body-types/{code}`
+The labels of local body types (`{label, reason}`).
+
+Request (test data):
+
+```http
+GET /staff/v1/local-body-types
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "types": [
+      {
+        "code": "bp",
+        "label": {
+          "en": "Block panchayat"
+        }
+      },
+      {
+        "code": "dp",
+        "label": {
+          "en": "District panchayat"
+        }
+      }
+    ]
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/local-body-types"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### Coverage: `GET /staff/v1/coverage?place=`; `PUT /staff/v1/coverage`
+The coverage register: what we hold for each dataset at a place. It drives the "Not added yet" and "Requested by RTI" states on public pages. `PUT` takes `{place_id, dataset_code, ...}` and a `reason`. "Requested" names the RTI request; a check date is never moved back.
+
+Request (test data):
+
+```http
+PUT /staff/v1/coverage
+Content-Type: application/json
+
+{
+  "place_id": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3",
+  "dataset_code": "site_checks",
+  "reason": "Spelling fixed from the official list.",
+  "state": "partial"
+}
+```
+
+Response `200`:
+
+```http
+Allow: GET, PUT, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "check": false,
+    "dataset_code": "site_checks",
+    "place": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3",
+    "saved": true,
+    "saved_row": true,
+    "state": "partial"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/coverage"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 36. Readers' reports
+
+Reports come from the public form ([section 25](#25-report-an-error)). Here staff work through them. A report moves **received → checked → closed**, and is closed once.
+
+### `GET /staff/v1/reports?state=`
+Reports, newest first. `state` narrows to `received`, `checked` or `closed`.
+
+Request (test data):
+
+```http
+GET /staff/v1/reports?state=received
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "reports": [
+      {
+        "claim_id": null,
+        "closed_at": null,
+        "description": {
+          "en": "The seat's name is misspelt"
+        },
+        "issue": "number_wrong",
+        "page_path": "/en/kl/ac/2008/77",
+        "received_at": "2026-12-18T19:06:36.131862+00:00",
+        "record_id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+        "reference": "RPT-2032-0001",
+        "resolution": null,
+        "sources": [],
+        "state": "received",
+        "suggested_url": null,
+        "type": "correction"
+      }
+    ]
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/reports?state=received"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /staff/v1/reports/{reference}`
+One report (`RPT-2026-0001`).
+
+Request (test data):
+
+```http
+GET /staff/v1/reports/RPT-2032-0001
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "claim_id": null,
+    "closed_at": "2026-12-18T19:06:36.131862+00:00",
+    "description": {
+      "en": "The seat's name is misspelt"
+    },
+    "issue": "number_wrong",
+    "page_path": "/en/kl/ac/2008/77",
+    "received_at": "2026-12-18T19:06:36.131862+00:00",
+    "record_id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+    "reference": "RPT-2032-0001",
+    "resolution": "corrected",
+    "sources": [],
+    "state": "closed",
+    "suggested_url": null,
+    "type": "correction"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/reports/RPT-2032-0001"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `POST /staff/v1/reports/{reference}/{action}`
+
+| Action | Body | What it does |
+|---|---|---|
+| `check` | `{reason}` | A reviewer has read the report and checked it against the record (received → checked). |
+| `sources` | `{source, reason}` | Keeps a document that came with the report as a source. Answers `201`. |
+| `close` | `{resolution, note, claim_id or record_id, reason}` | Closes it as `corrected` (naming the claim of the staff edit that fixed it, made after the report came in) or `explained`. Closing puts a dated public note on the record's page. |
+
+Nothing reopens a closed report; a new report starts again.
+
+Request (test data):
+
+```http
+POST /staff/v1/reports/RPT-2032-0001/check
+Content-Type: application/json
+
+{
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "changed": true,
+    "check": false,
+    "reference": "RPT-2032-0001",
+    "saved": true,
+    "state": "checked"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/reports/RPT-2032-0001/check"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 37. RTI register
+
+The private register of Right to Information requests behind "Requested by RTI". A request moves **prepared → filed** (once it has a filing date) **→ replied** (a reply is in; a refusal closes it) **→ closed**.
+
+### `GET /staff/v1/rti-requests?place=` and `POST /staff/v1/rti-requests`
+List requests, or add one with `{place_id, topic_code, office, text, ...}` and a `reason`.
+
+Request (test data):
+
+```http
+POST /staff/v1/rti-requests
+Content-Type: application/json
+
+{
+  "place_id": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3",
+  "topic_code": "ward_maps",
+  "office": "Secretary, Test Municipality",
+  "text": "The 2025 ward map",
+  "filed_on": "2031-06-01",
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `201`:
+
+```http
+Allow: GET, POST, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "appeal_filed_on": null,
+    "check": false,
+    "closed_at": null,
+    "dataset_code": null,
+    "due_on": null,
+    "filed_on": "2031-06-01",
+    "id": "01a28a8c-a791-703a-b8b1-bd3fae7f880c",
+    "office": {
+      "en": "Secretary, Test Municipality"
+    },
+    "place": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3",
+    "replies": [],
+    "request_reference": null,
+    "saved": true,
+    "state": "filed",
+    "text": {
+      "en": "The 2025 ward map"
+    },
+    "topic_code": "ward_maps"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/rti-requests"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 201
+}
+```
+
+### `PATCH /staff/v1/rti-requests/{uuid}`
+The filing date, due date, appeal date, our reference and the dataset. A filing date moves a prepared request to filed. Dates are never in the future.
+
+Request (test data):
+
+```http
+PATCH /staff/v1/rti-requests/01a28a8c-a09f-7537-94de-db83d842b4c9
+Content-Type: application/json
+
+{
+  "filed_on": "2031-11-01",
+  "due_on": "2031-12-01",
+  "request_reference": "PAP/RTI/7",
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `200`:
+
+```http
+Allow: PATCH, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "appeal_filed_on": null,
+    "check": false,
+    "closed_at": null,
+    "dataset_code": "works_local_plan",
+    "due_on": "2031-12-01",
+    "filed_on": "2031-11-01",
+    "id": "01a28a8c-a09f-7537-94de-db83d842b4c9",
+    "office": {
+      "en": "Secretary, Test Municipality"
+    },
+    "place": "ocd-division/country:in/state:kl/mty:999001",
+    "replies": [],
+    "request_reference": "PAP/RTI/7",
+    "saved": true,
+    "state": "filed",
+    "text": {
+      "en": "Copies of the 2031-32 works register"
+    },
+    "topic_code": "works"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/rti-requests/01a28a8c-a09f-7537-94de-db83d842b4c9"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `POST /staff/v1/rti-requests/{uuid}/replies`
+An official reply: `{source, received_on, outcome, reason}`. Its document is the source. A refusal closes the request.
+
+Request (test data):
+
+```http
+POST /staff/v1/rti-requests/01a28a8c-a09f-7537-94de-db83d842b4c9/replies
+Content-Type: application/json
+
+{
+  "source": {
+    "url": "https://example.org/rti/reply-2032-1.pdf",
+    "title": "RTI reply on ward works",
+    "publisher": "Test Municipality",
+    "record_type": "rti_reply"
+  },
+  "received_on": "2031-11-25",
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `201`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "appeal_filed_on": null,
+    "check": false,
+    "closed_at": null,
+    "dataset_code": "works_local_plan",
+    "due_on": "2031-12-01",
+    "filed_on": "2031-11-01",
+    "id": "01a28a8c-a09f-7537-94de-db83d842b4c9",
+    "office": {
+      "en": "Secretary, Test Municipality"
+    },
+    "place": "ocd-division/country:in/state:kl/mty:999001",
+    "replies": [
+      {
+        "received_on": "2031-11-25",
+        "source_id": "pap-src:link:4d22b59ca28549d620097998064ceeb0f77e10e4efff28687127c52ed7d58cef",
+        "title": "RTI reply on ward works"
+      }
+    ],
+    "request_reference": "PAP/RTI/7",
+    "saved": true,
+    "state": "replied",
+    "text": {
+      "en": "Copies of the 2031-32 works register"
+    },
+    "topic_code": "works"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/rti-requests/01a28a8c-a09f-7537-94de-db83d842b4c9/replies"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 201
+}
+```
+
+### `POST /staff/v1/rti-requests/{uuid}/close`
+Closes the request with a `reason`.
+
+Request (test data):
+
+```http
+POST /staff/v1/rti-requests/01a28a8c-a09f-7537-94de-db83d842b4c9/close
+Content-Type: application/json
+
+{
+  "reason": "Spelling fixed from the official list."
+}
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "appeal_filed_on": null,
+    "changed": true,
+    "check": false,
+    "closed_at": "2026-12-18T19:06:39.871268+00:00",
+    "dataset_code": "works_local_plan",
+    "due_on": "2031-12-01",
+    "filed_on": "2031-11-01",
+    "id": "01a28a8c-a09f-7537-94de-db83d842b4c9",
+    "office": {
+      "en": "Secretary, Test Municipality"
+    },
+    "place": "ocd-division/country:in/state:kl/mty:999001",
+    "replies": [
+      {
+        "received_on": "2031-11-25",
+        "source_id": "pap-src:link:4d22b59ca28549d620097998064ceeb0f77e10e4efff28687127c52ed7d58cef",
+        "title": "RTI reply on ward works"
+      }
+    ],
+    "request_reference": "PAP/RTI/7",
+    "saved": true,
+    "state": "closed",
+    "text": {
+      "en": "Copies of the 2031-32 works register"
+    },
+    "topic_code": "works"
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/rti-requests/01a28a8c-a09f-7537-94de-db83d842b4c9/close"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+## 38. Data sheet upload
+
+An extractor uploads a filled **PAP xl sheet template v2** (`.xlsx`). It takes two calls: a **check** that saves nothing and reports every problem, then the **upload** of the same file with the check's `confirm_token`. Needs the extractor (or admin) role for the file's state.
+
+> **Note:** the loaded rows are recorded as the importer service account (only the importer writes loader data); the server log names the person who uploaded. Uploading the same file twice adds nothing the second time.
+
+### `POST /staff/v1/collection-uploads/check`
+Multipart form with `file` (`.xlsx`, up to 25 MB, no macros). It checks the sheet and runs a trial load, then rolls it back. A finished check always answers `200`, even when the file has problems; read `data.can_upload`.
+
+| Key | Meaning |
+|---|---|
+| `outcome` | `ready`, `rejected` (unusable file) or `checks_failed` (a safety check failed). |
+| `can_upload` | `true` only when `outcome` is `ready`. Show the upload button only then. |
+| `confirm_token` | Send it with the upload. Valid for one day and only for this exact file. `null` when `can_upload` is false. |
+| `headline` | One sentence to show at the top. |
+| `file`, `sha256`, `template_version`, `state` | About the file. |
+| `totals` | `rows_read`, `rows_to_save`, `rows_left_out`, `blocking`, `left_out`, `warnings`, `notes`, `records_added`, `changes`. |
+| `problem_types` | `[{kind, heading, count}]`, most common first. |
+| `tabs` | Per tab: `tab`, `rows_read`, `rows_to_save`, `rows_left_out`, `warnings`, `notes`, `problems`. |
+| `issues` | Every problem, worst first (below). |
+| `will_add` | What would be added, by record type and table. `{}` means nothing new. |
+
+Each issue has `severity`, `kind`, `heading`, `tab`, `row`, `row_key`, `column`, `column_label`, `cell`, `where` (ready to show), `problem`, `effect` and `fix`.
+
+| `severity` | Meaning |
+|---|---|
+| `blocking` | The file cannot be uploaded at all. |
+| `left_out` | This row (or the whole tab when `row` is `null`) will not be saved; the rest will. |
+| `warning` | Saved, but something is missing or does not add up. |
+| `note` | Information only. |
+
+`kind` is one of `file`, `missing_tab`, `extra_tab`, `missing_column`, `extra_column`, `missing_value`, `wrong_value`, `personal_data`, `duplicate`, `broken_link`, `inconsistent`, `not_recognised`, `conflict`, `not_stored`, `empty_tab`, `already_loaded`, `version`, `safety_check`, `other`.
+
+Request (test data):
+
+```http
+POST /staff/v1/collection-uploads/check
+Content-Type: multipart/form-data
+
+(form fields and the file, as listed above)
+```
+
+Response `200`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "can_upload": true,
+    "confirm_token": "<token>",
+    "file": "PAP_xl_sheet_template_v2.xlsx",
+    "headline": "Nothing new to save: everything in this file is already saved or left out. 12 warnings below.",
+    "issues": [
+      {
+        "cell": "F4",
+        "column": "filed_on",
+        "column_label": "Date filed",
+        "effect": "The row is still saved; this value is left out or needs a second look.",
+        "fix": "Check these values against the source document and correct the one that is wrong.",
+        "heading": "Values that do not add up",
+        "kind": "inconsistent",
+        "problem": "Filed_on 2031-03-20 is in the future.",
+        "row": 4,
+        "row_key": "AFF-0001",
+        "severity": "warning",
+        "tab": "Affidavits",
+        "where": "Affidavits tab, row 4, column 'Date filed' (cell F4)"
+      },
+      {
+        "cell": "C4",
+        "column": "checked_on",
+        "column_label": "Checked on",
+        "effect": "The row is still saved; this value is left out or needs a second look.",
+        "fix": "Check these values against the source document and correct the one that is wrong.",
+        "heading": "Values that do not add up",
+        "kind": "inconsistent",
+        "problem": "Checked_on 2031-06-01 is in the future.",
+        "row": 4,
+        "row_key": "CHK-0001",
+        "severity": "warning",
+        "tab": "Case status checks",
+        "where": "Case status checks tab, row 4, column 'Checked on' (cell C4)"
+      }
+    ],
+    "outcome": "ready",
+    "problem_types": [
+      {
+        "count": 12,
+        "heading": "Values that do not add up",
+        "kind": "inconsistent"
+      }
+    ],
+    "sha256": "28320aad3a0f26641d21a552c89910da9ff758140f949b852c9be4055dd86fc0",
+    "state": "kl",
+    "tabs": [
+      {
+        "notes": 0,
+        "problems": 0,
+        "rows_left_out": 0,
+        "rows_read": 8,
+        "rows_to_save": 8,
+        "tab": "Sources",
+        "warnings": 8
+      },
+      {
+        "notes": 0,
+        "problems": 0,
+        "rows_left_out": 0,
+        "rows_read": 2,
+        "rows_to_save": 2,
+        "tab": "Seats",
+        "warnings": 0
+      }
+    ],
+    "template_version": "2.1",
+    "totals": {
+      "blocking": 0,
+      "changes": 0,
+      "left_out": 0,
+      "notes": 8,
+      "records_added": 0,
+      "rows_left_out": 0,
+      "rows_read": 49,
+      "rows_to_save": 49,
+      "warnings": 12
+    },
+    "will_add": {}
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/collection-uploads/check"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+**Suggested screen:** the `headline`, then the totals; one block per severity (Cannot upload, Rows left out, Warnings, and Notes collapsed), grouped by tab, one line per issue (`where`, `problem`, then `effect` and `fix`); a per-tab table; and when `can_upload` is true, an "I have read these warnings" checkbox that enables the **Upload** button.
+
+### `POST /staff/v1/collection-uploads`
+Multipart form with the same `file` and the `confirm_token`. The file is checked and loaded again (the data may have changed since the check) and kept only if every check passes.
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 201 | | Saved. `data` is the same report, with `outcome: "loaded"`. Show this report, not the check's. |
+| 400 | `confirmation_required` | No token, a token for another file, or older than a day. Run the check again. |
+| 400 | `bad_request` | No file, not an `.xlsx`, larger than 25 MB, not a real workbook, or has macros. |
+| 422 | `rejected`, `checks_failed` | Not saved. The full report is in `error.details`. |
+| 429 | `too_many_requests` | More than 60 uploads an hour from this connection. |
+| 503 | `unavailable` | Uploads are not set up on this server. |
+
+Request (test data):
+
+```http
+POST /staff/v1/collection-uploads
+Content-Type: multipart/form-data
+
+(form fields and the file, as listed above)
+```
+
+Response `201`:
+
+```http
+Allow: POST, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2026-12-19",
+  "data": {
+    "file": "PAP_xl_sheet_template_v2.xlsx",
+    "headline": "Uploaded. 49 rows saved, 0 rows left out, 12 warnings.",
+    "issues": [
+      {
+        "cell": "F4",
+        "column": "filed_on",
+        "column_label": "Date filed",
+        "effect": "The row is still saved; this value is left out or needs a second look.",
+        "fix": "Check these values against the source document and correct the one that is wrong.",
+        "heading": "Values that do not add up",
+        "kind": "inconsistent",
+        "problem": "Filed_on 2031-03-20 is in the future.",
+        "row": 4,
+        "row_key": "AFF-0001",
+        "severity": "warning",
+        "tab": "Affidavits",
+        "where": "Affidavits tab, row 4, column 'Date filed' (cell F4)"
+      },
+      {
+        "cell": "C4",
+        "column": "checked_on",
+        "column_label": "Checked on",
+        "effect": "The row is still saved; this value is left out or needs a second look.",
+        "fix": "Check these values against the source document and correct the one that is wrong.",
+        "heading": "Values that do not add up",
+        "kind": "inconsistent",
+        "problem": "Checked_on 2031-06-01 is in the future.",
+        "row": 4,
+        "row_key": "CHK-0001",
+        "severity": "warning",
+        "tab": "Case status checks",
+        "where": "Case status checks tab, row 4, column 'Checked on' (cell C4)"
+      }
+    ],
+    "outcome": "loaded",
+    "problem_types": [
+      {
+        "count": 12,
+        "heading": "Values that do not add up",
+        "kind": "inconsistent"
+      }
+    ],
+    "sha256": "28320aad3a0f26641d21a552c89910da9ff758140f949b852c9be4055dd86fc0",
+    "state": "kl",
+    "tabs": [
+      {
+        "notes": 0,
+        "problems": 0,
+        "rows_left_out": 0,
+        "rows_read": 8,
+        "rows_to_save": 8,
+        "tab": "Sources",
+        "warnings": 8
+      },
+      {
+        "notes": 0,
+        "problems": 0,
+        "rows_left_out": 0,
+        "rows_read": 2,
+        "rows_to_save": 2,
+        "tab": "Seats",
+        "warnings": 0
+      }
+    ],
+    "template_version": "2.1",
+    "totals": {
+      "blocking": 0,
+      "changes": 0,
+      "left_out": 0,
+      "notes": 8,
+      "records_added": 0,
+      "rows_left_out": 0,
+      "rows_read": 49,
+      "rows_to_save": 49,
+      "warnings": 12
+    },
+    "will_add": {}
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/collection-uploads"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 201
+}
+```
+
+---
+
+# Appendices
+
+## Appendix A: Every route at a glance
+
+Every address the backend answers, read from the backend's own URL list. "Who" is the role needed: **public** needs nothing, **staff** is any signed-in staff role, **self** is any signed-in person (even one with no role or a pending first-sign-in step), and a role name means that role or admin.
+
+| Method | Path | Who | Section |
+|---|---|---|---|
+| `GET` | `/health/` | public | [10](#10-health-checks) |
+| `GET` | `/health/ready/` | public | [10](#10-health-checks) |
+| `GET` | `/api/v1/places` | public | [11](#11-places) |
+| `GET` | `/api/v1/places/{public_id}` | public | [11](#11-places) |
+| `GET` | `/api/v1/places/{public_id}/composition` | public | [11](#11-places) |
+| `GET` | `/api/v1/places/{public_id}/elections` | public | [11](#11-places) |
+| `GET` | `/api/v1/places/{public_id}/representatives` | public | [11](#11-places) |
+| `GET` | `/api/v1/places/{public_id}/terms` | public | [11](#11-places) |
+| `GET` | `/api/v1/places/{public_id}/wards` | public | [11](#11-places) |
+| `GET` | `/api/v1/people` | public | [12](#12-people) |
+| `GET` | `/api/v1/people/{person_id}` | public | [12](#12-people) |
+| `GET` | `/api/v1/affidavits` | public | [13](#13-affidavits-declarations) |
+| `GET` | `/api/v1/affidavits/{affidavit_id}` | public | [13](#13-affidavits-declarations) |
+| `GET` | `/api/v1/parties` | public | [14](#14-parties) |
+| `GET` | `/api/v1/parties/{party_id}` | public | [14](#14-parties) |
+| `GET` | `/api/v1/contests` | public | [15](#15-elections-and-contests) |
+| `GET` | `/api/v1/contests/{contest_id}` | public | [15](#15-elections-and-contests) |
+| `GET` | `/api/v1/elections` | public | [15](#15-elections-and-contests) |
+| `GET` | `/api/v1/elections/{election_id}` | public | [15](#15-elections-and-contests) |
+| `GET` | `/api/v1/manifestos` | public | [16](#16-manifestos) |
+| `GET` | `/api/v1/manifestos/{manifesto_id}` | public | [16](#16-manifestos) |
+| `GET` | `/api/v1/promises` | public | [17](#17-promises) |
+| `GET` | `/api/v1/promises/{promise_id}` | public | [17](#17-promises) |
+| `GET` | `/api/v1/works` | public | [18](#18-works) |
+| `GET` | `/api/v1/works/{work_id}` | public | [18](#18-works) |
+| `GET` | `/api/v1/observations` | public | [19](#19-field-observations) |
+| `GET` | `/api/v1/funds` | public | [20](#20-funds-and-loans) |
+| `GET` | `/api/v1/loans` | public | [20](#20-funds-and-loans) |
+| `GET` | `/api/v1/records/{hash12}` | public | [21](#21-source-records) |
+| `GET` | `/api/v1/search` | public | [22](#22-search) |
+| `GET` | `/api/v1/changes` | public | [23](#23-change-log) |
+| `GET` | `/api/v1/overview` | public | [24](#24-overview) |
+| `POST` | `/api/v1/reports` | public | [25](#25-report-an-error) |
+| `POST` | `/staff/v1/auth/login` | public (sign-in) | [26](#26-signing-in) |
+| `POST` | `/staff/v1/auth/login/mfa` | public (sign-in) | [26](#26-signing-in) |
+| `POST` | `/staff/v1/auth/logout` | public (sign-in) | [26](#26-signing-in) |
+| `GET` | `/staff/v1/auth/me` | self | [26](#26-signing-in) |
+| `POST` | `/staff/v1/auth/me/mfa/confirm` | self | [26](#26-signing-in) |
+| `POST` | `/staff/v1/auth/me/mfa/enrol` | self | [26](#26-signing-in) |
+| `POST` | `/staff/v1/auth/me/password` | self | [26](#26-signing-in) |
+| `POST` | `/staff/v1/auth/refresh` | public (sign-in) | [26](#26-signing-in) |
+| `GET` | `/staff/v1/users` | admin | [28](#28-staff-accounts-admins) |
+| `POST` | `/staff/v1/users` | admin | [28](#28-staff-accounts-admins) |
+| `GET` | `/staff/v1/users/{pk}` | admin | [28](#28-staff-accounts-admins) |
+| `PATCH` | `/staff/v1/users/{pk}` | admin | [28](#28-staff-accounts-admins) |
+| `POST` | `/staff/v1/users/{pk}/roles` | admin | [28](#28-staff-accounts-admins) |
+| `DELETE` | `/staff/v1/users/{pk}/roles/{grant}` | admin | [28](#28-staff-accounts-admins) |
+| `POST` | `/staff/v1/users/{pk}/{deactivate\|reactivate\|password\|unlock\|mfa/reset}` | admin | [28](#28-staff-accounts-admins) |
+| `GET` | `/staff/v1/kinds` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/kinds/{kind}/records` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `POST` | `/staff/v1/kinds/{kind}/records` | editor | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/records/{ref}` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `PUT` | `/staff/v1/records/{ref}` | editor | [29](#29-records-find-read-add-correct-withdraw) |
+| `PATCH` | `/staff/v1/records/{ref}` | editor | [29](#29-records-find-read-add-correct-withdraw) |
+| `DELETE` | `/staff/v1/records/{ref}` | editor | [29](#29-records-find-read-add-correct-withdraw) |
+| `DELETE` | `/staff/v1/records/{ref}/fields/{field_key}` | editor | [29](#29-records-find-read-add-correct-withdraw) |
+| `POST` | `/staff/v1/records/{ref}/restore` | editor | [29](#29-records-find-read-add-correct-withdraw) |
+| `POST` | `/staff/v1/records/{ref}/verify` | checker | [30](#30-verified) |
+| `GET` | `/staff/v1/unverified` | staff | [30](#30-verified) |
+| `POST` | `/staff/v1/external-ids/{pk}/retire` | editor | [31](#31-official-ids) |
+| `GET` | `/staff/v1/records/{ref}/external-ids` | staff | [31](#31-official-ids) |
+| `POST` | `/staff/v1/records/{ref}/external-ids` | editor | [31](#31-official-ids) |
+| `GET` | `/staff/v1/records/{ref}/observation-sources` | staff | [32](#32-field-observation-documents) |
+| `POST` | `/staff/v1/records/{ref}/observation-sources` | editor | [32](#32-field-observation-documents) |
+| `POST` | `/staff/v1/documents` | editor | [33](#33-files-documents-images-boundaries) |
+| `GET` | `/staff/v1/records/{ref}/boundaries` | staff | [33](#33-files-documents-images-boundaries) |
+| `POST` | `/staff/v1/records/{ref}/boundaries` | editor | [33](#33-files-documents-images-boundaries) |
+| `POST` | `/staff/v1/records/{ref}/images` | editor | [33](#33-files-documents-images-boundaries) |
+| `GET` | `/staff/v1/merge-queue` | staff | [34](#34-person-merges) |
+| `POST` | `/staff/v1/merge-queue/{pk}/resolve` | editor | [34](#34-person-merges) |
+| `GET` | `/staff/v1/merges` | staff | [34](#34-person-merges) |
+| `POST` | `/staff/v1/merges` | editor | [34](#34-person-merges) |
+| `POST` | `/staff/v1/merges/{pk}/reverse` | editor | [34](#34-person-merges) |
+| `GET` | `/staff/v1/coverage` | staff | [35](#35-reference-lists) |
+| `PUT` | `/staff/v1/coverage` | editor | [35](#35-reference-lists) |
+| `GET` | `/staff/v1/local-body-types` | staff | [35](#35-reference-lists) |
+| `PATCH` | `/staff/v1/local-body-types/{code}` | editor | [35](#35-reference-lists) |
+| `GET` | `/staff/v1/topics` | staff | [35](#35-reference-lists) |
+| `POST` | `/staff/v1/topics` | editor | [35](#35-reference-lists) |
+| `PATCH` | `/staff/v1/topics/{code}` | editor | [35](#35-reference-lists) |
+| `POST` | `/staff/v1/topics/{code}/organisations` | editor | [35](#35-reference-lists) |
+| `DELETE` | `/staff/v1/topics/{code}/organisations/{ref}` | editor | [35](#35-reference-lists) |
+| `GET` | `/staff/v1/reports` | staff | [36](#36-readers-reports) |
+| `GET` | `/staff/v1/reports/{reference}` | staff | [36](#36-readers-reports) |
+| `POST` | `/staff/v1/reports/{reference}/{check\|sources\|close}` | editor | [36](#36-readers-reports) |
+| `GET` | `/staff/v1/rti-requests` | staff | [37](#37-rti-register) |
+| `POST` | `/staff/v1/rti-requests` | editor | [37](#37-rti-register) |
+| `PATCH` | `/staff/v1/rti-requests/{pk}` | editor | [37](#37-rti-register) |
+| `POST` | `/staff/v1/rti-requests/{pk}/close` | editor | [37](#37-rti-register) |
+| `POST` | `/staff/v1/rti-requests/{pk}/replies` | editor | [37](#37-rti-register) |
+| `POST` | `/staff/v1/collection-uploads` | extractor | [38](#38-data-sheet-upload) |
+| `POST` | `/staff/v1/collection-uploads/check` | extractor | [38](#38-data-sheet-upload) |
+
+## Appendix B: Record kinds and their fields
+
+The staff API edits these 42 kinds of record. This list is generated from the same code that serves `GET /staff/v1/kinds`, so it matches what the server accepts. Call `GET /staff/v1/kinds` at run time for the labels and code lists in the console, rather than copying them.
+
+- **Key:** the field key to send in `values`. `.en` and `.ml` are the English and Malayalam text of one field.
+- **Type:** see [the value types](#the-write-body).
+- **Required:** the field cannot be cleared.
+- **Set once:** the field is part of the record's ID. It is set when the record is added and never changed (`create_only`).
+- **Codes / points to:** for a code field, the accepted codes (up to 12 are listed here; `GET /kinds` has them all). For a reference field, the kinds it may point to.
+
+### `person`: Person
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `name.en` | Name (English) | `text` | yes |  |  |
+| `name.ml` | Name (Malayalam) | `text` |  |  |  |
+| `honorific` | Title | `code` |  |  | `Adv.`, `Dr.`, `Prof.`, `Shri`, `Smt.` |
+| `gender_code` | Gender | `code` |  |  | `female`, `male`, `third_gender` |
+
+### `person_link`: Profile link
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `person_id` | Person | `ref` | yes | yes | → `person` |
+| `link_kind_code` | Kind of link | `code` | yes | yes | `facebook`, `instagram`, `official_profile_page`, `official_website`, `wikipedia`, `x` |
+| `url` | Link | `url` | yes | yes |  |
+
+### `office_term`: Office term
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `post_id` | Post | `ref` | yes | yes | → `post` |
+| `legislature_term_id` | House or council term | `ref` |  | yes | → `legislature_term` |
+| `term_key` | Term key (only when two holders share one House term) | `plain` |  | yes |  |
+| `person_id` | Person | `ref` | yes | yes | → `person` |
+| `party_id` | Party | `ref` |  |  | → `party` |
+| `start_on` | Start date | `date` |  |  |  |
+| `start_kind_code` | How it began | `code` |  |  | `by_election`, `elected`, `elected_by_council`, `nominated` |
+| `end_on` | End date | `date` |  |  |  |
+| `end_kind_code` | How it ended | `code` |  |  | `died`, `disqualified`, `removed`, `resigned`, `term_end` |
+| `portfolio.en` | Portfolio (English) | `text` |  |  |  |
+| `age_at_election` | Age when elected | `whole` |  |  |  |
+| `age_at_start` | Age at the start | `whole` |  |  |  |
+
+### `election`: Election
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `authority_code` | Authority | `code` | yes | yes | `eci`, `sec` |
+| `election_type_code` | Election type | `code` | yes | yes | `ac_bye`, `ac_general`, `lb_bye`, `lb_general`, `pc_bye`, `pc_general` |
+| `seat_number` | Seat or ward number (by-elections) | `whole` |  | yes |  |
+| `name.en` | Name (English) | `text` | yes |  |  |
+| `name.ml` | Name (Malayalam) | `text` |  |  |  |
+| `poll_on` | Poll date | `date` | yes |  |  |
+| `count_on` | Counting date | `date` |  |  |  |
+
+### `contest`: Contest (one seat in one election)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `election_id` | Election | `ref` | yes | yes | → `election` |
+| `seat_id` | Seat or ward | `ref` | yes | yes | → `constituency`, `ward` |
+| `electors` | Electors | `whole` |  |  |  |
+| `total_votes_polled` | Votes polled (as stated) | `whole` |  |  |  |
+| `nota_votes` | NOTA votes | `whole` |  |  |  |
+| `rejected_votes` | Rejected votes | `whole` |  |  |  |
+| `tendered_votes` | Tendered votes | `whole` |  |  |  |
+
+### `candidacy`: Candidacy
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `contest_id` | Contest | `ref` | yes | yes | → `contest` |
+| `person_id` | Person | `ref` | yes | yes | → `person` |
+| `name_on_ballot` | Name on the ballot | `plain` |  |  |  |
+| `honorific` | Title | `code` |  |  | `Adv.`, `Dr.`, `Prof.`, `Shri`, `Smt.` |
+| `party_id` | Party | `ref` |  |  | → `party` |
+| `symbol.en` | Symbol (English) | `text` |  |  |  |
+| `age_at_election` | Age | `whole` |  |  |  |
+| `category` | Category | `code` |  |  | `general`, `sc`, `st` |
+| `votes_evm` | EVM votes | `whole` |  |  |  |
+| `votes_postal` | Postal votes | `whole` |  |  |  |
+| `votes_total` | Total votes (as stated) | `whole` |  |  |  |
+| `result` | Declared result | `code` |  |  | `lost`, `won` |
+
+### `legislature_term`: House or council term
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `body_code` | House | `code` | yes | yes | `local_council`, `lok_sabha`, `state_assembly` |
+| `body_place_id` | Local body (a council term) | `ref` |  | yes | → `local_body` |
+| `term_key` | Term key (default: the election's year or the first sitting's) | `plain` |  | yes |  |
+| `name.en` | Name (English) | `text` |  |  |  |
+| `name.ml` | Name (Malayalam) | `text` |  |  |  |
+| `start_on` | First sitting | `date` |  |  |  |
+| `end_on` | Dissolved or ended | `date` |  |  |  |
+| `seat_count` | Seats | `whole` |  |  |  |
+| `election_id` | Election | `ref` |  |  | → `election` |
+| `ruling_front_id` | Ruling front | `ref` |  |  | → `front` |
+
+### `party`: Party
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `short_name.en` | Short name (English) | `text` | yes |  |  |
+| `name.en` | Full name (English) | `text` |  |  |  |
+| `name.ml` | Full name (Malayalam) | `text` |  |  |  |
+| `recognition_code` | Recognition | `code` |  |  | `national`, `registered_unrecognised`, `state` |
+| `colour_hex` | Colour | `plain` |  |  |  |
+| `symbol.en` | Symbol (English) | `text` |  |  |  |
+| `symbol.ml` | Symbol (Malayalam) | `text` |  |  |  |
+
+### `front`: Front (alliance)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `short_name.en` | Short name (English) | `text` | yes |  |  |
+| `name.en` | Full name (English) | `text` |  |  |  |
+| `name.ml` | Full name (Malayalam) | `text` |  |  |  |
+
+### `front_membership`: Party in a front
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `front_id` | Front | `ref` | yes | yes | → `front` |
+| `party_id` | Party | `ref` | yes | yes | → `party` |
+| `from_on` | Joined on | `date` | yes | yes |  |
+| `to_on` | Left on | `date` |  |  |  |
+
+### `party_position`: Party position (a role inside a party, never a government office)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `party_id` | Party | `ref` | yes | yes | → `party` |
+| `person_id` | Person | `ref` | yes | yes | → `person` |
+| `role.en` | Role (English) | `text` | yes |  |  |
+| `role.ml` | Role (Malayalam) | `text` |  |  |  |
+| `start_on` | From | `date` |  |  |  |
+| `end_on` | Until | `date` |  |  |  |
+
+### `constituency`: Constituency (seat)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `seat_type_code` | Lok Sabha (pc) or Assembly (ac) | `code` | yes | yes | `ac`, `pc` |
+| `eci_number` | Seat number (ECI) | `whole` | yes | yes |  |
+| `delimitation_year` | Delimitation year | `year` | yes | yes |  |
+| `name.en` | Name (English) | `text` | yes |  |  |
+| `name.ml` | Name (Malayalam) | `text` |  |  |  |
+| `reservation_code` | Reserved for | `code` |  |  | `general`, `sc`, `st` |
+| `parent_pc_id` | Lok Sabha seat it lies in | `ref` |  |  | → `constituency` |
+
+### `local_body`: Local body
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `type_code` | Type | `code` | yes | yes | `bp`, `cb`, `dp`, `gp`, `mcorp`, `mty`, `np`, `other` |
+| `lgd_code` | LGD code | `plain` | yes | yes |  |
+| `name.en` | Name (English) | `text` | yes |  |  |
+| `name.ml` | Name (Malayalam) | `text` |  |  |  |
+| `block_panchayat_id` | Block panchayat | `ref` |  |  | → `local_body` |
+
+### `ward`: Ward
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `local_body_id` | Local body | `ref` | yes | yes | → `local_body` |
+| `delimitation_year` | Delimitation year | `year` | yes | yes |  |
+| `ward_number` | Ward number | `whole` | yes | yes |  |
+| `name.en` | Name (English) | `text` |  |  |  |
+| `name.ml` | Name (Malayalam) | `text` |  |  |  |
+| `reservation_code` | Reserved for | `code` |  |  | `general`, `obc`, `obc_women`, `sc`, `sc_women`, `st`, `st_women`, `women` |
+| `effective_from` | In force from | `date` |  |  |  |
+| `effective_to` | In force until | `date` |  |  |  |
+
+### `district`: District
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `lgd_code` | LGD code | `plain` | yes | yes |  |
+| `name.en` | Name (English) | `text` | yes |  |  |
+| `name.ml` | Name (Malayalam) | `text` |  |  |  |
+
+### `post`: Post (an office at a place)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `place_id` | Place | `ref` | yes | yes | → `state`, `district`, `constituency`, `local_body`, `ward` |
+| `role_code` | Role | `code` | yes | yes | `chairperson`, `chief_minister`, `councillor`, `deputy_mayor`, `mayor`, `minister`, `mla`, `mp`, `other`, `president`, `standing_committee_chairperson`, `standing_committee_member` … (15 codes) |
+| `post_key` | Which one (the ministry, or the committee) | `plain` |  | yes |  |
+
+### `manifesto`: Manifesto
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `election_id` | Election | `ref` | yes | yes | → `election` |
+| `issuer_id` | Issued by (party, front or person) | `ref` | yes | yes | → `party`, `front`, `person` |
+| `scope_place_id` | Local body or ward it covers (a local manifesto) | `ref` |  | yes | → `local_body`, `ward` |
+| `language_tag` | Language it is written in | `code` | yes | yes | `en`, `ml` |
+| `title.en` | Title (English) | `text` |  |  |  |
+| `title.ml` | Title (Malayalam) | `text` |  |  |  |
+| `issued_on` | Released on | `date` |  |  |  |
+| `page_count` | Pages | `whole` |  |  |  |
+| `how_obtained_code` | How we got it | `code` |  |  | `candidate`, `online`, `other`, `party_office`, `printed_copy`, `rti` |
+
+### `promise`: Promise
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `manifesto_id` | Manifesto | `ref` | yes | yes | → `manifesto` |
+| `sequence_no` | Number in the manifesto | `whole` | yes | yes |  |
+| `promise_text.en` | Promise (English) | `text` |  |  |  |
+| `promise_text.ml` | Promise (Malayalam) | `text` |  |  |  |
+| `translation_method_code` | How it was translated | `code` |  |  | `human`, `machine_unreviewed`, `official` |
+| `topic_code` | Topic | `code` |  |  | `agriculture`, `drinking_water`, `education`, `electricity`, `employment`, `environment`, `fisheries`, `governance`, `health`, `housing`, `industry`, `law_and_order` … (20 codes) |
+| `department_id` | Department | `ref` |  |  | → `organisation` |
+| `department_name.en` | Department (as written, when not on record) | `text` |  |  |  |
+| `target_quantity` | Target (number) | `number` |  |  |  |
+| `target_unit_code` | Target unit | `code` |  |  | `beds`, `bridges`, `buildings`, `connections`, `homes`, `hospitals`, `households`, `jobs`, `km`, `other`, `persons`, `schools` |
+| `due_on` | Due by | `date` |  |  |  |
+
+### `promise_place`: Place a promise applies to
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `promise_id` | Promise | `ref` | yes | yes | → `promise` |
+| `place_id` | Place | `ref` | yes | yes | → `state`, `district`, `constituency`, `local_body`, `ward` |
+
+### `evidence_link`: Evidence for a promise
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `promise_id` | Promise | `ref` | yes | yes | → `promise` |
+| `event_type_code` | What the document records | `code` | yes | yes | `cancellation`, `completion_report`, `order`, `progress_report`, `revised_order`, `sanction` |
+| `event_on` | Dated | `date` | yes | yes |  |
+| `work_id` | Work it names | `ref` |  | yes | → `work` |
+| `documented_quantity` | Quantity it documents | `number` |  |  |  |
+| `order_target` | Target in the order | `number` |  |  |  |
+| `is_cumulative` | Quantity is a running total | `bool` |  |  |  |
+
+### `government_claim`: Government statement
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `subject_id` | About (a promise or a place) | `ref` | yes | yes | → `promise`, `state`, `district`, `constituency`, `local_body`, `ward` |
+| `issued_by.en` | Issued by | `text` |  |  |  |
+| `statement.en` | Statement (English) | `text` |  |  |  |
+| `statement.ml` | Statement (Malayalam) | `text` |  |  |  |
+| `issued_on` | Issued on | `date` |  |  |  |
+| `period_from` | Period from | `date` |  |  |  |
+| `period_to` | Period to | `date` |  |  |  |
+| `stated_figure` | Figure it states | `number` |  |  |  |
+| `stated_total` | Total it states | `number` |  |  |  |
+
+### `work`: Work (project)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `title.en` | Title (English) | `text` | yes |  |  |
+| `title.ml` | Title (Malayalam) | `text` |  |  |  |
+| `scheme_id` | Fund scheme | `ref` | yes | yes | → `fund_scheme` |
+| `assembly_seat_id` | Assembly seat | `ref` | yes | yes | → `constituency` |
+| `sanction_financial_year_start` | Year sanctioned | `code` |  |  | `2009`, `2010`, `2011`, `2012`, `2013`, `2014`, `2015`, `2016`, `2017`, `2018`, `2019`, `2020` … (22 codes) |
+| `project_reference` | Order number | `plain` |  |  |  |
+| `implementing_office_name.en` | Carried out by (office) | `text` |  |  |  |
+| `location_description.en` | Where (as written) | `text` |  |  |  |
+| `proposed_by_name` | Proposed by (as written) | `plain` |  |  |  |
+| `is_multi_seat` | Spans several seats (left out of seat totals) | `bool` |  |  |  |
+| `planned_start_on` | Planned start | `date` |  |  |  |
+| `due_on` | Due by | `date` |  |  |  |
+
+### `money_event`: Money event (order, release, bill, certificate)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `work_id` | Work | `ref` | yes | yes | → `work` |
+| `event_type_code` | Step | `code` | yes | yes | `administrative_sanction`, `cancellation`, `completion_certificate`, `final_bill`, `other_payment`, `release`, `revised_order`, `running_bill`, `stop_order`, `technical_sanction`, `utilisation_certificate`, `work_order` |
+| `event_on` | Dated | `date` | yes | yes |  |
+| `order_reference` | Order number | `plain` |  | yes |  |
+| `amount_paise` | Amount (paise) | `paise` |  |  |  |
+| `amount_basis_code` | The amount is | `code` |  |  | `cumulative`, `revised_total`, `transaction` |
+| `stage_in_record_code` | Stage the record names | `code` |  |  | `cancelled`, `completed`, `not_known`, `sanctioned_only`, `tender_stage`, `work_started`, `work_stopped` |
+
+### `work_place`: Place a work is in
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `work_id` | Work | `ref` | yes | yes | → `work` |
+| `place_id` | Place | `ref` | yes | yes | → `state`, `district`, `constituency`, `local_body`, `ward` |
+
+### `field_observation`: Field observation (site check, ward sabha visit)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `visit_kind_code` | Kind of visit | `code` | yes | yes | `ward_sabha_visit`, `work_site_check` |
+| `work_id` | Work checked (a site check) | `ref` |  | yes | → `work` |
+| `ward_id` | Ward visited (a ward sabha visit) | `ref` |  | yes | → `ward` |
+| `observed_on` | Seen on | `date` | yes | yes |  |
+| `observation.en` | What was seen (English) | `text` |  |  |  |
+| `observation.ml` | What was seen (Malayalam) | `text` |  |  |  |
+| `how_known_code` | How it is known | `code` |  |  | `assembly_answer`, `implementing_officer`, `local_body_office`, `official_document`, `other`, `site_visit` |
+| `stage_seen_code` | Stage seen | `code` |  |  | `cancelled`, `completed`, `not_known`, `sanctioned_only`, `tender_stage`, `work_started`, `work_stopped` |
+| `work_done_pct` | Work done (%) | `number` |  |  |  |
+| `amount_spent_stated_paise` | Amount spent, as told (paise) | `paise` |  |  |  |
+| `expected_on` | Expected to finish | `date` |  |  |  |
+
+### `affidavit`: Affidavit (Form 26)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `candidacy_id` | Candidacy | `ref` | yes | yes | → `candidacy` |
+| `filed_on` | Filed on | `date` |  | yes |  |
+| `name_in_affidavit` | Name as written in the affidavit | `plain` |  |  |  |
+| `age_at_filing` | Age when filed | `whole` |  |  |  |
+| `occupation.en` | Occupation | `text` |  |  |  |
+| `highest_education_code` | Highest education | `code` |  |  | `10th`, `12th`, `below_10th`, `diploma`, `doctorate`, `graduate`, `graduate_professional`, `illiterate`, `literate`, `not_given`, `post_graduate` |
+| `declared_case_count` | Pending cases declared | `whole` |  |  |  |
+| `declared_conviction_count` | Convictions declared | `whole` |  |  |  |
+
+### `affidavit_education`: Education (affidavit)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `affidavit_id` | Affidavit | `ref` | yes | yes | → `affidavit` |
+| `qualification.en` | Qualification | `text` | yes |  |  |
+| `institution.en` | Institution | `text` |  |  |  |
+| `year` | Year | `plain` |  |  |  |
+
+### `affidavit_asset`: Asset (affidavit)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `affidavit_id` | Affidavit | `ref` | yes | yes | → `affidavit` |
+| `line_key` | Item number in the affidavit | `plain` | yes | yes |  |
+| `owner_code` | Owner | `code` | yes | yes | `dependant_1`, `dependant_2`, `dependant_3`, `huf`, `self`, `spouse` |
+| `asset_kind_code` | Movable or immovable | `code` |  |  | `immovable`, `movable` |
+| `asset_type_code` | Type | `code` |  |  | `agricultural_land`, `bank_deposits`, `bonds_and_shares`, `buildings`, `cash`, `insurance`, `jewellery`, `loans_given`, `non_agricultural_land`, `other_immovable`, `other_movable`, `vehicles` |
+| `amount_paise` | Value (paise) | `paise` |  |  |  |
+| `description.en` | Description | `text` |  |  |  |
+| `is_subtotal` | A subtotal (left out of the totals) | `bool` |  |  |  |
+
+### `affidavit_liability`: Liability (affidavit)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `affidavit_id` | Affidavit | `ref` | yes | yes | → `affidavit` |
+| `line_key` | Item number in the affidavit | `plain` | yes | yes |  |
+| `owner_code` | Owner | `code` | yes | yes | `dependant_1`, `dependant_2`, `dependant_3`, `huf`, `self`, `spouse` |
+| `liability_type_code` | Type | `code` |  |  | `bank_loans`, `government_dues`, `other`, `other_loans` |
+| `amount_paise` | Amount (paise) | `paise` |  |  |  |
+| `description.en` | Description | `text` |  |  |  |
+
+### `affidavit_case`: Criminal case (affidavit)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `affidavit_id` | Affidavit | `ref` | yes | yes | → `affidavit` |
+| `case_number` | Case number | `plain` | yes | yes |  |
+| `court.en` | Court | `text` |  |  |  |
+| `police_station.en` | Police station | `text` |  |  |  |
+| `sections` | Sections / offence | `plain` |  |  |  |
+| `declared_status_code` | Status when declared | `code` |  |  | `acquitted`, `charges_framed`, `convicted`, `discharged`, `other`, `pending` |
+| `convicted` | Convicted (as declared) | `bool` |  |  |  |
+| `sentence.en` | Sentence (as declared) | `text` |  |  |  |
+| `court_status_code` | Status now (court record) | `code` |  |  | `acquitted`, `charges_framed`, `convicted`, `discharged`, `other`, `pending` |
+| `status_checked_on` | Checked on | `date` |  |  |  |
+| `next_hearing_on` | Next hearing | `date` |  |  |  |
+| `judgment_on` | Judgment on | `date` |  |  |  |
+
+### `fund_scheme`: Fund scheme
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `scheme_code` | Code | `plain` | yes | yes |  |
+| `name.en` | Name (English) | `text` | yes |  |  |
+| `name.ml` | Name (Malayalam) | `text` |  |  |  |
+| `short_name.en` | Short name | `text` |  |  |  |
+| `fund_group_code` | Fund group | `code` |  |  | `csr`, `finance_commission`, `local_body_plan`, `mla_fund`, `mp_fund`, `other`, `own_revenue`, `special_agency`, `state_budget` |
+| `government_level_code` | Government level | `code` |  |  | `district`, `local`, `national`, `state`, `union` |
+| `administering_org_id` | Run by | `ref` |  |  | → `organisation` |
+| `administering_body_name.en` | Run by (as written, when not on record) | `text` |  |  |  |
+
+### `fund_position`: Fund statement (allocated, sanctioned, released, spent)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `scheme_id` | Fund scheme | `ref` | yes | yes | → `fund_scheme` |
+| `recipient_id` | Place it is for | `ref` | yes | yes | → `state`, `district`, `constituency`, `local_body`, `ward` |
+| `financial_year_start` | Financial year (its first year) | `year` | yes | yes |  |
+| `statement_as_of` | Figures as of | `date` | yes | yes |  |
+| `currency_code` | Currency | `code` | yes |  | `INR` |
+| `allocated_paise` | Allocated (paise) | `paise` |  |  |  |
+| `sanctioned_paise` | Sanctioned (paise) | `paise` |  |  |  |
+| `released_paise` | Released (paise) | `paise` |  |  |  |
+| `spent_paise` | Spent (paise) | `paise` |  |  |  |
+
+### `loan`: Loan of a local body
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `borrower_local_body_id` | Borrower (local body) | `ref` | yes | yes | → `local_body` |
+| `lender_name.en` | Lender | `text` | yes |  |  |
+| `lender_org_id` | Lender on record | `ref` |  |  | → `organisation` |
+| `agreement_reference` | Agreement number | `plain` |  |  |  |
+| `purpose.en` | Purpose | `text` |  |  |  |
+| `currency_code` | Currency | `code` | yes |  | `INR` |
+| `sanctioned_paise` | Sanctioned (paise) | `paise` |  |  |  |
+| `borrowed_paise` | Borrowed (paise) | `paise` |  |  |  |
+| `outstanding_paise` | Outstanding (paise) | `paise` |  |  |  |
+| `balance_as_of` | Balance as of | `date` |  |  |  |
+| `interest_rate_pct` | Interest rate (%) | `number` |  |  |  |
+| `start_on` | Started on | `date` |  |  |  |
+| `end_on` | Ends on | `date` |  |  |  |
+| `last_repayment_year` | Last year of repayment | `year` |  |  |  |
+
+### `source_record`: Source (document or link)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `url` | Link | `url` | yes | yes |  |
+| `title.en` | Title (English) | `text` | yes |  |  |
+| `title.ml` | Title (Malayalam) | `text` |  |  |  |
+| `issuer_name.en` | Published by | `text` | yes |  |  |
+| `official_reference` | Official number (G.O., circular) | `plain` |  |  |  |
+| `document_on` | Dated | `date` |  |  |  |
+| `record_type_code` | Type | `code` |  |  | `affidavit_form_26`, `audit_report`, `budget_document`, `completion_certificate`, `delimitation_order`, `financial_statement`, `form_20`, `gazette`, `government_order`, `manifesto`, `member_list`, `member_profile` … (21 codes) |
+| `page_count` | Pages | `whole` |  |  |  |
+| `publishable` | May be republished (false: link only) | `bool` |  |  |  |
+
+### `entity_image`: Image (portrait, picture, symbol)
+
+Can be added here: no (uploaded or loaded only).
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `alt.en` | Description (English) | `text` |  |  |  |
+| `alt.ml` | Description (Malayalam) | `text` |  |  |  |
+| `credit` | Credit | `plain` |  |  |  |
+| `licence_code` | Licence | `code` |  |  | `cc0`, `cc_by_4`, `cc_by_sa_4`, `godl_india`, `permission`, `public_domain`, `unknown` |
+
+### `boundary`: Boundary (one sourced version of a place's shape)
+
+Can be added here: no (uploaded or loaded only).
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `version_on` | Version date | `date` |  |  |  |
+| `is_provisional` | Provisional | `bool` |  |  |  |
+
+### `council_meeting`: Council meeting
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `local_body_id` | Local body | `ref` | yes | yes | → `local_body` |
+| `met_on` | Met on | `date` | yes | yes |  |
+| `sitting_number` | Meeting number (as in the minutes) | `plain` |  | yes |  |
+| `meeting_kind_code` | Kind of meeting | `code` |  |  | `emergency`, `ordinary`, `special` |
+| `summary.en` | Summary (English) | `text` |  |  |  |
+| `summary.ml` | Summary (Malayalam) | `text` |  |  |  |
+
+### `council_decision`: Council decision (one item of the minutes)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `meeting_id` | Meeting | `ref` | yes | yes | → `council_meeting` |
+| `item_number` | Item number (as in the minutes) | `plain` | yes | yes |  |
+| `subject.en` | Subject (English) | `text` |  |  |  |
+| `subject.ml` | Subject (Malayalam) | `text` |  |  |  |
+| `decision.en` | What was decided (English) | `text` |  |  |  |
+| `decision.ml` | What was decided (Malayalam) | `text` |  |  |  |
+| `work_id` | Work the minutes name | `ref` |  |  | → `work` |
+| `amount_paise` | Amount it names (paise) | `paise` |  |  |  |
+
+### `organisation`: Organisation (department, agency, office, lender)
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `name.en` | Name (English) | `text` | yes |  |  |
+| `name.ml` | Name (Malayalam) | `text` |  |  |  |
+| `short_name.en` | Short name | `text` |  |  |  |
+| `org_kind_code` | Kind | `code` | yes |  | `agency`, `authority`, `company`, `department`, `lender`, `office`, `other` |
+| `parent_org_id` | Part of | `ref` |  |  | → `organisation` |
+| `government_level_code` | Government level | `code` |  |  | `district`, `local`, `national`, `state` |
+
+### `local_body_district`: District of a local body
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `local_body_id` | Local body | `ref` | yes | yes | → `local_body` |
+| `district_id` | District | `ref` | yes | yes | → `district` |
+| `from_on` | In this district from | `date` |  |  |  |
+| `to_on` | Until | `date` |  |  |  |
+
+### `place_overlap`: Assembly segment of a ward or local body
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `place_id` | Ward or local body | `ref` | yes | yes | → `ward`, `local_body` |
+| `assembly_seat_id` | Assembly seat | `ref` | yes | yes | → `constituency` |
+| `overlap_kind_code` | Whole or part | `code` |  |  | `part`, `whole` |
+| `electors_in_part` | Electors in the part | `whole` |  |  |  |
+
+### `pin_code_ward`: PIN code of a ward
+
+Can be added here: yes.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `ward_id` | Ward | `ref` | yes | yes | → `ward` |
+| `pin_code` | PIN code | `plain` | yes | yes |  |
+
+
+## Appendix C: A fetch helper for the console
+
+A small wrapper that keeps the access token in memory, refreshes it once on `401`, shares one refresh between parallel calls, and sends people to the right screen.
+
+```ts
+const BASE = "https://pap-api.devwithpranav.in";
+
+let access: string | null = null;              // in memory only
+let refreshing: Promise<boolean> | null = null;  // one refresh at a time
+
+type Envelope<T> = {
+  schema_version: string; as_of: string; status: number; has_error: boolean;
+  data: T | null;
+  error: { code: string; message: string; details: any } | null;
+  meta: Record<string, any>; links: Record<string, string>;
+};
+
+export async function signIn(login: string, password: string) {
+  const res = await fetch(`${BASE}/staff/v1/auth/login`, {
+    method: "POST",
+    credentials: "include",                      // store the refresh cookie
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ login, password }),
+  });
+  const body: Envelope<any> = await res.json();
+  if (body.has_error) throw body.error;
+  if (body.data.mfa_required) return { mfaToken: body.data.mfa_token };
+  access = body.data.access;
+  return { user: body.data.user };               // check user.pending next
+}
+
+async function refresh(): Promise<boolean> {
+  if (!refreshing) {
+    refreshing = fetch(`${BASE}/staff/v1/auth/refresh`, { method: "POST", credentials: "include" })
+      .then(r => r.json())
+      .then((b: Envelope<any>) => { access = b.has_error ? null : b.data.access; return !b.has_error; })
+      .finally(() => { refreshing = null; });
+  }
+  return refreshing;
+}
+
+export async function staff<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (access) headers.set("Authorization", `Bearer ${access}`);
+  if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
+  const res = await fetch(`${BASE}/staff/v1${path}`, { ...init, headers });
+  const body: Envelope<T> = await res.json();
+
+  if (res.status === 401 && !retried && await refresh()) {
+    return staff<T>(path, init, true);           // retry once with the new token
+  }
+  if (body.has_error) {
+    const code = body.error!.code;
+    if (res.status === 401) goToSignIn();
+    if (["password_change_required", "mfa_enrolment_required", "mfa_sign_in_required"].includes(code)) {
+      goToFirstSignInStep(code);
+    }
+    throw body.error;                            // show error.message on staff screens
+  }
+  return body.data as T;
+}
+
+// Example: preview, then save, a correction
+const id = encodeURIComponent("pap-work:kl/mplads/ws-mp353-2024-2025-145306");
+const preview = await staff(`/records/${id}?check=1`, {
+  method: "PATCH",
+  body: JSON.stringify({ values: { "title.en": "New title" }, reason: "From the sanction order",
+                         expected: { "title.en": "<claim_id shown>" } }),
+});
+const saved = await staff(`/records/${id}`, { method: "PATCH", body: JSON.stringify({ /* same body */ }) });
+
+declare function goToSignIn(): void;
+declare function goToFirstSignInStep(code: string): void;
+```
+
+## Appendix D: What is not built yet
+
+- **History (`?on=`):** answers `501` wherever it is not supported. Values are always as of today.
+- **District data:** no district rows are loaded yet, so district pages and `district` fields are empty.
+- **Local body elections:** not loaded yet, so `election_type=local_body` returns no elections.
+- **Field observations on dev:** none loaded yet. Observation photos are not served until faces of private individuals are blurred.
+- **Government statements** about a place or a manifesto are stored but not shown; only statements about a promise appear (on the promise page).
+- **District role scopes** are stored but not enforced per record.
+- **Search:** no paging (`limit` only) and no search inside documents.
+- **OpenAPI file and contract tests:** this document is the contract for now.
+- **Portrait licence and credit:** portraits are stored with licence `unknown` and are not marked publishable. The dev server shows them (an owner decision for dev); production waits for the photo permission decision.
+- **`updated_at` format:** sent as `"YYYY-MM-DD HH:MM:SS.ffffff+00:00"` (UTC, with a space before the time). Replace the space with `T` before parsing in older browsers.
+- **Bulk data releases** (monthly open data packages) are not built yet.
