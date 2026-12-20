@@ -16,6 +16,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 from pap.shared.constants import LANGUAGES
 
@@ -231,6 +232,27 @@ _TITLE_EN = re.compile(
 _TITLE_ML = re.compile(r"^(?:അഡ്വ|ഡോ|പ്രൊഫ|ശ്രീ|ശ്രീമതി)\s*\.")
 
 
+# The sites a profile link of each kind must be on (note A6); other kinds take any site.
+LINK_SITES = {
+    "wikipedia": ("wikipedia.org",),
+    "facebook": ("facebook.com", "fb.com"),
+    "instagram": ("instagram.com",),
+    "x": ("x.com", "twitter.com"),
+}
+
+
+def link_fits_kind(values: dict[str, Any]) -> list[tuple[str, str]]:
+    """A Wikipedia link is on wikipedia.org, a Facebook link on facebook.com, and so on."""
+    sites = LINK_SITES.get(str(values.get("link_kind_code")))
+    url = values.get("url")
+    if not sites or not isinstance(url, str):
+        return []
+    host = (urlsplit(url).hostname or "").lower()
+    if any(host == site or host.endswith("." + site) for site in sites):
+        return []
+    return [("url", f"a {values['link_kind_code']} link is on {' or '.join(sites)}")]
+
+
 def name_without_title(values: dict[str, Any]) -> list[tuple[str, str]]:
     """A courtesy title goes in `honorific`, never in the name (as the loaders store it)."""
     problems = []
@@ -293,6 +315,7 @@ register(
         label="Profile link",
         title_field="url",
         can_create=True,
+        rules=(link_fits_kind,),
         parents_query="SELECT person_id FROM person_link WHERE id = %s",
         refresh_parents=True,
         fields=(

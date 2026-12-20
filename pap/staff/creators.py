@@ -81,6 +81,17 @@ def person_link(
             + (" and withdrawn; restore it instead." if withdrawn else "."),
             {"id": public_id},
         )
+    # The same page under another kind, or with a trailing slash or other capitals, is the
+    # same link (note A6).
+    same = editor.ledger.fetchone(
+        "SELECT e.public_id FROM person_link l JOIN entity e ON e.id = l.id "
+        "JOIN claim c ON c.entity_id = l.id AND c.field_key = 'url' "
+        "WHERE l.person_id = %s AND lower(rtrim(c.value #>> '{}', '/')) = lower(rtrim(%s, '/')) "
+        "LIMIT 1",
+        (holder[0], url),
+    )
+    if same is not None:
+        raise EditError(409, "exists", "This person already has this link.", {"id": same[0]})
     entity_id = editor.ledger.entity(public_id, "person_link", holder[3])
     editor.ledger.identity(
         "person_link",

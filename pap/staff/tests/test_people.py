@@ -231,7 +231,7 @@ def test_a_link_to_an_unknown_or_withdrawn_person_is_refused(client: Client, loa
         "values": {
             "person_id": "pap-person:nobody",
             "link_kind_code": "wikipedia",
-            "url": "https://w.org/x",
+            "url": "https://en.wikipedia.org/wiki/X",
         },
         "reason": REASON,
         "source": SOURCE,
@@ -270,7 +270,7 @@ def test_links_go_with_the_person_only_on_cascade(client: Client, loaded: None) 
             "values": {
                 "person_id": pid,
                 "link_kind_code": "wikipedia",
-                "url": "https://w.org/linked",
+                "url": "https://en.wikipedia.org/wiki/Linked",
             },
             "reason": REASON,
             "source": SOURCE,
@@ -340,3 +340,43 @@ def test_people_loaded_without_a_malayalam_name_can_still_be_edited(
         "rows"
     ]
     assert missing[0]["values"]["name.ml"]["value"] == ML
+
+
+@override_settings(**ON)
+@pytest.mark.parametrize(
+    ("kind", "link", "fine"),
+    [
+        ("wikipedia", "https://ml.wikipedia.org/wiki/Test", True),
+        ("wikipedia", "https://example.org/wiki/Test", False),
+        ("facebook", "https://www.facebook.com/test", True),
+        ("x", "https://twitter.com/test", True),
+        ("instagram", "https://instagr.am.example.org/test", False),
+        ("official_website", "https://anything.example.org", True),
+        ("official_website", "http://insecure.example.org", False),
+    ],
+)
+def test_a_profile_link_is_secure_and_on_the_site_of_its_kind(
+    client: Client, loaded: None, kind: str, link: str, fine: bool
+) -> None:
+    body = {
+        "values": {"person_id": bare_person("Test Link Person"), "link_kind_code": kind,
+                   "url": link},
+        "reason": REASON,
+        "source": SOURCE,
+    }  # fmt: skip
+    response = send(client, "post", ADD_LINK, body)
+    assert (response.status_code == 201) is fine, response.content
+
+
+@override_settings(**ON)
+def test_the_same_page_is_not_added_twice_under_another_kind(client: Client, loaded: None) -> None:
+    pid = bare_person("Test Twice Person")
+
+    def add(kind: str, link: str) -> Any:
+        values = {"person_id": pid, "link_kind_code": kind, "url": link}
+        return send(client, "post", ADD_LINK, {"values": values, "reason": REASON,
+                                               "source": SOURCE})  # fmt: skip
+
+    assert add("official_website", "https://example.org/Twice/").status_code == 201
+    again = add("official_profile_page", "https://example.org/twice")
+    assert again.status_code == 409 and again.json()["error"]["code"] == "exists"

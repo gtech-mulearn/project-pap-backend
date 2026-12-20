@@ -29,6 +29,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
+- **Changed validation (A6):** **Breaking:** staff writes accept only `https://` links (the Source box included). A profile link must be on the site of its kind (`422 rule_broken` naming `url`), and the same page cannot be added twice to one person under another kind or spelling (`409 exists`).
 - **New Data collector source (A34, D34):** every write's `source` may be `{"collector": {"team", "collected_on", "method", "note"?}}` for a value collected without an official document. It is refused with `422 needs_official_document` for criminal cases, money amounts and election results. `GET /staff/v1/lists` adds the `collection_method` list. **Public API:** such a source shows `original_url` and `source_url` as null and a title such as "Collected by … on … (…)".
 - **New `GET /staff/v1/search` (A35):** the console's global search across every kind, published or not: words of any name or title in English or Malayalam, near spellings, a person's name typed any way, or a pasted ID or a source's 12-character ID. Results carry readable labels and say which field matched.
 - **New `GET /staff/v1/overview` (A31):** the Dashboard's statistics in one answer: totals, records and verified values per kind grouped like the side menu, people published and missing a Malayalam name, the kinds waiting most for a checker, daily activity, coverage by dataset, and open merge cases, reports and RTI requests.
@@ -7016,6 +7017,7 @@ Every write (`POST`, `PUT`, `PATCH`, `DELETE`) takes a JSON body like this:
 | `paise` | Whole paise as a number: ₹35 lakh is `350000000`. Never `"35 lakh"`, a decimal or a negative number. |
 | `number` | A number of 0 or more. |
 | `bool` | `true` or `false`. |
+| `url` | A full web link starting with `https://` (`http://` is refused). A profile link must be on the site of its kind: Wikipedia on `wikipedia.org`, Facebook on `facebook.com` or `fb.com`, Instagram on `instagram.com`, X on `x.com` or `twitter.com`; an official website or profile page may be on any site. A person cannot have the same page twice, under any kind, even with other capitals or a trailing `/` (`409 exists`). |
 | `code` | A code from the field's `codes` list, or the label the sheet uses (`"Work started"` is read as `work_started`). |
 | `ref` | Another record's public ID. It must exist and must not be withdrawn. |
 
