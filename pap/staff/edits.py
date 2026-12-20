@@ -42,6 +42,21 @@ from pap.staff.actor import STAFF_CONSOLE
 
 SOURCE_KINDS = ("official_api", "official_document", "community_data", "observation", "editorial")
 EDITORIAL = "editorial"
+
+# The "Data collector" source (decision D34): a value the research team collected without an
+# official document. One source per team, date and method (a batch). Never for the facts that
+# always need an official document: criminal cases, money amounts and election results.
+COLLECTOR = "data_collector"
+COLLECTION_METHODS = {
+    "field_visit": "Field visit",
+    "office_visit": "Visit to the office",
+    "phone_call_to_office": "Phone call to the office",
+    "notice_board": "Notice board",
+    "ward_sabha": "Ward sabha or public meeting",
+    "other": "Other",
+}
+COLLECTOR_REFUSED_KINDS = {"affidavit_case", "contest"}
+COLLECTOR_REFUSED_FIELDS = {"votes_evm", "votes_postal", "votes_total", "result"}
 DEFAULT_STATE = "kl"  # the pilot state; a request may name another
 MAX_REASON = 1000
 MAX_LISTED = 50
@@ -422,6 +437,7 @@ class Editor:
         else:
             source = self.source(state, request.source or {})
             self.check_document(kind, set(cleaned), source)
+            self.check_collector(kind, set(cleaned), source)
             if kind.extra.get("source_kind"):  # a field observation is ours, whatever it cites
                 source = replace(source, kind=kind.extra["source_kind"])
             self.creating_source = source
@@ -598,6 +614,8 @@ class Editor:
 
         # 4. Write one claim per changed field.
         explicit = self.source(record.state, request.source) if request.source else None
+        if explicit is not None:
+            self.check_collector(record.kind, set(cleaned), explicit)
         changed, unchanged = [], []
         for key, new in cleaned.items():
             before = shown.get(key)
@@ -1072,6 +1090,8 @@ class Editor:
         kind = given.get("kind", "official_document")
         if kind not in SOURCE_KINDS:
             raise bad(f"`source.kind` is one of: {', '.join(SOURCE_KINDS)}")
+        if "collector" in given:
+            return self.collector_source(state, given)
         if given.get("id"):
             ref = str(given["id"]).strip()
             row = self.ledger.fetchone(
@@ -1127,6 +1147,81 @@ class Editor:
             ),
             state,
         )
+
+    def collector_source(self, state: str, given: dict[str, Any]) -> SourceRow:
+        """A "Data collector" source (D34): who collected the value (the team, never a phone
+        number or email), when and how. It is stored as a source like any other, so every
+        value still names its source, and an official document found later wins."""
+        box = given.get("collector")
+        extra = sorted(set(given) - {"collector", "kind", "page"})
+        if not isinstance(box, dict) or extra:
+            raise bad(
+                '`source` for collected data is {"collector": {"team", "collected_on", '
+                '"method", "note"?}} and nothing else'
+            )
+        team = box.get("team")
+        checked, problem = checks.check(r.Field("team.en", r.TEXT, "Team"), team)
+        if problem:
+            raise bad(f"`source.collector.team` {problem}")
+        team = str(checked)
+        on, problem = checks.check(
+            r.Field("collected_on", r.DATE, "Collected on"), box.get("collected_on")
+        )
+        if problem:
+            raise bad(f"`source.collector.collected_on` {problem}")
+        if date.fromisoformat(on) > _today():
+            raise bad("`source.collector.collected_on` cannot be in the future")
+        method = box.get("method")
+        if method not in COLLECTION_METHODS:
+            raise bad(
+                "`source.collector.method` is one of: " + ", ".join(COLLECTION_METHODS),
+                {"options": [{"code": c, "label": t} for c, t in COLLECTION_METHODS.items()]},
+            )
+        note = None
+        if box.get("note") not in (None, ""):
+            note, problem = checks.check(r.Field("note", r.PLAIN, "Note"), box["note"])
+            if problem:
+                raise bad(f"`source.collector.note` {problem}")
+        label = COLLECTION_METHODS[method].lower()
+        return self.ledger.source(
+            SourceDef(
+                key="collector",
+                title=f"Collected by {team} on {date.fromisoformat(on):%d-%m-%Y} ({label})",
+                publisher=team,
+                # No document, so no web link: the source names the batch instead.
+                url=f"urn:pap:collector:{method}:{on}:{text.slugify(team) or 'team'}",
+                record_type_code="other",
+                document_on=date.fromisoformat(on),
+                source_kind_code="observation",
+                acquired_via_code=COLLECTOR,
+                note=str(note) if note else None,
+            ),
+            state,
+        )
+
+    def check_collector(self, kind: r.Kind, keys: set[str], source: SourceRow) -> None:
+        """Criminal cases, money amounts and election results always need an official
+        document (D34): refuse a Data collector source for them."""
+        found = self.ledger.fetchone(
+            "SELECT acquired_via_code FROM source_record WHERE id = %s", (source.id,)
+        )
+        if found is None or found[0] != COLLECTOR:
+            return
+        refused = sorted(
+            k
+            for k in keys
+            if kind.code in COLLECTOR_REFUSED_KINDS
+            or k in COLLECTOR_REFUSED_FIELDS
+            or (kind.field(k) is not None and kind.field(k).type == r.PAISE)  # type: ignore[union-attr]
+        )
+        if refused:
+            raise EditError(
+                422,
+                "needs_official_document",
+                f"{', '.join(refused)} need an official document; collected data cannot "
+                "be used for criminal cases, money amounts or election results.",
+                {"fields": refused},
+            )
 
     def editorial_source(
         self, record: Record, before: Shown | None, fallback: Record | None = None

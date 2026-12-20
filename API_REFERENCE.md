@@ -29,6 +29,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
+- **New Data collector source (A34, D34):** every write's `source` may be `{"collector": {"team", "collected_on", "method", "note"?}}` for a value collected without an official document. It is refused with `422 needs_official_document` for criminal cases, money amounts and election results. `GET /staff/v1/lists` adds the `collection_method` list. **Public API:** such a source shows `original_url` and `source_url` as null and a title such as "Collected by … on … (…)".
 - **New `GET /staff/v1/search` (A35):** the console's global search across every kind, published or not: words of any name or title in English or Malayalam, near spellings, a person's name typed any way, or a pasted ID or a source's 12-character ID. Results carry readable labels and say which field matched.
 - **New `GET /staff/v1/overview` (A31):** the Dashboard's statistics in one answer: totals, records and verified values per kind grouped like the side menu, people published and missing a Malayalam name, the kinds waiting most for a checker, daily activity, coverage by dataset, and open merge cases, reports and RTI requests.
 - **New `POST /staff/v1/verify` (A28):** bulk verify for checkers, by ticked records (`items`) or every record still showing `?` (`all`, optionally of one kind), up to 500 at a time, with `?check=1` to preview. A record that changed meanwhile, was withdrawn or lies outside the checker's states is skipped with the reason instead of failing the whole request.
@@ -5392,6 +5393,8 @@ Cache-Control: public, max-age=60, stale-while-revalidate=300
 ### `GET /api/v1/records/{hash12}`
 One source document: what it is, who issued it, its link, its licence, and the pages that cite it (`used_by`). `{hash12}` is the 12-character source ID from any fact's `source`.
 
+**Collected data.** A value the research team collected without an official document cites a "Data collector" source. Its `title` says who collected it, when and how, for example "Collected by PAP research team Ernakulam on 01-06-2031 (visit to the office)"; its `type` is `other`, and `original_url` and `source_url` are null, because there is no document to open. Show it as "no official document yet". An official document found later replaces the value; the collected value stays in history.
+
 **Paged:** `limit` and `offset` page the `used_by` list, and `meta.total` counts it.
 
 Request (test data):
@@ -6994,7 +6997,7 @@ Every write (`POST`, `PUT`, `PATCH`, `DELETE`) takes a JSON body like this:
 |---|---|
 | `reason` | **Required on every write**, up to 1,000 characters. Stored with the change. |
 | `values` | Field key → new value (`PATCH`, `PUT`, `POST`). Field keys and value types are in [Appendix B](#appendix-b-record-kinds-and-their-fields). |
-| `source` | Where the value comes from: an existing source `{"id": "<hash12, public ID or UUID>"}`, or a web link `{"url", "title", "publisher"}` with optional `title_ml` (the title in Malayalam script), `official_reference` (the official number, such as a G.O. number), `document_on`, `record_type`, `page_count` (a whole number from 1), `kind` and `link_only`. A wrong optional detail answers `400` naming it (for example `` `source.title_ml` ``). Optional on a correction (it then cites the source of the value it corrects). **Required when adding a record.** |
+| `source` | Where the value comes from: an existing source `{"id": "<hash12, public ID or UUID>"}`, or a web link `{"url", "title", "publisher"}` with optional `title_ml` (the title in Malayalam script), `official_reference` (the official number, such as a G.O. number), `document_on`, `record_type`, `page_count` (a whole number from 1), `kind` and `link_only`. A wrong optional detail answers `400` naming it (for example `` `source.title_ml` ``). Or, for a value the research team collected without a document, `{"collector": {"team", "collected_on", "method", "note"?}}`: `team` is the team's name (never a person's phone or email), `collected_on` a date not in the future, `method` one of the `collection_method` list in `GET /staff/v1/lists` (`field_visit`, `office_visit`, `phone_call_to_office`, `notice_board`, `ward_sabha`, `other`). One source is kept per team, date and method. It is refused (`422 needs_official_document`) for criminal cases, money amounts and election results (contests, votes and results). Optional on a correction (it then cites the source of the value it corrects). **Required when adding a record.** |
 | `expected` | Field → the `claim_id` the person saw. If the field changed since, the answer is `409 changed_meanwhile` and nothing is saved. Always send it from edit forms. |
 | `valid_from` | The date the value took effect, when known. Left out, a correction keeps the date of the value it corrects. |
 | `machine_translated` | A list of text fields holding unreviewed machine translation. |

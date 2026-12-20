@@ -243,7 +243,14 @@ class ListsView(_StaffView):
             kind.code: {f.key: labels.list_name_of(f) for f in kind.fields if f.type == r.CODE}
             for kind in r.KINDS.values()
         }
-        return Response({"lists": labels.all_lists(), "fields": fields})
+        from pap.staff.edits import COLLECTION_METHODS
+
+        lists = {
+            **labels.all_lists(),
+            # How the research team collected a value (the Data collector source, D34).
+            "collection_method": [{"code": c, "label": t} for c, t in COLLECTION_METHODS.items()],
+        }
+        return Response({"lists": lists, "fields": fields})
 
 
 class SectionsView(_StaffView):

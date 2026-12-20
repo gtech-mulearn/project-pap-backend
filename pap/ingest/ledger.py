@@ -324,7 +324,9 @@ class Ledger:
                 "page_count": definition.page_count,
                 "official_reference": definition.official_reference,
                 "document_on": definition.document_on,
-                "original_url": definition.url,
+                # Only a real web link is shown; a collected source names its batch with a
+                # urn: (decision D34), which is no link to open.
+                "original_url": definition.url if definition.url.startswith("http") else None,
                 "licence_code": definition.licence_code,
                 "language_tags": [],
                 "is_archived": False,

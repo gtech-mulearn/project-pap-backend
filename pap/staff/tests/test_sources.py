@@ -371,3 +371,78 @@ def test_cited_by_lists_every_record_that_names_a_source(client: Client, loaded:
     from pap.staff.tests.test_edits import person_id
 
     assert client.get(url(person_id("Test Candidate One"), "/cited-by")).status_code == 400
+
+
+# ---------------------------------------------------------------- Data collector (D34)
+
+COLLECTOR = {
+    "collector": {
+        "team": "PAP research team Ernakulam",
+        "collected_on": "2031-06-01",
+        "method": "office_visit",
+        "note": "Seen on the municipal register",
+    }
+}
+
+
+@override_settings(**ON)
+def test_collected_data_cites_a_data_collector_source(client: Client, loaded: None) -> None:
+    from pap.staff.tests.test_edits import person_id
+
+    one, two = person_id("Test Candidate One"), person_id("Test Candidate Two")
+    assert edit(client, one, {"honorific": "Dr."}, source=COLLECTOR).status_code == 200
+    assert edit(client, two, {"honorific": "Dr."}, source=COLLECTOR).status_code == 200
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT count(*), min(r.title ->> 'en'), min(r.acquired_via_code), "
+            "min(r.original_url) FROM source_record r WHERE r.acquired_via_code = 'data_collector'"
+        )
+        count, title, via, link = cursor.fetchone()
+    assert count == 1  # one source per team, date and method
+    assert title == "Collected by PAP research team Ernakulam on 01-06-2031 (visit to the office)"
+    assert via == "data_collector" and link.startswith("urn:pap:collector:office_visit:")
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT c.hash12, c.original_url FROM source_current c JOIN source_record r "
+            "ON r.id = c.entity_id WHERE r.acquired_via_code = 'data_collector'"
+        )
+        hash12, shown_link = cursor.fetchone()
+    assert shown_link is None  # no link to open on the public pages
+    page = record_page(client, hash12).json()["data"]
+    assert page["source_url"] is None and page["title"]["en"].startswith("Collected by")
+    lists = client.get("/staff/v1/lists").json()["data"]["lists"]
+    assert {"code": "phone_call_to_office", "label": "Phone call to the office"} in lists[
+        "collection_method"
+    ]
+
+
+@override_settings(**ON)
+def test_collected_data_cannot_carry_money_cases_or_results(client: Client, loaded: None) -> None:
+    rows = client.get("/staff/v1/kinds/money_event/records").json()["data"]["rows"]
+    event = rows[0]["id"]
+    refused = edit(client, event, {"amount_paise": 123}, source=COLLECTOR)
+    assert refused.status_code == 422, refused.content
+    assert refused.json()["error"]["code"] == "needs_official_document"
+    candidacy = client.get("/staff/v1/kinds/candidacy/records").json()["data"]["rows"][0]["id"]
+    votes = edit(client, candidacy, {"votes_total": 1}, source=COLLECTOR)
+    assert votes.status_code == 422
+    fine = edit(client, candidacy, {"symbol.en": "Lamp"}, source=COLLECTOR)
+    assert fine.status_code == 200, fine.content
+
+
+@override_settings(**ON)
+@pytest.mark.parametrize(
+    "box",
+    [
+        {"collector": {"team": "Team", "collected_on": "2031-06-01", "method": "guess"}},
+        {"collector": {"team": "Team", "collected_on": "2099-01-01", "method": "other"}},
+        {"collector": {"team": "Call 9876543210", "collected_on": "2031-06-01", "method": "other"}},
+        {"collector": {"collected_on": "2031-06-01", "method": "other"}},
+        {"collector": {"team": "T", "collected_on": "2031-06-01", "method": "other"}, "url": "x"},
+    ],
+)
+def test_the_collector_box_is_checked(client: Client, loaded: None, box: dict[str, Any]) -> None:
+    from pap.staff.tests.test_edits import person_id
+
+    response = edit(client, person_id("Test Candidate One"), {"honorific": "Dr."}, source=box)
+    assert response.status_code == 400, response.content
