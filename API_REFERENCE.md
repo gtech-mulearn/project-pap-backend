@@ -29,6 +29,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
+- **New worked-out columns and named tables (A3, A11, A14, A15, A16, A20, A22 to A25):** the kind tables add columns worked out when asked: the current holder of a post, members entered in a House term, whether an election is upcoming, polled or counted, a party's current front and a front's parties, counts for places, the status and progress of promises and the status and money of works (from the rules engine), affidavit totals, and where a source is cited. Elections, sources, office terms, money events and council meetings now list in a more useful default order. New read-only paths: `GET /staff/v1/posts`, `/house-terms`, `/office-terms`, `/elections` and `/sources`. A `q` search also looks in the worked-out columns.
 - **New `GET /staff/v1/people` and `GET /staff/v1/people/{id}` (A1, A4, A5, A7, A8, A9, A17):** the Person page table, with every person, published or not, the completeness bar (7 items), the verification bar for the person and their records, and filters for a missing Malayalam name, completeness, published and values waiting for a checker. The detail answer adds every section, affidavits, official IDs, merges and the list of values still showing `?`.
 - **New `GET /staff/v1/records/{id}/history` (A37):** the change history of any record and the records attached to it: added, changed, cleared, withdrawn, restored, verified and merged. Values are shown with readable labels, and whoever made the change by role, never by name.
 - **Breaking, adding a person (A2):** `POST /staff/v1/kinds/person/records` now requires `name.ml` as well as `name.en` (`400` with `details.missing` otherwise). Editing a person added before the rule never fails only because the Malayalam name is empty; clearing a Malayalam name that exists answers `400`. The person form fields now come with `placeholder` and `help`.
@@ -7129,7 +7130,7 @@ Every record of a kind as a table, paged. Use it for every section page of the c
 |---|---|
 | `q` | Optional text to look for, in the label, the values and the labels of linked records and list values (any length). |
 | `page`, `page_size` | Page from 1; 1 to 200 rows a page, default 50. |
-| `sort` | `label` (default), `id`, `verified`, `unverified`, or any field key; put `-` in front for the reverse order. Empty values go last. |
+| `sort` | `label` (the default for most kinds), `id`, `verified`, `unverified`, any field key, or a worked-out column (see below); put `-` in front for the reverse order. Empty values go last. |
 | `withdrawn` | `true` or `false`; default both (withdrawn records are listed with a flag, so they can be restored). |
 | `unverified` | `true`: records with at least one value still showing `?`; `false`: fully verified. |
 | `current` | `true`: records with no end date (terms, memberships, wards still in force). |
@@ -7328,6 +7329,88 @@ Cache-Control: no-store
   "status": 200
 }
 ```
+
+### Worked-out columns and named tables
+Some tables add columns that are worked out when asked, never stored (rule 5). They sit on each row next to `values`, and a `q` search also looks in them. Statuses and money come from the same rules engine as the public pages, so staff and the public see the same status; a promise or work that is not published yet shows `"code": null, "label": "Not published yet"`. Each column below can be used in `sort` (for object columns the `sort` inside it is used).
+
+| Kind | Columns added | Default order |
+|---|---|---|
+| `post` | `holder` (the current holder's name, or null), `current_holders` (`id`, `label` of every term running today) | label |
+| `legislature_term` | `members_entered` (`entered`: live office terms in it, `seats`), `sitting` (true while it runs today) | label |
+| `election` | `when` (`code` `upcoming`, `polled` or `counted`, from the poll and counting dates and today; `label`), `contests`, `manifestos` (counts) | upcoming first (soonest first), then held ones newest first |
+| `party` | `current_front` (`id`, `label`, or null), from the memberships running today | label |
+| `front` | `member_parties` (`count`, `parties`: names of the member parties today) | label |
+| `local_body` | `wards` (count), `district_now` (`id`, `label`, or null) | label |
+| `district` | `local_bodies_now` (count) | label |
+| `constituency` | `assembly_seats` (Assembly seats of a Lok Sabha seat), `wards_and_bodies` (wards and local bodies linked to an Assembly seat) | label |
+| `promise` | `status` (`code`, `label` such as "No official record yet" or "In progress"), `progress` (`documented`, `target`, `unit`, `evidence`) | label |
+| `work` | `status`, `money` (`sanctioned_paise`, `released_paise`, `spent_paise`, `spent_pct_of_released`), `multi_seat` | label |
+| `affidavit` | `totals_paise` (`assets` and `liabilities`, each by owner such as `self` and `spouse`, plus `all`; subtotal lines left out) | label |
+| `source_record` | `hash12`, `file` (`media_type`, `size_bytes`, or null for a link), `link_only`, `cited` (`claims` and `records` that cite it), `added_at` | newest first |
+| `council_meeting` | `decisions` (count) | meeting date, newest first |
+| `office_term`, `money_event` | none | start date or event date, newest first |
+
+The same tables are served under readable paths, with the same query and answer as `GET /staff/v1/kinds/{kind}/records` (GET only; records are added through `POST /staff/v1/kinds/{kind}/records`):
+
+| Path | Kind |
+|---|---|
+| `GET /staff/v1/posts` | `post` |
+| `GET /staff/v1/house-terms` | `legislature_term` |
+| `GET /staff/v1/office-terms` | `office_term` |
+| `GET /staff/v1/elections` | `election` |
+| `GET /staff/v1/sources` | `source_record` (search by the 12-character ID with `q`) |
+
+Request (test data):
+
+```http
+GET /staff/v1/posts?page_size=2&sort=-holder
+```
+
+One row of the response `200` (`values` left out):
+
+```json
+{
+  "current": true,
+  "current_holders": [
+    {
+      "id": "pap-person:01a292d2-2a79-77f1-b187-b06e50a95986",
+      "label": "Test Councillor Three"
+    }
+  ],
+  "entity_id": "01a292d2-2a7d-77b3-840f-d4b3ff21caf6",
+  "holder": "Test Councillor Three",
+  "id": "pap-post:ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3#councillor",
+  "kind": "post",
+  "label": "Councillor · Ward 3 Test Ward, Testtown Municipality",
+  "merged_into": null,
+  "state": "kl",
+  "verification": {
+    "not_verified": 0,
+    "verified": 0
+  },
+  "withdrawn": false
+}
+```
+
+One row of `GET /staff/v1/sources` (test data, `values` left out):
+
+```json
+{
+  "added_at": "2026-12-20T09:39:35.792089+00:00",
+  "cited": {
+    "claims": 37,
+    "records": 11,
+    "sort": 11
+  },
+  "file": null,
+  "hash12": "b5dc79124708",
+  "id": "pap-src:link:b5dc79124708274804ddff5ef363f3c852290283429c1bc39f5bfd440bceb173",
+  "label": "https://example.org/pap-test/form20.pdf",
+  "link_only": false
+}
+```
+
+A promise row adds, for example, `"status": {"code": "in_progress", "label": "In progress", "sort": 1}` and `"progress": {"documented": 120.0, "evidence": 1, "target": 500.0, "unit": "homes"}`; an affidavit row adds `"totals_paise": {"assets": {"all": 255000000, "self": 5000000, "spouse": 250000000}, "liabilities": {"all": 12000000, "self": 12000000}}`.
 
 ### `GET /staff/v1/options/{kind}`
 Drop-down choices for a field that points to another record. Withdrawn records and people merged into another are left out. Current records come first: no end date, and for elections, contests, House terms and manifestos the newest. Each option has `id`, `label`, `detail` (a second line that tells similar options apart, such as dates or an LGD code), `current` and `state`.
@@ -10241,6 +10324,11 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `GET` | `/staff/v1/people/{id}` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/records/{id}/history` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/kinds/{kind}/records` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/posts` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/house-terms` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/office-terms` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/elections` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/sources` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `POST` | `/staff/v1/kinds/{kind}/records` | editor | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/records/{ref}` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `PUT` | `/staff/v1/records/{ref}` | editor | [29](#29-records-find-read-add-correct-withdraw) |

@@ -22,6 +22,7 @@ from pap.staff.records import (
     MergeQueueView,
     MergeReverseView,
     MergesView,
+    NamedTableView,
     ObservationSourcesView,
     OptionsView,
     PeopleView,
@@ -44,6 +45,15 @@ from pap.staff.records import (
     VerifyView,
 )
 from pap.staff.uploads import CollectionCheckView, CollectionUploadView
+
+# Tables of a kind under readable paths (notes A3, A11, A14, A15, A16).
+NAMED_TABLES = {
+    "posts": "post",
+    "house-terms": "legislature_term",
+    "office-terms": "office_term",
+    "elections": "election",
+    "sources": "source_record",
+}
 
 urlpatterns = [
     path("auth/", include("pap.accounts.urls")),
@@ -90,6 +100,10 @@ urlpatterns = [
     path("rti-requests/<uuid:pk>/replies", RtiReplyView.as_view(), name="staff-rti-replies"),
     path("rti-requests/<uuid:pk>/close", RtiCloseView.as_view(), name="staff-rti-close"),
     path("kinds/<str:kind>/records", KindRecordsView.as_view(), name="staff-kind-records"),
+    *[
+        path(route, NamedTableView.as_view(kind=kind), name=f"staff-{route}")
+        for route, kind in NAMED_TABLES.items()
+    ],
     path("options/<str:kind>", OptionsView.as_view(), name="staff-options"),
     path("lists", ListsView.as_view(), name="staff-lists"),
     path("people", PeopleView.as_view(), name="staff-people"),

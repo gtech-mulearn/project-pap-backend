@@ -177,9 +177,15 @@ class KindRecordsView(_StaffView):
         query = str(request.query_params.get("q", "")).strip()
 
         def work(e: Editor) -> Any:
+            from pap.staff.extras import DEFAULT_SORT, EXTRAS
             from pap.staff.lists import Lists
 
-            table = Lists(e).table(found, request.query_params)
+            table = Lists(e).table(
+                found,
+                request.query_params,
+                extras=EXTRAS.get(found.code),
+                default_sort=DEFAULT_SORT.get(found.code, "label"),
+            )
             # `records` keeps the earlier search answer (id, title, withdrawn) for callers
             # written against it; `rows` is the table (A19).
             table["records"] = (
@@ -200,6 +206,16 @@ class KindRecordsView(_StaffView):
             raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
         result = self.run(request, lambda e: e.create(found, request.data), write=True)
         return Response(result, status=200 if result.get("check") else 201)
+
+
+class NamedTableView(_StaffView):
+    """GET: one kind's table under a readable path (/posts, /elections, ...): the same
+    answer as GET /kinds/{kind}/records. Records are added through that route."""
+
+    kind = ""
+
+    def get(self, request: Request) -> Response:
+        return KindRecordsView.get(self, request, self.kind)  # type: ignore[arg-type]
 
 
 class OptionsView(_StaffView):

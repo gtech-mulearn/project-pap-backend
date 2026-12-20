@@ -218,11 +218,11 @@ class Lists:
     ) -> dict[str, Any]:
         items = self.items(kind, where)
         self.label_items(items)
+        if extras is not None:
+            extras(self, items)  # before the filter, so a search also finds worked-out values
         items = self.filter(kind, items, params)
         if keep is not None:
             items = [i for i in items if keep(i)]
-        if extras is not None:
-            extras(self, items)
         items = self.sort(kind, items, params.get("sort") or default_sort)
         page, size = paging(params)
         total = len(items)
@@ -282,12 +282,19 @@ class Lists:
                 parts.append(lb.code_label(f, v) or "")
             else:
                 parts.append(str(v))
+        for v in item.extra.values():
+            if isinstance(v, str):
+                parts.append(v)
+            elif isinstance(v, dict) and isinstance(v.get("label"), str):
+                parts.append(v["label"])
         return " ".join(parts).lower()
 
     def sort(self, kind: r.Kind, items: list[Item], spec: str) -> list[Item]:
         reverse = spec.startswith("-")
         key = spec.lstrip("-")
         known = {"label", "id", "unverified", "verified"}
+        if not items:
+            return items
         if key not in known and kind.field(key) is None and not any(key in i.extra for i in items):
             raise bad(f"cannot sort by {key!r}")
 
