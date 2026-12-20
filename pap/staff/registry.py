@@ -249,10 +249,24 @@ register(
         title_field="name.en",
         can_create=True,
         fields=(
-            Field("name.en", TEXT, "Name (English)", required=True),
-            Field("name.ml", TEXT, "Name (Malayalam)"),
-            Field("honorific", CODE, "Title", codes=HONORIFICS),
-            Field("gender_code", CODE, "Gender", list_name="gender"),
+            Field(
+                "name.en",
+                TEXT,
+                "Name (English)",
+                required=True,
+                placeholder="Hibi Eden",
+                help="The name as on official records, without a title such as Adv. or Dr.",
+            ),
+            Field(
+                "name.ml",
+                TEXT,
+                "Name (Malayalam)",
+                required_on_create=True,
+                placeholder="ഹൈബി ഈഡൻ",
+                help="In Malayalam script.",
+            ),
+            Field("honorific", CODE, "Title", codes=HONORIFICS, placeholder="Choose a title"),
+            Field("gender_code", CODE, "Gender", list_name="gender", placeholder="Choose"),
         ),
         rules=(name_without_title,),
         dependents=(

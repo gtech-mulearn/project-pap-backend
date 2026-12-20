@@ -422,7 +422,9 @@ def test_an_office_term_sits_in_the_house_of_its_post(client: Client, loaded: No
 
 @override_settings(**ON)
 def test_a_party_position_holds_its_person(client: Client, loaded: None) -> None:
-    person = add(client, "person", {"name.en": "Test Party Secretary"}).json()["data"]["id"]
+    person = add(
+        client, "person", {"name.en": "Test Party Secretary", "name.ml": "ടെസ്റ്റ് സെക്രട്ടറി"}
+    ).json()["data"]["id"]
     party = party_tpa()
     values = {
         "party_id": party,

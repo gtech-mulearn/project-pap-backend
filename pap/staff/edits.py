@@ -378,7 +378,11 @@ class Editor:
         unknown = sorted(set(values) - names)
         if unknown:
             raise bad(f"{kind.label} has no field {', '.join(map(repr, unknown))}")
-        missing = sorted(f.key for f in kind.fields if f.required and values.get(f.key) is None)
+        missing = sorted(
+            f.key
+            for f in kind.fields
+            if (f.required or f.required_on_create) and values.get(f.key) in (None, "")
+        )
         if missing:
             raise bad("these fields are required: " + ", ".join(missing), {"missing": missing})
         cleaned = self.check_values(kind, {k: v for k, v in values.items() if v is not None})
@@ -526,7 +530,11 @@ class Editor:
 
         # 1. Check every value (all problems at once).
         required = sorted(
-            k for k, v in values.items() if v is None and (f := kind.field(k)) and f.required
+            k
+            for k, v in values.items()
+            if v is None
+            and (f := kind.field(k))
+            and (f.required or (f.required_on_create and k in shown))
         )
         if required:
             raise bad(

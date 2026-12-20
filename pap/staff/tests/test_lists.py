@@ -34,6 +34,9 @@ def test_kinds_say_which_forms_need_a_source_and_what_to_show(client: Client) ->
     assert kinds["person"]["needs_source"] is True
     assert "name.en" in kinds["person"]["columns"]
     person = {f["key"]: f for f in kinds["person"]["fields"]}
+    assert person["name.ml"]["required_on_create"] is True
+    assert person["name.ml"]["required"] is False
+    assert person["name.ml"]["placeholder"]
     assert {"code": "female", "label": "Female"} in person["gender_code"]["options"]
     sections = {s["kind"] for s in kinds["person"]["sections"]}
     assert {"person_link", "office_term", "candidacy", "party_position"} <= sections

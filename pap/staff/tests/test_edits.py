@@ -429,15 +429,16 @@ def test_put_needs_every_field(client: Client, loaded: None) -> None:
 @override_settings(**ON)
 def test_clearing_a_field(client: Client, loaded: None) -> None:
     pid = person_id("Test Candidate One")
-    assert "ml" in current(pid)["name"]
-    response = send(client, "delete", url(pid, "/fields/name.ml"), {"reason": REASON})
+    titled = send(client, "patch", url(pid), {"values": {"honorific": "Dr."}, "reason": REASON})
+    assert titled.status_code == 200, titled.content
+    response = send(client, "delete", url(pid, "/fields/honorific"), {"reason": REASON})
     assert response.status_code == 200, response.content
-    assert claims(pid, "name.ml")[-1][0] is None
-    assert "ml" not in current(pid)["name"]
-    assert "name_ml" not in current(pid)["refs"]
-    assert "ml" not in pages.get(client, f"people/{pid}")["data"]["name"]
-    required = send(client, "delete", url(pid, "/fields/name.en"), {"reason": REASON})
-    assert required.status_code == 400
+    assert claims(pid, "honorific")[-1][0] is None
+    # The English name is always required; the Malayalam name once a person has one (A2).
+    assert "ml" in current(pid)["name"]
+    for key in ("name.en", "name.ml"):
+        required = send(client, "delete", url(pid, f"/fields/{key}"), {"reason": REASON})
+        assert required.status_code == 400, key
 
 
 # ---------------------------------------------------------------- soft delete

@@ -46,7 +46,11 @@ def loaded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pages.read_after_load(monkeypatch)
 
 
+ML = "ടെസ്റ്റ് അംഗം"  # a Malayalam name: required when a person is added (A2)
+
+
 def add(client: Client, values: dict[str, Any], **extra: Any) -> Any:
+    values = {"name.ml": ML, **values}
     return send(
         client, "post", ADD, {"values": values, "reason": REASON, "source": SOURCE, **extra}
     )
@@ -81,7 +85,11 @@ def test_adding_checks_first_and_check_saves_nothing(client: Client, loaded: Non
         client,
         "post",
         ADD + "?check=1",
-        {"values": {"name.en": "Test Preview Member"}, "reason": REASON, "source": SOURCE},
+        {
+            "values": {"name.en": "Test Preview Member", "name.ml": ML},
+            "reason": REASON,
+            "source": SOURCE,
+        },
     )
     assert preview.status_code == 200 and preview.json()["data"]["saved"] is False
     with connection.cursor() as cursor:
@@ -96,7 +104,23 @@ def test_adding_checks_first_and_check_saves_nothing(client: Client, loaded: Non
     [
         ({"values": {"name.en": "Test X"}, "reason": REASON}, 400),  # no source
         ({"values": {"name.ml": "ടെസ്റ്റ്"}, "reason": REASON, "source": SOURCE}, 400),  # no name
-        ({"values": {"name.en": "Adv. Test X"}, "reason": REASON, "source": SOURCE}, 422),
+        (
+            {
+                "values": {"name.en": "Adv. Test X", "name.ml": ML},
+                "reason": REASON,
+                "source": SOURCE,
+            },
+            422,
+        ),
+        ({"values": {"name.en": "Test X"}, "reason": REASON, "source": SOURCE}, 400),  # no ml
+        (
+            {
+                "values": {"name.en": "Test X", "name.ml": "Test X"},
+                "reason": REASON,
+                "source": SOURCE,
+            },
+            400,
+        ),  # Latin letters in the Malayalam name
         (
             {
                 "values": {"name.en": "Test X", "name.ml": "അഡ്വ. ടെസ്റ്റ്"},
@@ -105,12 +129,32 @@ def test_adding_checks_first_and_check_saves_nothing(client: Client, loaded: Non
             },
             422,
         ),
-        ({"values": {"name.en": "Test X"}, "reason": REASON, "source": SOURCE, "state": "zz"}, 400),
         (
-            {"values": {"name.en": "Test X"}, "reason": REASON, "source": SOURCE, "force_new": 1},
+            {
+                "values": {"name.en": "Test X", "name.ml": ML},
+                "reason": REASON,
+                "source": SOURCE,
+                "state": "zz",
+            },
             400,
         ),
-        ({"values": {"name.en": "Test X", "status": "x"}, "reason": REASON, "source": SOURCE}, 400),
+        (
+            {
+                "values": {"name.en": "Test X", "name.ml": ML},
+                "reason": REASON,
+                "source": SOURCE,
+                "force_new": 1,
+            },
+            400,
+        ),
+        (
+            {
+                "values": {"name.en": "Test X", "name.ml": ML, "status": "x"},
+                "reason": REASON,
+                "source": SOURCE,
+            },
+            400,
+        ),
     ],
 )
 @override_settings(**ON)
@@ -273,3 +317,26 @@ def test_a_merged_person_id_leads_to_the_person_kept(client: Client, loaded: Non
         )
     body = client.get(url(retired)).json()["data"]
     assert body["id"] == kept and body["redirected_from"] == retired
+
+
+@override_settings(**ON)
+def test_people_loaded_without_a_malayalam_name_can_still_be_edited(
+    client: Client, loaded: None
+) -> None:
+    """A2 and D2: the Malayalam name is required only when a person is added."""
+    pid = bare_person("Test Loaded Without Malayalam")
+    before = client.get(url(pid)).json()["data"]
+    assert next(f for f in before["fields"] if f["key"] == "name.ml")["shown"] is None
+    edit = send(client, "patch", url(pid), {"values": {"honorific": "Dr."}, "reason": REASON,
+                                            "source": SOURCE})  # fmt: skip
+    assert edit.status_code == 200, edit.json()
+    named = send(client, "patch", url(pid), {"values": {"name.ml": ML}, "reason": REASON,
+                                             "source": SOURCE})  # fmt: skip
+    assert named.status_code == 200, named.json()
+    cleared = send(client, "patch", url(pid), {"values": {"name.ml": None}, "reason": REASON,
+                                               "source": SOURCE})  # fmt: skip
+    assert cleared.status_code == 400
+    missing = client.get("/staff/v1/kinds/person/records", {"q": "loaded without"}).json()["data"][
+        "rows"
+    ]
+    assert missing[0]["values"]["name.ml"]["value"] == ML

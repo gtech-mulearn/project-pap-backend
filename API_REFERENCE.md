@@ -29,6 +29,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
+- **Breaking, adding a person (A2):** `POST /staff/v1/kinds/person/records` now requires `name.ml` as well as `name.en` (`400` with `details.missing` otherwise). Editing a person added before the rule never fails only because the Malayalam name is empty; clearing a Malayalam name that exists answers `400`. The person form fields now come with `placeholder` and `help`.
 - **New tables for every kind (A19):** `GET /staff/v1/kinds/{kind}/records` now works without `q`, pages (`page`, `page_size`), sorts and filters (`withdrawn`, `unverified`, `current`, `merged`, `state`, any field). Each row carries readable labels, the verified state of each value and verification counts. **Breaking:** a `q` of one letter no longer answers `400`. The earlier `records` list is still returned.
 - **New `GET /staff/v1/options/{kind}` (A10):** drop-down choices with readable labels, live records only, with `for_election` and `for_post` to offer only what fits.
 - **New `GET /staff/v1/lists` (A10):** every pick list with labels.
@@ -7661,6 +7662,7 @@ Adds a record. A `source` is required. The new record gets the same ID the loade
 
 - A person whose name matches an existing person answers `409 possible_duplicate`, listing them. Open the existing one, or resend with `force_new: true` if it really is a different person.
 - A record that already exists answers `409 exists` with `details.id`. If it is withdrawn, restore it instead.
+- Every field with `required_on_create: true` in `GET /staff/v1/kinds` must be given, or the answer is `400` with `details.missing`. A person needs both `name.en` and `name.ml` (in Malayalam script). People added before this rule can still be edited without a Malayalam name, but once they have one it cannot be cleared.
 
 Request (test data):
 

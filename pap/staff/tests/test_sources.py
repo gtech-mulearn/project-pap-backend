@@ -245,7 +245,7 @@ def test_a_restored_person_gets_their_portrait_back(client: Client, loaded: None
         "post",
         "/staff/v1/kinds/person/records",
         {
-            "values": {"name.en": "Test Newcomer"},
+            "values": {"name.en": "Test Newcomer", "name.ml": "ടെസ്റ്റ് പുതുമുഖം"},
             "reason": REASON,
             "source": {
                 "url": "https://example.org/members/newcomer",
