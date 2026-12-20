@@ -283,6 +283,15 @@ class CitedByView(_StaffView):
         )
 
 
+class OverviewView(_StaffView):
+    """GET: the dashboard's statistics, ready for charts (N48, A31)."""
+
+    def get(self, request: Request) -> Response:
+        from pap.staff.overview import overview
+
+        return Response(self.run(request, lambda e: overview(e, request.query_params), write=False))
+
+
 class PeopleView(_StaffView):
     """GET: every person with completeness and verification (A1, A4, A8, A9)."""
 

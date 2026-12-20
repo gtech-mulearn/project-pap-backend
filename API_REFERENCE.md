@@ -29,6 +29,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
+- **New `GET /staff/v1/overview` (A31):** the Dashboard's statistics in one answer: totals, records and verified values per kind grouped like the side menu, people published and missing a Malayalam name, the kinds waiting most for a checker, daily activity, coverage by dataset, and open merge cases, reports and RTI requests.
 - **New `POST /staff/v1/verify` (A28):** bulk verify for checkers, by ticked records (`items`) or every record still showing `?` (`all`, optionally of one kind), up to 500 at a time, with `?check=1` to preview. A record that changed meanwhile, was withdrawn or lies outside the checker's states is skipped with the reason instead of failing the whole request.
 - **New `GET /staff/v1/records/{id}/cited-by` (A30):** every record and field that cites a source, with readable labels and counts by kind. The source can be named by its 12-character ID.
 - **Changed, the Source box on every write (A30, N46):** a new web-link source also takes `title_ml` (in Malayalam script), `official_reference` and `page_count`, checked like the source form; a wrong one answers `400` naming the field.
@@ -8647,6 +8648,125 @@ Cache-Control: no-store
 > - **Sources.** A source's file, hash and link never change; its title, publisher, reference, date, type and page count can be corrected. Marking a source link-only (`publishable: false`) cannot be undone here. A source cited by any live record cannot be withdrawn.
 > - **Documents added twice.** A document re-added after its first entry was withdrawn gets a new ID ending in `~2`. The old one then cannot be restored while the new one is live.
 
+### `GET /staff/v1/overview`
+Every statistic of the console's Dashboard page in one answer, shaped for charts. Everything is counted when asked, never stored. Any staff role may call it.
+
+| Query | Meaning |
+|---|---|
+| `days` | How many days of activity to return, 7 to 365; default 30. |
+| `state` | Only records of this state, such as `kl`. Merge cases and readers' reports are counted for every state. |
+
+**The answer:**
+- `totals`: live `records`, `withdrawn`, `verified_values`, `unverified_values` (values shown now) and `verified_share` (per cent, or null when there are no values). For the headline tiles.
+- `sections`: the side-menu groups (People and offices, Elections, Parties and fronts, Places, Manifestos and promises, Works and site checks, Funds, Declarations, Councils, Sources and reference), each with one row per kind: `records`, `withdrawn`, `verified_values`, `unverified_values`. For a bar chart per group.
+- `people`: `total`, `published`, `not_published`, `malayalam_name_missing`, `with_portrait` (people merged into another are left out).
+- `waiting_for_checker`: the 10 kinds with the most values still showing `?`, most first.
+- `activity`: `days` and `series`, one entry per day, oldest first, with `values_changed` (values added, changed, withdrawn or restored) and `values_verified`. For a line chart.
+- `coverage`: `states` (the coverage states in use, with labels) and `datasets`, each with `counts` by state and `places`. For a stacked bar per dataset.
+- `queues`: `merge_cases_open`, `reports_open`, `rti_requests_open`.
+
+Request (test data):
+
+```http
+GET /staff/v1/overview?days=7
+```
+
+Response `200` (`data` only; `sections` cut to its first group and two kinds, `activity.series` to the last two days, `waiting_for_checker` to two rows):
+
+```json
+{
+  "activity": {
+    "days": 7,
+    "series": [
+      {
+        "date": "2026-12-19",
+        "values_changed": 0,
+        "values_verified": 0
+      },
+      {
+        "date": "2026-12-20",
+        "values_changed": 163,
+        "values_verified": 0
+      }
+    ]
+  },
+  "as_of": "2026-12-20",
+  "coverage": {
+    "datasets": [
+      {
+        "counts": {
+          "requested": 1
+        },
+        "dataset": "affidavits_mla_and_mp_candidates",
+        "label": "Affidavits MLA and MP candidates",
+        "places": 1
+      }
+    ],
+    "states": [
+      {
+        "code": "requested",
+        "label": "Requested"
+      }
+    ]
+  },
+  "people": {
+    "malayalam_name_missing": 0,
+    "not_published": 0,
+    "published": 4,
+    "total": 4,
+    "with_portrait": 0
+  },
+  "queues": {
+    "merge_cases_open": 1,
+    "reports_open": 0,
+    "rti_requests_open": 0
+  },
+  "sections": [
+    {
+      "group": "People and offices",
+      "kinds": [
+        {
+          "kind": "person",
+          "label": "Person",
+          "records": 4,
+          "unverified_values": 15,
+          "verified_values": 0,
+          "withdrawn": 0
+        },
+        {
+          "kind": "person_link",
+          "label": "Profile link",
+          "records": 1,
+          "unverified_values": 2,
+          "verified_values": 0,
+          "withdrawn": 0
+        }
+      ]
+    }
+  ],
+  "state": null,
+  "totals": {
+    "records": 59,
+    "unverified_values": 160,
+    "verified_share": 0.0,
+    "verified_values": 0,
+    "withdrawn": 0
+  },
+  "waiting_for_checker": [
+    {
+      "kind": "office_term",
+      "label": "Office term",
+      "unverified_values": 17
+    },
+    {
+      "kind": "affidavit_asset",
+      "label": "Asset (affidavit)",
+      "unverified_values": 15
+    }
+  ]
+}
+```
+
 ## 30. Verified
 
 ### `POST /staff/v1/records/{id}/verify`
@@ -10494,6 +10614,7 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `GET` | `/staff/v1/people/{id}` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/records/{id}/history` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/records/{id}/cited-by` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/overview` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/kinds/{kind}/records` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/posts` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/house-terms` | staff | [29](#29-records-find-read-add-correct-withdraw) |
