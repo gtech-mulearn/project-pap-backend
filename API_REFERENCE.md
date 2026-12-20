@@ -29,6 +29,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
+- **New `GET /staff/v1/search` (A35):** the console's global search across every kind, published or not: words of any name or title in English or Malayalam, near spellings, a person's name typed any way, or a pasted ID or a source's 12-character ID. Results carry readable labels and say which field matched.
 - **New `GET /staff/v1/overview` (A31):** the Dashboard's statistics in one answer: totals, records and verified values per kind grouped like the side menu, people published and missing a Malayalam name, the kinds waiting most for a checker, daily activity, coverage by dataset, and open merge cases, reports and RTI requests.
 - **New `POST /staff/v1/verify` (A28):** bulk verify for checkers, by ticked records (`items`) or every record still showing `?` (`all`, optionally of one kind), up to 500 at a time, with `?check=1` to preview. A record that changed meanwhile, was withdrawn or lies outside the checker's states is skipped with the reason instead of failing the whole request.
 - **New `GET /staff/v1/records/{id}/cited-by` (A30):** every record and field that cites a source, with readable labels and counts by kind. The source can be named by its 12-character ID.
@@ -8767,6 +8768,98 @@ Response `200` (`data` only; `sections` cut to its first group and two kinds, `a
 }
 ```
 
+### `GET /staff/v1/search`
+The console's search box in the top bar: every kind of record, published or not, withdrawn ones included and flagged. It matches:
+- the words of any name, title or text value shown now, in English or Malayalam, as a part of the text or a near spelling;
+- a person's name typed any way ("vd sadishan" for "V. D. Satheesan"), as the public search does;
+- an ID pasted in: a public ID, an entity UUID or a source's 12-character ID.
+
+Any staff role may call it.
+
+| Query | Meaning |
+|---|---|
+| `q` | **Required**, at least 2 characters. |
+| `kind` | Only records of this kind, such as `person`. |
+| `limit` | 1 to 50 results; default 20. |
+
+**The answer:** `q`, `total` (all matches), `by_kind` (matches per kind, most first, for filter chips) and `results`, best first; on a tie a match on the record's own name or title comes first. Each result has `id`, `kind`, `kind_label`, `label` (a readable name), `state`, `withdrawn`, `matched` (`field`, its `label`, and the `text` that matched) and `score` (2 for an exact ID, 1 for text that contains `q`, lower for near spellings). Open a result with `GET /staff/v1/records/{id}`, or `GET /staff/v1/people/{id}` for a person.
+
+Request (test data, a misspelt name):
+
+```http
+GET /staff/v1/search?q=tst%20candidat%20one&limit=3
+```
+
+Response `200` (`data` only):
+
+```json
+{
+  "by_kind": [
+    {
+      "count": 2,
+      "kind": "candidacy",
+      "label": "Candidacy"
+    },
+    {
+      "count": 2,
+      "kind": "person",
+      "label": "Person"
+    },
+    {
+      "count": 1,
+      "kind": "affidavit",
+      "label": "Affidavit (Form 26)"
+    }
+  ],
+  "q": "tst candidat one",
+  "results": [
+    {
+      "id": "pap-person:01a292e3-378f-709d-a751-29bd4a0817c8",
+      "kind": "person",
+      "kind_label": "Person",
+      "label": "Test Candidate One",
+      "matched": {
+        "field": "name.en",
+        "label": "Name (English)",
+        "text": "Test Candidate One"
+      },
+      "score": 0.737,
+      "state": "kl",
+      "withdrawn": false
+    },
+    {
+      "id": "pap-affidavit:eci/kl/2031-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a292e3-378f-709d-a751-29bd4a0817c8@2031-03-20",
+      "kind": "affidavit",
+      "kind_label": "Affidavit (Form 26)",
+      "label": "Affidavit · Test Candidate One · Test Assembly 2031 · Testac (AC 77)",
+      "matched": {
+        "field": "name_in_affidavit",
+        "label": "Name as written in the affidavit",
+        "text": "Test Candidate One"
+      },
+      "score": 0.636,
+      "state": "kl",
+      "withdrawn": false
+    },
+    {
+      "id": "pap-candidacy:eci/kl/2031-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a292e3-378f-709d-a751-29bd4a0817c8",
+      "kind": "candidacy",
+      "kind_label": "Candidacy",
+      "label": "Test Candidate One · Test Assembly 2031 · Testac (AC 77)",
+      "matched": {
+        "field": "name_on_ballot",
+        "label": "Name on the ballot",
+        "text": "Test Candidate One"
+      },
+      "score": 0.636,
+      "state": "kl",
+      "withdrawn": false
+    }
+  ],
+  "total": 5
+}
+```
+
 ## 30. Verified
 
 ### `POST /staff/v1/records/{id}/verify`
@@ -10615,6 +10708,7 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `GET` | `/staff/v1/records/{id}/history` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/records/{id}/cited-by` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/overview` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/search` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/kinds/{kind}/records` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/posts` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/house-terms` | staff | [29](#29-records-find-read-add-correct-withdraw) |

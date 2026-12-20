@@ -292,6 +292,15 @@ class OverviewView(_StaffView):
         return Response(self.run(request, lambda e: overview(e, request.query_params), write=False))
 
 
+class SearchView(_StaffView):
+    """GET: the console's global search across every kind (N40, A35)."""
+
+    def get(self, request: Request) -> Response:
+        from pap.staff.search import search
+
+        return Response(self.run(request, lambda e: search(e, request.query_params), write=False))
+
+
 class PeopleView(_StaffView):
     """GET: every person with completeness and verification (A1, A4, A8, A9)."""
 

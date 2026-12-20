@@ -39,6 +39,7 @@ from pap.staff.records import (
     RtiReplyView,
     RtiRequestsView,
     RtiRequestView,
+    SearchView,
     SectionsView,
     TopicLabelsView,
     TopicLabelView,
@@ -111,6 +112,7 @@ urlpatterns = [
     path("options/<str:kind>", OptionsView.as_view(), name="staff-options"),
     path("lists", ListsView.as_view(), name="staff-lists"),
     path("overview", OverviewView.as_view(), name="staff-overview"),
+    path("search", SearchView.as_view(), name="staff-search"),
     path("people", PeopleView.as_view(), name="staff-people"),
     path("people/<path:ref>", PersonView.as_view(), name="staff-person"),
     # Record IDs hold "/" (and an encoded "#"), so they are matched as paths; the longer
