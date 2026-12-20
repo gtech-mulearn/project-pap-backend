@@ -29,6 +29,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
+- **New `GET /staff/v1/people` and `GET /staff/v1/people/{id}` (A1, A4, A5, A7, A8, A9, A17):** the Person page table, with every person, published or not, the completeness bar (7 items), the verification bar for the person and their records, and filters for a missing Malayalam name, completeness, published and values waiting for a checker. The detail answer adds every section, affidavits, official IDs, merges and the list of values still showing `?`.
 - **Breaking, adding a person (A2):** `POST /staff/v1/kinds/person/records` now requires `name.ml` as well as `name.en` (`400` with `details.missing` otherwise). Editing a person added before the rule never fails only because the Malayalam name is empty; clearing a Malayalam name that exists answers `400`. The person form fields now come with `placeholder` and `help`.
 - **New tables for every kind (A19):** `GET /staff/v1/kinds/{kind}/records` now works without `q`, pages (`page`, `page_size`), sorts and filters (`withdrawn`, `unverified`, `current`, `merged`, `state`, any field). Each row carries readable labels, the verified state of each value and verification counts. **Breaking:** a `q` of one letter no longer answers `400`. The earlier `records` list is still returned.
 - **New `GET /staff/v1/options/{kind}` (A10):** drop-down choices with readable labels, live records only, with `for_election` and `for_post` to offer only what fits.
@@ -7579,6 +7580,292 @@ Cache-Control: no-store
 }
 ```
 
+### `GET /staff/v1/people`
+The Person page table: every person in the database, published or not, withdrawn and merged included. It takes every query of [`GET /staff/v1/kinds/{kind}/records`](#get-staffv1kindskindrecords), plus:
+
+| Query | Meaning |
+|---|---|
+| `published` | `true`: people with a public page; `false`: people without one (withdrawn, merged, or never shown). |
+| `missing=name_ml` | People with no Malayalam name (they can be edited to add one). |
+| `complete` | `true`: all 7 completeness items filled; `false`: at least one missing. |
+| `needs_checking` | `true`: the person or one of their live records still has a value showing `?`. |
+| `sort` | Also `completeness` and `family_verification` (fewest first; `-` for the reverse). |
+
+**Each row adds:**
+- `published`.
+- `malayalam_name_missing`.
+- `completeness`: `filled` of `counted` (7), and `missing`, a list of the missing items, each with `item` and `label`. The 7 items are:
+  - Name (English)
+  - Name (Malayalam)
+  - Title
+  - Gender
+  - at least one live profile link
+  - at least one live office term or election stood in
+  - a portrait
+- `family_verification`: values verified and still showing `?` across the person and their live profile links, office terms, candidacies and party positions. `verification` counts the person's own fields only.
+- `counts`: live profile links, office terms and candidacies.
+
+All of these are worked out when asked; none is stored.
+
+Request (test data):
+
+```http
+GET /staff/v1/people?q=candidate%20one
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "columns": [
+      "name.en",
+      "name.ml",
+      "honorific",
+      "gender_code"
+    ],
+    "kind": "person",
+    "label": "Person",
+    "page": 1,
+    "page_size": 50,
+    "pages": 1,
+    "rows": [
+      {
+        "completeness": {
+          "counted": 7,
+          "filled": 6,
+          "missing": [
+            {
+              "item": "portrait",
+              "label": "A portrait photo"
+            }
+          ],
+          "sort": 6
+        },
+        "counts": {
+          "candidacies": 1,
+          "office_terms": 2,
+          "profile_links": 1
+        },
+        "current": true,
+        "entity_id": "01a292cc-e927-721e-b223-ce8ca2dc5ee4",
+        "family_verification": {
+          "not_verified": 21,
+          "sort": 21,
+          "verified": 0
+        },
+        "id": "pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b",
+        "kind": "person",
+        "label": "Test Candidate One",
+        "malayalam_name_missing": false,
+        "merged_into": null,
+        "published": true,
+        "state": "kl",
+        "values": {
+          "name.en": {
+            "claim_id": "01a292cc-e9b0-79e5-9cb1-d9ba9857e0af",
+            "source": "0a2e5d331c11",
+            "source_kind": "official_document",
+            "valid_from": "2031-05-10",
+            "value": "Test Candidate One",
+            "verified": false
+          },
+          "name.ml": {
+            "claim_id": "01a292cc-e9b4-7219-9549-cbb820990bd1",
+            "source": "0a2e5d331c11",
+            "source_kind": "official_document",
+            "valid_from": "2031-05-10",
+            "value": "ടെസ്റ്റ് ഒന്ന്",
+            "verified": false
+          }
+        },
+        "verification": {
+          "not_verified": 4,
+          "verified": 0
+        },
+        "withdrawn": false
+      }
+    ],
+    "total": 1
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/people?q=candidate%20one"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /staff/v1/people/{id}`
+One person with every stored detail, for the View and Edit pages. It is the answer of [`GET /staff/v1/records/{id}/sections`](#get-staffv1recordsidsections) (the person, their sections and images), plus:
+- `published`.
+- `completeness`: as in the table.
+- `verification`: `verified`, `not_verified`, and `waiting`, every value still showing `?` with its record, field label, claim ID and value. This is the list the verification bar opens.
+- `affidavits`: the affidavits filed with the person's candidacies, as table rows.
+- `external_ids`: official IDs, each with system, scope, key and whether it is retired.
+- `merges`: `merged_into` (the kept person, if this one was merged) and `merged_from` (people merged into this one), each with ID and label.
+
+`only=` limits the sections, as in `sections`. A merged person's ID leads to the kept person, with `redirected_from`. Any other kind of record answers `404`.
+
+Request (test data):
+
+```http
+GET /staff/v1/people/pap-person%3A01a292cc-e925-735e-aea7-c5e15a375e9b?only=person_link
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "affidavits": [],
+    "completeness": {
+      "counted": 7,
+      "filled": 6,
+      "missing": [
+        {
+          "item": "portrait",
+          "label": "A portrait photo"
+        }
+      ],
+      "sort": 6
+    },
+    "external_ids": [
+      {
+        "id": "01a292cc-e92a-7660-a75a-b325e812ae19",
+        "key": "ac-77:test candidate one",
+        "retired": false,
+        "scope": "pap-contest:eci/kl/2031-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+        "system": "eci_result_row",
+        "system_label": "ECI result row"
+      }
+    ],
+    "images": [],
+    "merges": {
+      "merged_from": [],
+      "merged_into": null
+    },
+    "published": true,
+    "record": {
+      "current": true,
+      "entity_id": "01a292cc-e927-721e-b223-ce8ca2dc5ee4",
+      "id": "pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b",
+      "kind": "person",
+      "label": "Test Candidate One",
+      "merged_into": null,
+      "state": "kl",
+      "values": {
+        "name.en": {
+          "claim_id": "01a292cc-e9b0-79e5-9cb1-d9ba9857e0af",
+          "source": "0a2e5d331c11",
+          "source_kind": "official_document",
+          "valid_from": "2031-05-10",
+          "value": "Test Candidate One",
+          "verified": false
+        }
+      },
+      "verification": {
+        "not_verified": 4,
+        "verified": 0
+      },
+      "withdrawn": false
+    },
+    "sections": [
+      {
+        "columns": [
+          "person_id",
+          "link_kind_code",
+          "url"
+        ],
+        "count": 1,
+        "kind": "person_link",
+        "label": "Profile link",
+        "rows": [
+          {
+            "current": true,
+            "entity_id": "01a292cc-eaa9-774b-a680-829ab4ffdbc6",
+            "id": "pap-personlink:pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b#wikipedia:7a92e3e9dd2a",
+            "kind": "person_link",
+            "label": "Wikipedia: https://example.org/pap-test/wiki/one",
+            "merged_into": null,
+            "state": "kl",
+            "values": {
+              "url": {
+                "claim_id": "01a292cc-eaad-7715-bdc4-167aa868ef12",
+                "source": "0a2e5d331c11",
+                "source_kind": "official_document",
+                "valid_from": "2031-05-05",
+                "value": "https://example.org/pap-test/wiki/one",
+                "verified": false
+              }
+            },
+            "verification": {
+              "not_verified": 2,
+              "verified": 0
+            },
+            "withdrawn": false
+          }
+        ],
+        "via": "person_id"
+      }
+    ],
+    "verification": {
+      "not_verified": 21,
+      "verified": 0,
+      "waiting": [
+        {
+          "claim_id": "01a292cc-e9b0-79e5-9cb1-d9ba9857e0af",
+          "field": "name.en",
+          "field_label": "Name (English)",
+          "kind": "person",
+          "record": "pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b",
+          "record_label": "Test Candidate One",
+          "value": "Test Candidate One",
+          "value_label": null
+        },
+        {
+          "claim_id": "01a292cc-e9b4-7219-9549-cbb820990bd1",
+          "field": "name.ml",
+          "field_label": "Name (Malayalam)",
+          "kind": "person",
+          "record": "pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b",
+          "record_label": "Test Candidate One",
+          "value": "ടെസ്റ്റ് ഒന്ന്",
+          "value_label": null
+        }
+      ]
+    }
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/people/pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b?only=person_link"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
 ### `GET /staff/v1/records/{id}`
 Every field of a record: the value shown, its `claim_id`, source, date, verified flag and full history, plus whether the record is withdrawn. Use the `claim_id`s as `expected` in the edit form.
 
@@ -9833,6 +10120,8 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `GET` | `/staff/v1/options/{kind}` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/lists` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/records/{id}/sections` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/people` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/people/{id}` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/kinds/{kind}/records` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `POST` | `/staff/v1/kinds/{kind}/records` | editor | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/records/{ref}` | staff | [29](#29-records-find-read-add-correct-withdraw) |

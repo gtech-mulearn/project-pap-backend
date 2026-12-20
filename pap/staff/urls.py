@@ -23,6 +23,8 @@ from pap.staff.records import (
     MergesView,
     ObservationSourcesView,
     OptionsView,
+    PeopleView,
+    PersonView,
     RecordView,
     ReportActionView,
     ReportsView,
@@ -89,6 +91,8 @@ urlpatterns = [
     path("kinds/<str:kind>/records", KindRecordsView.as_view(), name="staff-kind-records"),
     path("options/<str:kind>", OptionsView.as_view(), name="staff-options"),
     path("lists", ListsView.as_view(), name="staff-lists"),
+    path("people", PeopleView.as_view(), name="staff-people"),
+    path("people/<path:ref>", PersonView.as_view(), name="staff-person"),
     # Record IDs hold "/" (and an encoded "#"), so they are matched as paths; the longer
     # routes come first.
     path("records/<path:ref>/restore", RestoreView.as_view(), name="staff-record-restore"),

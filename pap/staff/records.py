@@ -245,6 +245,26 @@ class SectionsView(_StaffView):
         )
 
 
+class PeopleView(_StaffView):
+    """GET: every person with completeness and verification (A1, A4, A8, A9)."""
+
+    def get(self, request: Request) -> Response:
+        from pap.staff.people import people
+
+        return Response(self.run(request, lambda e: people(e, request.query_params), write=False))
+
+
+class PersonView(_StaffView):
+    """GET: one person with every stored detail and section (A1, A5, A7, A9, A17)."""
+
+    def get(self, request: Request, ref: str) -> Response:
+        from pap.staff.people import person
+
+        return Response(
+            self.run(request, lambda e: person(e, _ref(ref), request.query_params), write=False)
+        )
+
+
 class RecordView(_StaffView):
     def get(self, request: Request, ref: str) -> Response:
         def work(e: Editor) -> Any:
