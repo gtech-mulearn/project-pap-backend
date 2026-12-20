@@ -23,6 +23,22 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 ---
 
+## API changes
+
+Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
+
+### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
+
+- **Changed `POST /staff/v1/documents`** ([section 33](#33-files-documents-images-boundaries)):
+  - **Breaking:** the size limit is now **10 MB** instead of 50 MB. The server can set it lower with `PAP_MAX_DOCUMENT_MB` (1 to 10). A larger file answers `413 too_large`.
+  - **New accepted types:** Word, Excel and PowerPoint (`.docx`, `.xlsx`, `.pptx`), OpenDocument (`.odt`, `.ods`, `.odp`) and UTF-8 text (`.csv`, `.txt`). PDF, jpg, png and webp are still accepted.
+  - **New refusals:** files with macros, password-protected files, old `.doc`, `.xls` and `.ppt` files, damaged files, and zips that unpack to more than 100 MB answer `415 wrong_type`. **Breaking:** plain UTF-8 text that answered `415` before is now kept as `.txt`.
+  - **New optional fields:** `title_ml` (the title in Malayalam script) and `page_count` (a whole number from 1).
+  - Files stay on the server's own disk, in the private archive folder, stored by the same code as the portraits.
+- **New `GET /staff/v1/documents/{source}/file`** ([section 33](#33-files-documents-images-boundaries)): opens the stored file of an uploaded source. Any staff role may call it. PDFs and images open in the browser; other types download.
+
+---
+
 ## Contents
 
 **Part 1: Basics**
@@ -7924,12 +7940,16 @@ const res = await fetch(`${BASE}/staff/v1/documents`, {
 ```
 
 ### `POST /staff/v1/documents`
-A source document: a PDF or image (jpg, png, webp) up to 50 MB, kept in the private archive as a source record.
+A source document up to 10 MB (`PAP_MAX_DOCUMENT_MB`, 1 to 10), kept on the server's own disk in the private archive (`PAP_ARCHIVE_DIR`) as a source record. The same code stores the portraits; only the folder differs, because a document may not be republishable.
+
+Accepted, read from the file's bytes: PDF; jpg, png, webp; Word, Excel and PowerPoint (`.docx`, `.xlsx`, `.pptx`); OpenDocument (`.odt`, `.ods`, `.odp`); UTF-8 text (`.csv`, `.txt`). Refused with **415 `wrong_type`**: files with macros, password-protected files, old `.doc`/`.xls`/`.ppt` files, damaged files and zips that unpack to more than 100 MB. Too large: **413 `too_large`**.
 
 | Field | Required | Meaning |
 |---|---|---|
 | `file` | yes | The document. |
 | `title`, `publisher` | yes | What it is and who issued it. |
+| `title_ml` | no | The title in Malayalam script. |
+| `page_count` | no | Number of pages, a whole number from 1. |
 | `reason` | yes | Why it is added. |
 | `record_type` | no | The document type (default `other`). |
 | `document_on`, `official_reference`, `original_url` | no | Its date, its own number, its original link. |
@@ -7979,6 +7999,20 @@ Cache-Control: no-store
   "schema_version": "1.0.0",
   "status": 201
 }
+```
+
+### `GET /staff/v1/documents/{source}/file`
+The stored file of an uploaded source, so staff can open it and check it before verifying. Every staff role may call it; the archive is never public. `{source}` is the source's 12-character ID or its `pap-src:sha256:` ID.
+
+- PDFs and images open in the browser (`Content-Disposition: inline`); every other type downloads (`attachment`).
+- The answer carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox` and `Cache-Control: no-store`.
+- **404 `no_file`:** the source is a web link, so there is no file; open its link. **404 `file_missing`:** the file is not on this server. **404 `not_found`:** no such source. **400:** the ID is not a source ID.
+
+```js
+const res = await fetch(`${BASE}/staff/v1/documents/${hash12}/file`, {
+  headers: { Authorization: `Bearer ${access}` },
+});
+const url = URL.createObjectURL(await res.blob()); // open in a new tab or an <iframe>
 ```
 
 ### `POST /staff/v1/records/{id}/images`
@@ -9358,6 +9392,7 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `GET` | `/staff/v1/records/{ref}/observation-sources` | staff | [32](#32-field-observation-documents) |
 | `POST` | `/staff/v1/records/{ref}/observation-sources` | editor | [32](#32-field-observation-documents) |
 | `POST` | `/staff/v1/documents` | editor | [33](#33-files-documents-images-boundaries) |
+| `GET` | `/staff/v1/documents/{source}/file` | staff | [33](#33-files-documents-images-boundaries) |
 | `GET` | `/staff/v1/records/{ref}/boundaries` | staff | [33](#33-files-documents-images-boundaries) |
 | `POST` | `/staff/v1/records/{ref}/boundaries` | editor | [33](#33-files-documents-images-boundaries) |
 | `POST` | `/staff/v1/records/{ref}/images` | editor | [33](#33-files-documents-images-boundaries) |

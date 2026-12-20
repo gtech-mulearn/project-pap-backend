@@ -6,6 +6,7 @@ from pap.accounts.admin_views import UsersView
 from pap.staff.records import (
     BoundariesView,
     CoverageView,
+    DocumentFileView,
     DocumentsView,
     ExternalIdRetireView,
     ExternalIdsView,
@@ -68,6 +69,7 @@ urlpatterns = [
         name="staff-report-action",
     ),
     path("documents", DocumentsView.as_view(), name="staff-documents"),
+    path("documents/<str:ref>/file", DocumentFileView.as_view(), name="staff-document-file"),
     path("unverified", UnverifiedView.as_view(), name="staff-unverified"),
     path("merge-queue", MergeQueueView.as_view(), name="staff-merge-queue"),
     path(

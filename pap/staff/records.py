@@ -43,6 +43,7 @@ from uuid import UUID
 
 from django.conf import settings
 from django.db import DatabaseError, IntegrityError, connections, transaction
+from django.http import FileResponse
 from rest_framework.parsers import MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -531,6 +532,24 @@ class DocumentsView(_FileView):
         self.limit = files.MAX_DOCUMENT_BYTES
         upload, form = self.sent(request)
         return self.created(request, lambda e, alias: files.add_document(e, alias, upload, form))
+
+
+class DocumentFileView(_StaffView):
+    """GET: the stored file of an uploaded source, for staff to open and check it."""
+
+    def get(self, request: Request, ref: str) -> FileResponse:
+        from pap.staff import files
+
+        found = self.run(request, lambda e: files.document_file(e, _ref(ref)), write=False)
+        response = FileResponse(
+            found["path"].open("rb"),
+            content_type=found["media_type"],
+            as_attachment=not found["inline"],
+            filename=found["filename"],
+        )
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Content-Security-Policy"] = "sandbox"
+        return response
 
 
 class ImagesView(_FileView):
