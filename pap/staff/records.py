@@ -43,8 +43,8 @@ from uuid import UUID
 
 from django.conf import settings
 from django.db import DatabaseError, IntegrityError, connections, transaction
-from django.http import FileResponse
-from rest_framework.parsers import MultiPartParser
+from django.http import FileResponse, HttpResponse
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -216,6 +216,44 @@ class NamedTableView(_StaffView):
 
     def get(self, request: Request) -> Response:
         return KindRecordsView.get(self, request, self.kind)  # type: ignore[arg-type]
+
+
+class ExportView(_StaffView):
+    """GET: a section's table as a CSV file (N43, A29), with the table's filters."""
+
+    def get(self, request: Request, kind: str) -> HttpResponse:
+        from pap.staff.csvio import export
+
+        found = r.kind_of(kind)
+        if found is None:
+            raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
+        name, text = self.run(
+            request, lambda e: export(e, found, request.query_params), write=False
+        )
+        response = HttpResponse(text, content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = f'attachment; filename="{name}"'
+        return response
+
+
+class ImportView(_StaffView):
+    """POST: add or change a section's records from a CSV file (N43, A29); ?check=1 previews.
+    Rows that would need an extractor's upload go through the editor's rules like any edit."""
+
+    parser_classes = (MultiPartParser, FormParser)
+
+    def post(self, request: Request, kind: str) -> Response:
+        from pap.staff.csvio import import_csv
+
+        found = r.kind_of(kind)
+        if found is None:
+            raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
+        upload = request.FILES.get("file")
+        if upload is None:
+            raise ApiError(400, "bad_request", "Send the CSV file in the `file` form field.")
+        data = upload.read()
+        return Response(
+            self.run(request, lambda e: import_csv(e, found, data, request.data), write=True)
+        )
 
 
 class OptionsView(_StaffView):

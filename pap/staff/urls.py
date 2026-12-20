@@ -10,11 +10,13 @@ from pap.staff.records import (
     CoverageView,
     DocumentFileView,
     DocumentsView,
+    ExportView,
     ExternalIdRetireView,
     ExternalIdsView,
     FieldView,
     HistoryView,
     ImagesView,
+    ImportView,
     KindRecordsView,
     KindsView,
     ListsView,
@@ -105,6 +107,8 @@ urlpatterns = [
     path("rti-requests/<uuid:pk>/replies", RtiReplyView.as_view(), name="staff-rti-replies"),
     path("rti-requests/<uuid:pk>/close", RtiCloseView.as_view(), name="staff-rti-close"),
     path("kinds/<str:kind>/records", KindRecordsView.as_view(), name="staff-kind-records"),
+    path("kinds/<str:kind>/export", ExportView.as_view(), name="staff-kind-export"),
+    path("kinds/<str:kind>/import", ImportView.as_view(), name="staff-kind-import"),
     *[
         path(route, NamedTableView.as_view(kind=kind), name=f"staff-{route}")
         for route, kind in NAMED_TABLES.items()

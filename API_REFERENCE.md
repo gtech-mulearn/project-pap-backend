@@ -30,6 +30,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
 - **New party roles (A21, D17, D18):** a new kind `party_role`, a role inside a party such as "State Secretary", added once and shared by everyone who holds it (`POST /staff/v1/kinds/party_role/records` with `party_id`, `name.en`, `name.ml` and `level_code` = national, state, district, block or local). Its ID is `pap-partyrole:<party>#<role-slug>`, and the same role twice answers `409 exists`. Party roles are national records, like their party. A `party_position` now takes `party_role_id`, a role of the same party (another party's role answers `422 rule_broken` naming `party_role_id`); `role.en` is no longer required and is filled from the role's name. A position must name a role one way or the other. **Database:** alter `0021_party_role.sql` (new `party_role` table, new `party_position.party_role_id` column); apply it before deploying.
+- **New CSV export and import (A29):** `GET /staff/v1/kinds/{kind}/export` downloads a section's table as CSV (UTF-8 for Excel, readable columns, links as name plus ID); `POST /staff/v1/kinds/{kind}/import` adds and changes records from such a file, matching links by name only when exactly one record fits, all or nothing, with `?check=1` to preview and repeat imports adding nothing.
 - **Changed validation (A6):** **Breaking:** staff writes accept only `https://` links (the Source box included). A profile link must be on the site of its kind (`422 rule_broken` naming `url`), and the same page cannot be added twice to one person under another kind or spelling (`409 exists`).
 - **New Data collector source (A34, D34):** every write's `source` may be `{"collector": {"team", "collected_on", "method", "note"?}}` for a value collected without an official document. It is refused with `422 needs_official_document` for criminal cases, money amounts and election results. `GET /staff/v1/lists` adds the `collection_method` list. **Public API:** such a source shows `original_url` and `source_url` as null and a title such as "Collected by … on … (…)".
 - **New `GET /staff/v1/search` (A35):** the console's global search across every kind, published or not: words of any name or title in English or Malayalam, near spellings, a person's name typed any way, or a pasted ID or a source's 12-character ID. Results carry readable labels and say which field matched.
@@ -7423,6 +7424,92 @@ One row of `GET /staff/v1/sources` (test data, `values` left out):
 
 A promise row adds, for example, `"status": {"code": "in_progress", "label": "In progress", "sort": 1}` and `"progress": {"documented": 120.0, "evidence": 1, "target": 500.0, "unit": "homes"}`; an affidavit row adds `"totals_paise": {"assets": {"all": 255000000, "self": 5000000, "spouse": 250000000}, "liabilities": {"all": 12000000, "self": 12000000}}`.
 
+### `GET /staff/v1/kinds/{kind}/export`
+A section's table as a CSV file, for the "Export CSV" button. It takes the same filters as `GET /staff/v1/kinds/{kind}/records` (`q`, `withdrawn`, `unverified`, `state`, any field, `sort`) and returns every matching record, not one page. Any staff role may call it.
+
+- The file is UTF-8 with a byte order mark, so Excel shows Malayalam correctly. It downloads as `pap-{kind}-{date}.csv`.
+- Columns: `ID`, `Name shown`, `State`, `Withdrawn` (yes or no), `Values not verified`, then one column per field, headed by the field's label (as in `GET /staff/v1/kinds`). A list value shows its label ("Female"); yes/no fields show yes or no.
+- A link to another record is two columns: its readable name (`Person`) and its ID (`Person (ID)`).
+
+```http
+GET /staff/v1/kinds/person/export?q=candidate
+```
+
+```text
+ID,Name shown,State,Withdrawn,Values not verified,Name (English),Name (Malayalam),Title,Gender
+pap-person:01a29301-6a50-7e30-9309-7373623815fb,Test Candidate One,kl,no,4,Test Candidate One,ടെസ്റ്റ് ഒന്ന്,Smt.,Female
+```
+
+### `POST /staff/v1/kinds/{kind}/import`
+Add or change a section's records from a CSV file in the export's columns: the "Import CSV" button. Needs the editor role. Send `multipart/form-data`:
+
+| Field | Meaning |
+|---|---|
+| `file` | **Required.** A UTF-8 CSV file (Excel's "CSV UTF-8"), at most 2 MB and 2,000 rows. |
+| `reason` | **Required.** Stored with every change. |
+| `source` | The Source box as JSON text, as on every write (a web link, `{"id": …}` or `{"collector": …}`). Needed for rows that add a record; rows that change one may leave it out (each value then cites the source of the value it corrects). |
+
+**How rows are read:**
+- **A row with an `ID`** changes that record, only the values that differ. Fields that are part of the record's ID (such as a term's person and post) are never changed by an import.
+- **A row without an `ID`** adds a record. If the same record exists already, the row counts as unchanged, so importing the same file twice adds nothing.
+- **An empty cell changes nothing**; clear a value on the record's Edit form.
+- **Column headings** are the field labels from the export, or field keys. `Name shown`, `State`, `Withdrawn` and `Values not verified` are ignored.
+- **Links to other records:** the `… (ID)` column if filled; otherwise the name must match exactly one live record of the right kind. A name that matches none or several is a problem, never a guess.
+- **Values:** dates as `YYYY-MM-DD` or `DD-MM-YYYY`; whole numbers and paise in figures (commas allowed, words such as "35 lakh" refused); yes/no; list values as their label or code. Every value goes through the same checks as the Edit form and shows `?` until a checker verifies it.
+
+**All or nothing.** The whole file is checked first. With `?check=1` nothing is saved and the answer shows what would happen. If any row has a problem, nothing is saved and the answer is `422 import_problems`, with the same report in `error.details`.
+
+**The answer:** `kind`, `rows`, `added` (`row`, `id`), `changed` (`row`, `id`, `fields`), `unchanged` (`row`, `id`), `problems` (`row`, `column`, `message`; row 1 is the heading row) and `unknown_columns`.
+
+Request (test data). The file has two rows: row 2 gives an existing person a title, row 3 adds a new person:
+
+```http
+POST /staff/v1/kinds/person/import?check=1
+Content-Type: multipart/form-data
+
+file=people.csv
+reason=From the 2031 members list
+source={"url": "https://example.org/pap-test/list.pdf", "title": "Test list", "publisher": "Test"}
+```
+
+```text
+ID,Name (English),Title,Name (Malayalam),Gender
+pap-person:01a29301-6a50-7e30-9309-7373623815fb,Test Candidate One,Dr.,,
+,Test Csv Person,,ടെസ്റ്റ് വ്യക്തി,Female
+```
+
+Response `200` (`data` only):
+
+```json
+{
+  "added": [{"id": "pap-person:01a29301-7242-7315-92b9-537218b362ad", "row": 3}],
+  "changed": [{"fields": ["honorific"], "id": "pap-person:01a29301-6a50-7e30-9309-7373623815fb", "row": 2}],
+  "check": true,
+  "kind": "person",
+  "problems": [],
+  "rows": 2,
+  "saved": false,
+  "unchanged": [],
+  "unknown_columns": []
+}
+```
+
+A file with a problem answers `422 import_problems` and saves nothing. `details` holds the same report, with each problem by row and column, for example a new person without a Malayalam name:
+
+```json
+{
+  "code": "import_problems",
+  "message": "1 problem(s) in the file; nothing was saved.",
+  "details": {
+    "added": [], "changed": [], "kind": "person",
+    "problems": [{"column": "Name (Malayalam)", "message": "required", "row": 2}],
+    "rows": 1, "unchanged": [], "unknown_columns": []
+  }
+}
+```
+
+A cell equal to the value already shown changes nothing, whichever source the file cites, so importing the same file twice adds and changes nothing.
+
 ### `GET /staff/v1/options/{kind}`
 Drop-down choices for a field that points to another record. Withdrawn records and people merged into another are left out. Current records come first: no end date, and for elections, contests, House terms and manifestos the newest. Each option has `id`, `label`, `detail` (a second line that tells similar options apart, such as dates or an LGD code), `current` and `state`.
 
@@ -10722,6 +10809,8 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `GET` | `/staff/v1/elections` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/sources` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `POST` | `/staff/v1/kinds/{kind}/records` | editor | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/kinds/{kind}/export` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `POST` | `/staff/v1/kinds/{kind}/import` | editor | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/records/{ref}` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `PUT` | `/staff/v1/records/{ref}` | editor | [29](#29-records-find-read-add-correct-withdraw) |
 | `PATCH` | `/staff/v1/records/{ref}` | editor | [29](#29-records-find-read-add-correct-withdraw) |

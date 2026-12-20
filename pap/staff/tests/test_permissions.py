@@ -70,6 +70,8 @@ MATRIX: dict[str, dict[str, tuple[str, ...]]] = {
     "staff-rti-replies": {"POST": E},
     "staff-rti-close": {"POST": E},
     "staff-kind-records": {"GET": R, "POST": E},
+    "staff-kind-export": {"GET": R},
+    "staff-kind-import": {"POST": E},
     **{
         f"staff-{n}": {"GET": R}
         for n in ("posts", "house-terms", "office-terms", "elections", "sources")
