@@ -58,6 +58,12 @@ class Field:
     create_only: bool = False
     # Kept only in the record's identity row (a link's person), not as a claim.
     identity: bool = False
+    # Required when the record is added, but never blocks an edit of a record added before
+    # the rule (a person's Malayalam name, decision D2): clearing it is still refused.
+    required_on_create: bool = False
+    # Shown under the field in the console's forms (an example of what to type).
+    placeholder: str | None = None
+    help: str | None = None
 
     @property
     def language(self) -> str | None:
@@ -76,17 +82,25 @@ class Field:
         return codes
 
     def describe(self) -> dict[str, Any]:
+        from pap.staff import labels
+
         out: dict[str, Any] = {
             "key": self.key,
             "type": self.type,
             "label": self.label,
             "required": self.required,
+            "required_on_create": self.required or self.required_on_create,
         }
+        if self.placeholder:
+            out["placeholder"] = self.placeholder
+        if self.help:
+            out["help"] = self.help
         if self.language:
             out["language"] = self.language
         if self.type == CODE:
-            out["list"] = self.list_name
+            out["list"] = labels.list_name_of(self)
             out["codes"] = sorted(self.allowed())
+            out["options"] = labels.field_options(self)
         if self.type == REF:
             out["targets"] = list(self.targets)
             if self.literals:
@@ -144,11 +158,20 @@ class Kind:
         return next((f for f in self.fields if f.key == key), None)
 
     def describe(self) -> dict[str, Any]:
+        from pap.staff import lists
+
         return {
             "kind": self.code,
             "label": self.label,
             "fields": [f.describe() for f in self.fields],
             "can_create": self.can_create,
+            # Sources cite themselves: their forms have no Source box (A30).
+            "needs_source": not self.extra.get("cites_itself", False),
+            # The fields a table of this kind shows as columns (A19).
+            "columns": lists.columns(self),
+            "sections": [
+                {"kind": s.kind, "via": s.via, "label": s.label} for s in lists.sections_for(self)
+            ],
         }
 
     @property

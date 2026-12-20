@@ -175,10 +175,24 @@ class KindRecordsView(_StaffView):
         if found is None:
             raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
         query = str(request.query_params.get("q", "")).strip()
-        if len(query) < 2:
-            raise ApiError(400, "bad_request", "Give at least two letters in `q`.")
-        rows = self.run(request, lambda e: e.search(found, query), write=False)
-        return Response({"kind": kind, "records": rows})
+
+        def work(e: Editor) -> Any:
+            from pap.staff.lists import Lists
+
+            table = Lists(e).table(found, request.query_params)
+            # `records` keeps the earlier search answer (id, title, withdrawn) for callers
+            # written against it; `rows` is the table (A19).
+            table["records"] = (
+                e.search(found, query)
+                if query
+                else [
+                    {"id": row["id"], "title": row["label"], "withdrawn": row["withdrawn"]}
+                    for row in table["rows"]
+                ]
+            )
+            return table
+
+        return Response(self.run(request, work, write=False))
 
     def post(self, request: Request, kind: str) -> Response:
         found = r.kind_of(kind)
@@ -186,6 +200,49 @@ class KindRecordsView(_StaffView):
             raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
         result = self.run(request, lambda e: e.create(found, request.data), write=True)
         return Response(result, status=200 if result.get("check") else 201)
+
+
+class OptionsView(_StaffView):
+    """GET: drop-down choices of a kind, with readable labels (A10)."""
+
+    def get(self, request: Request, kind: str) -> Response:
+        from pap.staff.lists import Lists
+
+        found = r.kind_of(kind)
+        if found is None:
+            raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
+        return Response(
+            self.run(request, lambda e: Lists(e).options(found, request.query_params), write=False)
+        )
+
+
+class ListsView(_StaffView):
+    """GET: every pick list with its labels, and which list each field uses (A10)."""
+
+    def get(self, request: Request) -> Response:
+        from pap.staff import labels
+
+        _alias()
+        fields = {
+            kind.code: {f.key: labels.list_name_of(f) for f in kind.fields if f.type == r.CODE}
+            for kind in r.KINDS.values()
+        }
+        return Response({"lists": labels.all_lists(), "fields": fields})
+
+
+class SectionsView(_StaffView):
+    """GET: a record with the records that hang on it, section by section (A33)."""
+
+    def get(self, request: Request, ref: str) -> Response:
+        from pap.staff.lists import record_sections
+
+        return Response(
+            self.run(
+                request,
+                lambda e: record_sections(e, _ref(ref), request.query_params),
+                write=False,
+            )
+        )
 
 
 class RecordView(_StaffView):

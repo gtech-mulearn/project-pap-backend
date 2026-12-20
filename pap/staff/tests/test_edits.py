@@ -160,7 +160,7 @@ def test_record_shows_values_and_history(client: Client, loaded: None) -> None:
 def test_find_by_name(client: Client, loaded: None) -> None:
     found = client.get("/staff/v1/kinds/person/records", {"q": "candidate one"}).json()["data"]
     assert [r["title"] for r in found["records"]] == ["Test Candidate One"]
-    assert client.get("/staff/v1/kinds/person/records", {"q": "x"}).status_code == 400
+    assert client.get("/staff/v1/kinds/person/records", {"q": "x"}).status_code == 200
     assert client.get("/staff/v1/kinds/nothing/records", {"q": "xy"}).status_code == 404
 
 
