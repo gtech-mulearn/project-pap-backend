@@ -322,7 +322,12 @@ RULES: dict[str, Rule] = {
         " in ", ref(v.get("party_id")), ref(v.get("front_id"))
     ),
     "party_position": lambda v, ref, code: _join(
-        " · ", ref(v.get("person_id")), _join(", ", v.get("role.en"), ref(v.get("party_id")))
+        " · ",
+        ref(v.get("person_id")),
+        _first(ref(v.get("party_role_id")), _join(", ", v.get("role.en"), ref(v.get("party_id")))),
+    ),
+    "party_role": lambda v, ref, code: _join(
+        " · ", ref(v.get("party_id")), _first(v.get("name.en"), v.get("name.ml"))
     ),
     "constituency": _seat,
     "local_body": lambda v, ref, code: _first(v.get("name.en"), v.get("name.ml")),
@@ -509,6 +514,7 @@ RULE_REFS = {
     "person_id", "post_id", "place_id", "election_id", "seat_id", "contest_id", "body_place_id",
     "party_id", "front_id", "local_body_id", "issuer_id", "work_id", "ward_id", "candidacy_id",
     "scheme_id", "recipient_id", "borrower_local_body_id", "district_id", "assembly_seat_id",
+    "party_role_id",
 }  # fmt: skip
 
 

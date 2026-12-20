@@ -930,6 +930,64 @@ register(
     )
 )
 
+# The levels a party role may have (decision D18).
+PARTY_ROLE_LEVELS = ("national", "state", "district", "block", "local")
+
+
+def role_named(values: dict[str, Any]) -> list[tuple[str, str]]:
+    """A new party position names its role: a party role from the party's list, or at least
+    the role in English (positions from before alter 0021)."""
+    if values.get("party_role_id") or values.get("role.en"):
+        return []
+    return [("party_role_id", "choose the party role (or give the role in English)")]
+
+
+register(
+    Kind(
+        code="party_role",
+        label="Party role (a role inside a party, such as State Secretary)",
+        can_create=True,
+        title_field="name.en",
+        parents_query="SELECT party_id FROM party_role WHERE id = %s",
+        extra={"state": "in"},  # a role belongs to its party, which is national
+        fields=(
+            Field(
+                "party_id",
+                REF,
+                "Party",
+                required=True,
+                targets=("party",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "name.en",
+                TEXT,
+                "Role (English)",
+                required=True,
+                placeholder="State Secretary",
+                help="The role as the party names it, without the party's name.",
+            ),
+            Field(
+                "name.ml",
+                TEXT,
+                "Role (Malayalam)",
+                placeholder="സംസ്ഥാന സെക്രട്ടറി",
+                help="In Malayalam script.",
+            ),
+            Field(
+                "level_code",
+                CODE,
+                "Level",
+                codes=PARTY_ROLE_LEVELS,
+                placeholder="Choose the level",
+                help="National, state, district, block or local (mandalam or ward).",
+            ),
+        ),
+    )
+)
+
+
 register(
     Kind(
         code="party_position",
@@ -968,14 +1026,26 @@ register(
                 create_only=True,
                 identity=True,
             ),
+            # The party role held (alter 0021): picked from the party's roles. Positions from
+            # before it name the role only as text.
+            Field(
+                "party_role_id",
+                REF,
+                "Party role",
+                targets=("party_role",),
+                create_only=True,
+                identity=True,
+                placeholder="Search the party's roles",
+            ),
             # The role and its start year make the key inside the ID; the role may still be
-            # corrected later (the ID keeps the first spelling).
-            Field("role.en", TEXT, "Role (English)", required=True),
+            # corrected later (the ID keeps the first spelling). Filled from the party role
+            # when one is chosen.
+            Field("role.en", TEXT, "Role (English)"),
             Field("role.ml", TEXT, "Role (Malayalam)"),
             Field("start_on", DATE, "From"),
             Field("end_on", DATE, "Until"),
         ),
-        rules=(end_not_before_start("start_on", "end_on"),),
+        rules=(end_not_before_start("start_on", "end_on"), role_named),
     )
 )
 

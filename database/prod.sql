@@ -2170,7 +2170,8 @@ CREATE TABLE public.party_position (
     state_code text NOT NULL,
     party_id uuid NOT NULL,
     person_id uuid NOT NULL,
-    position_key text NOT NULL
+    position_key text NOT NULL,
+    party_role_id uuid
 );
 
 --
@@ -2178,6 +2179,28 @@ CREATE TABLE public.party_position (
 --
 
 COMMENT ON TABLE public.party_position IS 'Documented role inside a party. Never a government office.';
+
+--
+-- Name: party_role; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.party_role (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    state_code text NOT NULL,
+    party_id uuid NOT NULL,
+    role_key text NOT NULL,
+    CONSTRAINT party_role_key_check CHECK ((role_key ~ '^[a-z0-9][a-z0-9-]*$'::text))
+);
+
+--
+-- Name: TABLE party_role; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.party_role IS 'A role inside a party (KPCC President, State Secretary), shared by everyone who holds it. Names and level are claims.';
 
 --
 -- Name: person; Type: TABLE; Schema: public; Owner: -
@@ -4009,6 +4032,20 @@ ALTER TABLE ONLY public.party_position
     ADD CONSTRAINT party_position_pkey PRIMARY KEY (id);
 
 --
+-- Name: party_role party_role_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_role
+    ADD CONSTRAINT party_role_key UNIQUE (state_code, party_id, role_key);
+
+--
+-- Name: party_role party_role_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_role
+    ADD CONSTRAINT party_role_pkey PRIMARY KEY (id);
+
+--
 -- Name: person_current person_current_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5008,10 +5045,22 @@ CREATE INDEX party_current_public_id_idx ON ONLY public.party_current USING btre
 CREATE INDEX party_current_symbol_image_id_idx ON ONLY public.party_current USING btree (symbol_image_id);
 
 --
+-- Name: party_position_party_role_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX party_position_party_role_id_idx ON public.party_position USING btree (party_role_id);
+
+--
 -- Name: party_position_person_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX party_position_person_id_idx ON public.party_position USING btree (person_id);
+
+--
+-- Name: party_role_party_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX party_role_party_id_idx ON public.party_role USING btree (party_id);
 
 --
 -- Name: person_current_photo_source_id_idx; Type: INDEX; Schema: public; Owner: -
@@ -6181,13 +6230,31 @@ CREATE TRIGGER party_position_audit BEFORE UPDATE ON public.party_position FOR E
 -- Name: party_position party_position_entity_types; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER party_position_entity_types BEFORE INSERT OR UPDATE ON public.party_position FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('party_id', 'party', 'person_id', 'person');
+CREATE TRIGGER party_position_entity_types BEFORE INSERT OR UPDATE ON public.party_position FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('party_id', 'party', 'person_id', 'person', 'party_role_id', 'party_role');
 
 --
 -- Name: party_position party_position_own_entity; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER party_position_own_entity BEFORE INSERT OR UPDATE ON public.party_position FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('party_position', 'state_code');
+
+--
+-- Name: party_role party_role_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER party_role_audit BEFORE UPDATE ON public.party_role FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
+-- Name: party_role party_role_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER party_role_entity_types BEFORE INSERT OR UPDATE ON public.party_role FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('party_id', 'party');
+
+--
+-- Name: party_role party_role_own_entity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER party_role_own_entity BEFORE INSERT OR UPDATE ON public.party_role FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('party_role', 'state_code');
 
 --
 -- Name: person person_audit; Type: TRIGGER; Schema: public; Owner: -
@@ -8737,6 +8804,13 @@ ALTER TABLE ONLY public.party_position
     ADD CONSTRAINT party_position_party_id_fkey FOREIGN KEY (party_id) REFERENCES public.entity(id);
 
 --
+-- Name: party_position party_position_party_role_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_position
+    ADD CONSTRAINT party_position_party_role_id_fkey FOREIGN KEY (party_role_id) REFERENCES public.entity(id);
+
+--
 -- Name: party_position party_position_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -8756,6 +8830,41 @@ ALTER TABLE ONLY public.party_position
 
 ALTER TABLE ONLY public.party_position
     ADD CONSTRAINT party_position_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: party_role party_role_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_role
+    ADD CONSTRAINT party_role_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: party_role party_role_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_role
+    ADD CONSTRAINT party_role_id_fkey FOREIGN KEY (id) REFERENCES public.entity(id);
+
+--
+-- Name: party_role party_role_party_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_role
+    ADD CONSTRAINT party_role_party_id_fkey FOREIGN KEY (party_id) REFERENCES public.entity(id);
+
+--
+-- Name: party_role party_role_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_role
+    ADD CONSTRAINT party_role_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: party_role party_role_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_role
+    ADD CONSTRAINT party_role_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
 
 --
 -- Name: party party_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -10393,3 +10502,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0017', 'pag
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0018', 'staff_email_hash', '8203b7b17e59b999fe0b3606df8d6d3ee0665d051f6a6e774381fad6ebf7df25');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0019', 'external_id_retire', '0789b1cb79149af5a4851c6ba2c1c31596c36b0a8c58e59c8a50b9cf9e7391bd');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0020', 'staff_sign_in', '22f907615094b3debb48ec0f6b3780f5dad9f295566d44b91bb46df17a8957c4');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0021', 'party_role', '61ff491244a50ce484b0213bca64f9c33b1ee47531a9ba923dd02b9d94df754e');

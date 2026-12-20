@@ -29,6 +29,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
+- **New party roles (A21, D17, D18):** a new kind `party_role`, a role inside a party such as "State Secretary", added once and shared by everyone who holds it (`POST /staff/v1/kinds/party_role/records` with `party_id`, `name.en`, `name.ml` and `level_code` = national, state, district, block or local). Its ID is `pap-partyrole:<party>#<role-slug>`, and the same role twice answers `409 exists`. Party roles are national records, like their party. A `party_position` now takes `party_role_id`, a role of the same party (another party's role answers `422 rule_broken` naming `party_role_id`); `role.en` is no longer required and is filled from the role's name. A position must name a role one way or the other. **Database:** alter `0021_party_role.sql` (new `party_role` table, new `party_position.party_role_id` column); apply it before deploying.
 - **Changed validation (A6):** **Breaking:** staff writes accept only `https://` links (the Source box included). A profile link must be on the site of its kind (`422 rule_broken` naming `url`), and the same page cannot be added twice to one person under another kind or spelling (`409 exists`).
 - **New Data collector source (A34, D34):** every write's `source` may be `{"collector": {"team", "collected_on", "method", "note"?}}` for a value collected without an official document. It is refused with `422 needs_official_document` for criminal cases, money amounts and election results. `GET /staff/v1/lists` adds the `collection_method` list. **Public API:** such a source shows `original_url` and `source_url` as null and a title such as "Collected by … on … (…)".
 - **New `GET /staff/v1/search` (A35):** the console's global search across every kind, published or not: words of any name or title in English or Malayalam, near spellings, a person's name typed any way, or a pasted ID or a source's 12-character ID. Results carry readable labels and say which field matched.
@@ -10922,10 +10923,37 @@ Can be added here: yes.
 |---|---|---|:-:|:-:|---|
 | `party_id` | Party | `ref` | yes | yes | → `party` |
 | `person_id` | Person | `ref` | yes | yes | → `person` |
-| `role.en` | Role (English) | `text` | yes |  |  |
+| `party_role_id` | Party role | `ref` |  | yes | → `party_role` |
+| `role.en` | Role (English) | `text` |  |  |  |
 | `role.ml` | Role (Malayalam) | `text` |  |  |  |
 | `start_on` | From | `date` |  |  |  |
 | `end_on` | Until | `date` |  |  |  |
+
+A new position must give `party_role_id` or `role.en`. With `party_role_id`, the role must belong to the same party, and `role.en` is filled from the role's name when it is not given.
+
+### `party_role`: Party role (a role inside a party, such as State Secretary)
+
+Can be added here: yes. National, like its party (added 20 December 2026, alter 0021).
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `party_id` | Party | `ref` | yes | yes | → `party` |
+| `name.en` | Role (English) | `text` | yes |  |  |
+| `name.ml` | Role (Malayalam) | `text` |  |  |  |
+| `level_code` | Level | `code` |  |  | `block`, `district`, `local`, `national`, `state` |
+
+Example from the test suite (test data):
+
+```json
+POST /staff/v1/kinds/party_role/records
+{"values": {"party_id": "pap-party:in/tpa", "name.en": "State Secretary",
+            "name.ml": "സംസ്ഥാന സെക്രട്ടറി", "level_code": "state"},
+ "reason": "…", "source": {"url": "https://example.org/eci/parties-2031", "title": "…", "publisher": "…"}}
+
+201 → "data": {"id": "pap-partyrole:pap-party:in/tpa#state-secretary", "created": true, …}
+```
+
+In tables and drop-downs a role reads as "Test Party Alpha (TPA) · State Secretary".
 
 ### `constituency`: Constituency (seat)
 

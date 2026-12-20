@@ -83,6 +83,7 @@ PREFIX_FRONT_MEMBERSHIP = "pap-frontmember:"
 # Added 17 Dec 2026 for records the staff console adds (no loader mints them yet).
 PREFIX_PIN_WARD = "pap-pinward:"
 PREFIX_PARTY_POSITION = "pap-partyposition:"
+PREFIX_PARTY_ROLE = "pap-partyrole:"  # 20 Dec 2026, alter 0021
 PREFIX_COUNCIL_MEETING = "pap-councilmeeting:"
 PREFIX_COUNCIL_DECISION = "pap-councildecision:"
 PREFIX_BOUNDARY = "pap-boundary:"

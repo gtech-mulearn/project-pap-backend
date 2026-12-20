@@ -33,6 +33,7 @@ from pap.shared.constants import (
     PREFIX_OVERLAP,
     PREFIX_PARTY,
     PREFIX_PARTY_POSITION,
+    PREFIX_PARTY_ROLE,
     PREFIX_PERSON,
     PREFIX_PERSON_LINK,
     PREFIX_PIN_WARD,
@@ -232,6 +233,11 @@ def government_claim(subject_public_id: str, statement_key: str) -> str:
 
 def pin_ward(ward_public_id: str, pin_code: str) -> str:
     return f"{PREFIX_PIN_WARD}{ward_public_id}#{pin_code}"
+
+
+def party_role(party_public_id: str, role_key: str) -> str:
+    """pap-partyrole:pap-party:in/cpim#state-secretary"""
+    return f"{PREFIX_PARTY_ROLE}{party_public_id}#{role_key}"
 
 
 def party_position(party_public_id: str, person_public_id: str, position_key: str) -> str:

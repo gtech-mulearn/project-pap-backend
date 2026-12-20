@@ -1114,12 +1114,50 @@ def office_term(
     return Record(entity_id, public_id, kind, post_ref[3], scope=UUID(str(place_id)))
 
 
+def party_role(
+    editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
+) -> Record:
+    """A role inside a party (ID = party + the role's English name), shared by everyone who
+    holds it (alter 0021). National, like the party it belongs to."""
+    party = editor.find_any(values["party_id"])
+    key = text.slugify(values["name.en"])[:60]
+    if not key or key == "item":
+        raise _broken("name.en", "the role needs letters or digits in English", "party role")
+    public_id = ids.party_role(party[1], key)
+    _taken(editor, public_id, "party role")
+    entity_id = editor.ledger.entity(public_id, "party_role", state)
+    editor.ledger.identity(
+        "party_role",
+        entity_id,
+        {"state_code": state, "party_id": party[0], "role_key": key},
+    )
+    return Record(entity_id, public_id, kind, state)
+
+
 def party_position(
     editor: Editor, kind: r.Kind, values: dict[str, Any], state: str, force_new: bool
 ) -> Record:
     """A documented role inside a party (ID = party + person + role and start year). Filed
-    under the person's state: a party is national, the role is held somewhere."""
+    under the person's state: a party is national, the role is held somewhere. A party role
+    picked from the party's list (alter 0021) must be a role of the same party, and gives
+    the role's name when none was typed."""
     party, person = editor.find_any(values["party_id"]), editor.find_any(values["person_id"])
+    held = None
+    if values.get("party_role_id"):
+        held = editor.find_any(values["party_role_id"])
+        owner = editor.ledger.fetch_required(
+            "SELECT party_id FROM party_role WHERE id = %s", (held[0],)
+        )[0]
+        if UUID(str(owner)) != party[0]:
+            raise _broken("party_role_id", "this role belongs to another party", "position")
+        if not values.get("role.en"):
+            name = editor.ledger.fetchone(
+                "SELECT c.value #>> '{}' FROM claim c WHERE c.entity_id = %s "
+                "AND c.field_key = 'name.en' ORDER BY c.valid_from DESC, c.chain_seq DESC "
+                "LIMIT 1",
+                (held[0],),
+            )
+            values["role.en"] = name[0] if name else held[1].rsplit("#", 1)[-1]
     role = text.slugify(values["role.en"])[:60]
     if not role:
         raise _broken("role.en", "the role needs letters or digits in English", "position")
@@ -1136,6 +1174,7 @@ def party_position(
             "party_id": party[0],
             "person_id": person[0],
             "position_key": key,
+            **({"party_role_id": held[0]} if held else {}),
         },
     )
     return Record(entity_id, public_id, kind, person[3])
@@ -1418,6 +1457,7 @@ CREATORS: dict[str, Creator] = {
     "pin_code_ward": pin_code_ward,
     "person": person,
     "person_link": person_link,
+    "party_role": party_role,
     "party": _party_like,
     "front": _party_like,
     "front_membership": front_membership,
