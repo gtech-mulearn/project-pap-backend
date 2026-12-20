@@ -185,6 +185,8 @@ class SourceDef:
     document_on: date | None = None
     official_reference: str | None = None
     source_kind_code: str = SOURCE_KIND_OFFICIAL_DOCUMENT
+    title_ml: str | None = None  # the title in Malayalam, where the form gave one
+    page_count: int | None = None
     # False for a "link only" source: we may cite it but not republish what it says.
     publishable: bool = True
     acquired_via_code: str = "link_cited"

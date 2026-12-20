@@ -139,6 +139,11 @@ STAFF_ALLOWED_ORIGINS = env_list("PAP_STAFF_ALLOWED_ORIGINS", ",".join(UPLOAD_AL
 # source documents, never listed or served. Empty means that upload answers 503.
 MEDIA_DIR = env("PAP_MEDIA_DIR", "")
 ARCHIVE_DIR = env("PAP_ARCHIVE_DIR", "")
+# Largest source document staff may upload, in MB (owner decision, 20 Dec 2026: 10 MB, or
+# lower). Kept on the server's disk in ARCHIVE_DIR until object storage replaces storage.py.
+MAX_DOCUMENT_MB = int(env("PAP_MAX_DOCUMENT_MB", "10"))
+if not 1 <= MAX_DOCUMENT_MB <= 10:
+    raise ImproperlyConfigured("PAP_MAX_DOCUMENT_MB is a whole number from 1 to 10")
 
 # ------------------------------------------------------------------ staff sign-in
 # Staff sign in with a password and get short-lived JSON Web Tokens (pap/accounts/). No

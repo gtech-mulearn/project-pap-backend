@@ -422,7 +422,9 @@ def test_an_office_term_sits_in_the_house_of_its_post(client: Client, loaded: No
 
 @override_settings(**ON)
 def test_a_party_position_holds_its_person(client: Client, loaded: None) -> None:
-    person = add(client, "person", {"name.en": "Test Party Secretary"}).json()["data"]["id"]
+    person = add(
+        client, "person", {"name.en": "Test Party Secretary", "name.ml": "ടെസ്റ്റ് സെക്രട്ടറി"}
+    ).json()["data"]["id"]
     party = party_tpa()
     values = {
         "party_id": party,
@@ -448,7 +450,10 @@ def test_a_party_position_holds_its_person(client: Client, loaded: None) -> None
     )
     assert corrected.status_code == 200
     assert send(client, "delete", url(position), {"reason": REASON}).status_code == 200
-    assert send(client, "delete", url(person), {"reason": REASON}).status_code == 200
+    gone = send(
+        client, "delete", url(person), {"reason": REASON, "accept_warnings": ["hides_public_page"]}
+    )
+    assert gone.status_code == 200
     # Restored only while its person is live.
     back = send(client, "post", f"{url(position)}/restore", {"reason": REASON})
     assert back.status_code == 409

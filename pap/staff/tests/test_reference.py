@@ -196,3 +196,73 @@ def test_the_coverage_register(client: Client, loaded: None) -> None:
         response = send(client, "put", "/staff/v1/coverage", wrong)
         assert response.status_code in (400, 404), wrong
     assert client.get("/staff/v1/coverage").status_code == 400
+
+
+@override_settings(**ON)
+def test_the_coverage_grid_periods_and_bulk_set(client: Client, loaded: None) -> None:
+    # The collection loader's old key reads as "current" until a staff set moves it.
+    one(
+        "INSERT INTO coverage_entry (place_id, dataset_code, coverage_key, coverage_state_code, "
+        "last_checked_at) SELECT id, 'wards', 'collection', 'partial', now() FROM entity "
+        "WHERE public_id = %s RETURNING id",
+        pages.BODY,
+    )
+    grid = client.get(
+        "/staff/v1/coverage/grid", {"within": pages.BODY, "dataset": "wards", "page_size": "200"}
+    ).json()["data"]
+    assert grid["period"] == {"code": "current", "label": "Current"}
+    assert grid["datasets"] == [{"code": "wards", "label": grid["datasets"][0]["label"]}]
+    ward = next(p for p in grid["places"] if p["id"] == pages.WARD3)
+    cell = ward["cells"]["wards"]
+    assert cell["state"]["label"] == "Partly available" and cell["inherited"] is True
+    assert cell["inherited_from"]["id"] == pages.BODY  # from the local body above it
+    body_row = client.get("/staff/v1/coverage/grid", {"q": pages.BODY}).json()["data"]["places"]
+    assert body_row[0]["cells"]["wards"]["holds"]["count"] >= 1  # wards PAP holds, counted
+
+    # One state for the body and every ward inside it, previewed first.
+    body = {
+        "place_id": pages.BODY,
+        "include_inside": True,
+        "dataset_code": "ward_members_and_local_body_heads",
+        "state": "not_added_yet",
+        "period": "2025-30",
+        "reason": REASON,
+    }
+    preview = client.put("/staff/v1/coverage?check=1", body, content_type="application/json")
+    assert preview.status_code == 200, preview.json()
+    shown = preview.json()["data"]
+    assert len(shown["changes"]) >= 2 and shown["changes"][0]["after"]["label"] == "Not added yet"
+    assert any(w["code"] == "many_places" for w in shown["warnings"])
+    assert one("SELECT count(*) FROM coverage_entry WHERE coverage_key = '2025-30'") == (
+        0,
+    )  # a preview saves nothing
+    saved = send(client, "put", "/staff/v1/coverage", body)
+    assert saved.status_code == 200
+    assert one("SELECT count(*) FROM coverage_entry WHERE coverage_key = '2025-30'")[0] >= 2
+
+    place = client.get("/staff/v1/coverage", {"place": pages.WARD3, "period": "2025-30"}).json()[
+        "data"
+    ]
+    members = next(
+        d for d in place["datasets"] if d["dataset"]["code"] == "ward_members_and_local_body_heads"
+    )
+    assert members["entries"][0]["period"] == {"code": "2025-30", "label": "2025-30"}
+    assert members["entries"][0]["state"]["code"] == "not_added_yet"
+    periods = client.get("/staff/v1/coverage/grid", {"q": pages.BODY}).json()["data"]["periods"]
+    assert [p["code"] for p in periods][:2] == ["current", "2025-30"]
+
+    # Setting "current" moves the old loader's row instead of keeping two current rows.
+    moved = send(
+        client,
+        "put",
+        "/staff/v1/coverage",
+        {"place_id": pages.BODY, "dataset_code": "wards", "state": "available", "reason": REASON},
+    )
+    assert moved.json()["data"]["changes"][0]["before"]["code"] == "partial"
+    keys = one(
+        "SELECT string_agg(coverage_key, ',') FROM coverage_entry c JOIN entity e ON "
+        "e.id = c.place_id WHERE e.public_id = %s AND c.dataset_code = 'wards'",
+        pages.BODY,
+    )
+    assert keys == ("current",)
+    assert send(client, "put", "/staff/v1/coverage", {**body, "period": "soon"}).status_code == 400

@@ -270,15 +270,15 @@ class Ledger:
         self.cursor.execute(
             "INSERT INTO source_record (id, state_code, link_key, record_type_code, title, "
             "issuer_name, official_reference, document_on, original_url, licence_code, "
-            "publishable, collected_at, acquired_via_code, internal_note) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now(), %s, %s) "
+            "publishable, collected_at, acquired_via_code, internal_note, page_count) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now(), %s, %s, %s) "
             "ON CONFLICT (id, state_code) DO NOTHING",
             (
                 entity_id,
                 state_code,
                 link_key,
                 definition.record_type_code,
-                _canonical({"en": definition.title}),
+                _canonical(_title(definition)),
                 _canonical({"en": definition.publisher}),
                 definition.official_reference,
                 definition.document_on,
@@ -287,6 +287,7 @@ class Ledger:
                 definition.publishable,
                 definition.acquired_via_code,
                 definition.note,
+                definition.page_count,
             ),
         )
         # A source recorded earlier keeps its first record, but the stricter licence flag
@@ -318,11 +319,14 @@ class Ledger:
             {
                 "hash12": hash12,
                 "record_type_code": definition.record_type_code,
-                "title": {"en": definition.title},
+                "title": _title(definition),
                 "issuer_name": {"en": definition.publisher},
+                "page_count": definition.page_count,
                 "official_reference": definition.official_reference,
                 "document_on": definition.document_on,
-                "original_url": definition.url,
+                # Only a real web link is shown; a collected source names its batch with a
+                # urn: (decision D34), which is no link to open.
+                "original_url": definition.url if definition.url.startswith("http") else None,
                 "licence_code": definition.licence_code,
                 "language_tags": [],
                 "is_archived": False,
@@ -663,3 +667,11 @@ class Ledger:
                 *values.values(),
             ),
         )
+
+
+def _title(definition: SourceDef) -> dict[str, str]:
+    """The title map of a source: English, plus Malayalam where it was given."""
+    title = {"en": definition.title}
+    if definition.title_ml:
+        title["ml"] = definition.title_ml
+    return title

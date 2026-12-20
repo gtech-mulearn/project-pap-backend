@@ -5,21 +5,36 @@ from django.urls import include, path
 from pap.accounts.admin_views import UsersView
 from pap.staff.records import (
     BoundariesView,
+    BulkVerifyView,
+    CitedByView,
+    ContestsAllSeatsView,
+    ContextAddView,
+    CoverageGridView,
     CoverageView,
+    DocumentFileView,
     DocumentsView,
+    ExportView,
     ExternalIdRetireView,
     ExternalIdsView,
     FieldView,
+    HistoryView,
     ImagesView,
+    ImportView,
     KindRecordsView,
     KindsView,
+    ListsView,
     LocalBodyTypesView,
     LocalBodyTypeView,
     MergeQueueResolveView,
     MergeQueueView,
     MergeReverseView,
     MergesView,
+    NamedTableView,
     ObservationSourcesView,
+    OptionsView,
+    OverviewView,
+    PeopleView,
+    PersonView,
     RecordView,
     ReportActionView,
     ReportsView,
@@ -29,14 +44,26 @@ from pap.staff.records import (
     RtiReplyView,
     RtiRequestsView,
     RtiRequestView,
+    SearchView,
+    SectionsView,
     TopicLabelsView,
     TopicLabelView,
     TopicsView,
     TopicView,
     UnverifiedView,
     VerifyView,
+    WardsRangeView,
 )
 from pap.staff.uploads import CollectionCheckView, CollectionUploadView
+
+# Tables of a kind under readable paths (notes A3, A11, A14, A15, A16).
+NAMED_TABLES = {
+    "posts": "post",
+    "house-terms": "legislature_term",
+    "office-terms": "office_term",
+    "elections": "election",
+    "sources": "source_record",
+}
 
 urlpatterns = [
     path("auth/", include("pap.accounts.urls")),
@@ -60,6 +87,7 @@ urlpatterns = [
     path("local-body-types", LocalBodyTypesView.as_view(), name="staff-local-body-types"),
     path("local-body-types/<str:code>", LocalBodyTypeView.as_view(), name="staff-local-body-type"),
     path("coverage", CoverageView.as_view(), name="staff-coverage"),
+    path("coverage/grid", CoverageGridView.as_view(), name="staff-coverage-grid"),
     path("reports", ReportsView.as_view(), name="staff-reports"),
     path("reports/<str:reference>", ReportView.as_view(), name="staff-report"),
     path(
@@ -68,7 +96,9 @@ urlpatterns = [
         name="staff-report-action",
     ),
     path("documents", DocumentsView.as_view(), name="staff-documents"),
+    path("documents/<str:ref>/file", DocumentFileView.as_view(), name="staff-document-file"),
     path("unverified", UnverifiedView.as_view(), name="staff-unverified"),
+    path("verify", BulkVerifyView.as_view(), name="staff-verify"),
     path("merge-queue", MergeQueueView.as_view(), name="staff-merge-queue"),
     path(
         "merge-queue/<uuid:pk>/resolve",
@@ -82,9 +112,31 @@ urlpatterns = [
     path("rti-requests/<uuid:pk>/replies", RtiReplyView.as_view(), name="staff-rti-replies"),
     path("rti-requests/<uuid:pk>/close", RtiCloseView.as_view(), name="staff-rti-close"),
     path("kinds/<str:kind>/records", KindRecordsView.as_view(), name="staff-kind-records"),
+    path("kinds/<str:kind>/export", ExportView.as_view(), name="staff-kind-export"),
+    path("kinds/<str:kind>/import", ImportView.as_view(), name="staff-kind-import"),
+    *[
+        path(route, NamedTableView.as_view(kind=kind), name=f"staff-{route}")
+        for route, kind in NAMED_TABLES.items()
+    ],
+    path("options/<str:kind>", OptionsView.as_view(), name="staff-options"),
+    path("lists", ListsView.as_view(), name="staff-lists"),
+    path("overview", OverviewView.as_view(), name="staff-overview"),
+    path("search", SearchView.as_view(), name="staff-search"),
+    path("people", PeopleView.as_view(), name="staff-people"),
+    path("people/<path:ref>", PersonView.as_view(), name="staff-person"),
     # Record IDs hold "/" (and an encoded "#"), so they are matched as paths; the longer
     # routes come first.
+    path("records/<path:ref>/add/<str:kind>", ContextAddView.as_view(), name="staff-record-add"),
+    path(
+        "records/<path:ref>/contests/all-seats",
+        ContestsAllSeatsView.as_view(),
+        name="staff-record-contests-all-seats",
+    ),
+    path("records/<path:ref>/wards/range", WardsRangeView.as_view(), name="staff-record-wards"),
     path("records/<path:ref>/restore", RestoreView.as_view(), name="staff-record-restore"),
+    path("records/<path:ref>/sections", SectionsView.as_view(), name="staff-record-sections"),
+    path("records/<path:ref>/history", HistoryView.as_view(), name="staff-record-history"),
+    path("records/<path:ref>/cited-by", CitedByView.as_view(), name="staff-record-cited-by"),
     path("records/<path:ref>/verify", VerifyView.as_view(), name="staff-record-verify"),
     path("records/<path:ref>/images", ImagesView.as_view(), name="staff-record-images"),
     path("records/<path:ref>/boundaries", BoundariesView.as_view(), name="staff-record-boundaries"),
