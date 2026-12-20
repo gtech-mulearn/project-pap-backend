@@ -272,6 +272,17 @@ class HistoryView(_StaffView):
         )
 
 
+class CitedByView(_StaffView):
+    """GET: every record and field that cites a source (N45, A30)."""
+
+    def get(self, request: Request, ref: str) -> Response:
+        from pap.staff.cited import cited_by
+
+        return Response(
+            self.run(request, lambda e: cited_by(e, _ref(ref), request.query_params), write=False)
+        )
+
+
 class PeopleView(_StaffView):
     """GET: every person with completeness and verification (A1, A4, A8, A9)."""
 

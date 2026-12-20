@@ -136,6 +136,32 @@ def parse_request(body: Any, allowed: set[str] = BODY_KEYS) -> Request:
     return Request({"en": reason}, source, valid_from, dict(expected), frozenset(machine))
 
 
+def source_extras(given: dict[str, Any]) -> dict[str, Any]:
+    """The optional details of a new source from the Source box (note N46): the title in
+    Malayalam (in Malayalam script), the official number and the number of pages."""
+    out: dict[str, Any] = {"title_ml": None, "official_reference": None, "page_count": None}
+    for key, spec in (
+        ("title_ml", r.Field("title.ml", r.TEXT, "Title (Malayalam)")),
+        ("official_reference", r.Field("official_reference", r.PLAIN, "Official number")),
+    ):
+        raw = given.get(key)
+        if raw in (None, ""):
+            continue
+        checked, problem = checks.check(spec, raw)
+        if problem:
+            raise bad(f"`source.{key}` {problem}")
+        out[key] = str(checked)
+    raw = given.get("page_count")
+    if raw not in (None, ""):
+        if isinstance(raw, str) and raw.strip().isdigit():
+            raw = int(raw.strip())  # form fields arrive as text
+        checked, problem = checks.check(r.Field("page_count", r.WHOLE, "Pages"), raw)
+        if problem or not 1 <= int(checked) <= 100_000:
+            raise bad("`source.page_count` is the number of pages, a whole number from 1")
+        out["page_count"] = int(checked)
+    return out
+
+
 class Editor:
     """Edits within one transaction, recorded as the acting staff account.
 
@@ -1061,8 +1087,8 @@ class Editor:
         if not isinstance(url, str) or not isinstance(title, str) or not given.get("publisher"):
             raise bad(
                 '`source` is either {"id": <source ID>} or a web link with `url`, `title` '
-                "and `publisher` (optional: `document_on`, `record_type`, `kind`, "
-                "`link_only`, `page`)"
+                "and `publisher` (optional: `title_ml`, `official_reference`, `document_on`, "
+                "`record_type`, `page_count`, `kind`, `link_only`, `page`)"
             )
         link, problem = checks.check(r.Field("url", r.URL, "Link"), url)
         if problem:
@@ -1084,6 +1110,7 @@ class Editor:
         for name in ("title", "publisher"):
             if problem := text.personal_data_error(given[name]):
                 raise bad(f"`source.{name}` {problem}")
+        extra = source_extras(given)
         return self.ledger.source(
             SourceDef(
                 key="staff",
@@ -1092,6 +1119,9 @@ class Editor:
                 url=link,
                 record_type_code=record_type,
                 document_on=document_on,
+                title_ml=extra["title_ml"],
+                official_reference=extra["official_reference"],
+                page_count=extra["page_count"],
                 source_kind_code=kind,
                 publishable=not bool(given.get("link_only")),
             ),

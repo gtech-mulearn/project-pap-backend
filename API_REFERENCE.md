@@ -29,6 +29,8 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
+- **New `GET /staff/v1/records/{id}/cited-by` (A30):** every record and field that cites a source, with readable labels and counts by kind. The source can be named by its 12-character ID.
+- **Changed, the Source box on every write (A30, N46):** a new web-link source also takes `title_ml` (in Malayalam script), `official_reference` and `page_count`, checked like the source form; a wrong one answers `400` naming the field.
 - **New worked-out columns and named tables (A3, A11, A14, A15, A16, A20, A22 to A25):** the kind tables add columns worked out when asked: the current holder of a post, members entered in a House term, whether an election is upcoming, polled or counted, a party's current front and a front's parties, counts for places, the status and progress of promises and the status and money of works (from the rules engine), affidavit totals, and where a source is cited. Elections, sources, office terms, money events and council meetings now list in a more useful default order. New read-only paths: `GET /staff/v1/posts`, `/house-terms`, `/office-terms`, `/elections` and `/sources`. A `q` search also looks in the worked-out columns.
 - **New `GET /staff/v1/people` and `GET /staff/v1/people/{id}` (A1, A4, A5, A7, A8, A9, A17):** the Person page table, with every person, published or not, the completeness bar (7 items), the verification bar for the person and their records, and filters for a missing Malayalam name, completeness, published and values waiting for a checker. The detail answer adds every section, affidavits, official IDs, merges and the list of values still showing `?`.
 - **New `GET /staff/v1/records/{id}/history` (A37):** the change history of any record and the records attached to it: added, changed, cleared, withdrawn, restored, verified and merged. Values are shown with readable labels, and whoever made the change by role, never by name.
@@ -6989,7 +6991,7 @@ Every write (`POST`, `PUT`, `PATCH`, `DELETE`) takes a JSON body like this:
 |---|---|
 | `reason` | **Required on every write**, up to 1,000 characters. Stored with the change. |
 | `values` | Field key → new value (`PATCH`, `PUT`, `POST`). Field keys and value types are in [Appendix B](#appendix-b-record-kinds-and-their-fields). |
-| `source` | Where the value comes from: an existing source `{"id": "<hash12, public ID or UUID>"}`, or a web link `{"url", "title", "publisher"}` with optional `document_on`, `record_type`, `kind` and `link_only`. Optional on a correction (it then cites the source of the value it corrects). **Required when adding a record.** |
+| `source` | Where the value comes from: an existing source `{"id": "<hash12, public ID or UUID>"}`, or a web link `{"url", "title", "publisher"}` with optional `title_ml` (the title in Malayalam script), `official_reference` (the official number, such as a G.O. number), `document_on`, `record_type`, `page_count` (a whole number from 1), `kind` and `link_only`. A wrong optional detail answers `400` naming it (for example `` `source.title_ml` ``). Optional on a correction (it then cites the source of the value it corrects). **Required when adding a record.** |
 | `expected` | Field → the `claim_id` the person saw. If the field changed since, the answer is `409 changed_meanwhile` and nothing is saved. Always send it from edit forms. |
 | `valid_from` | The date the value took effect, when known. Left out, a correction keeps the date of the value it corrects. |
 | `machine_translated` | A list of text fields holding unreviewed machine translation. |
@@ -7947,6 +7949,90 @@ Cache-Control: no-store
   },
   "schema_version": "1.0.0",
   "status": 200
+}
+```
+
+### `GET /staff/v1/records/{id}/cited-by`
+Every record and field that cites a source: the "Cited by" part of a source's Edit form. `{id}` is the source's public ID, entity UUID or 12-character ID. Any staff role may call it. Any other kind of record answers `400`.
+
+| Query | Meaning |
+|---|---|
+| `kind` | Only records of this kind, such as `person` or `office_term`. |
+| `page`, `page_size` | Page from 1; 1 to 200 rows a page, default 50. |
+
+**The answer:**
+- `source`: `id` and `label` of the source.
+- `total`, `page`, `page_size`, `pages`.
+- `by_kind`: how many records of each kind cite it (`kind`, `label`, `records`), for filter chips.
+- `rows`, newest citation first, one per record:
+  - `id`, `kind`, `kind_label`, `label` (a readable name, never an ID)
+  - `fields`: the fields whose values cite this source (`key`, `label`)
+  - `claims`: how many values, old ones included, cite it
+  - `latest`: when it was last cited
+
+Request (test data):
+
+```http
+GET /staff/v1/records/b5dc79124708/cited-by?page_size=1
+```
+
+Response `200` (`data` only; `by_kind` cut to its first 3 entries):
+
+```json
+{
+  "by_kind": [
+    {
+      "kind": "candidacy",
+      "label": "Candidacy",
+      "records": 2
+    },
+    {
+      "kind": "constituency",
+      "label": "Constituency (seat)",
+      "records": 2
+    },
+    {
+      "kind": "contest",
+      "label": "Contest (one seat in one election)",
+      "records": 1
+    }
+  ],
+  "page": 1,
+  "page_size": 1,
+  "pages": 11,
+  "rows": [
+    {
+      "claims": 4,
+      "fields": [
+        {
+          "key": "name.en",
+          "label": "Name (English)"
+        },
+        {
+          "key": "name.ml",
+          "label": "Name (Malayalam)"
+        },
+        {
+          "key": "parent_pc_id",
+          "label": "Lok Sabha seat it lies in"
+        },
+        {
+          "key": "reservation_code",
+          "label": "Reserved for"
+        }
+      ],
+      "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+      "kind": "constituency",
+      "kind_label": "Constituency (seat)",
+      "label": "Testac (AC 77)",
+      "latest": "2026-12-20T09:48:56.132385+00:00"
+    }
+  ],
+  "source": {
+    "id": "pap-src:link:b5dc79124708274804ddff5ef363f3c852290283429c1bc39f5bfd440bceb173",
+    "label": "https://example.org/pap-test/form20.pdf"
+  },
+  "total": 11
 }
 ```
 
@@ -10323,6 +10409,7 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `GET` | `/staff/v1/people` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/people/{id}` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/records/{id}/history` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/records/{id}/cited-by` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/kinds/{kind}/records` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/posts` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/house-terms` | staff | [29](#29-records-find-read-add-correct-withdraw) |

@@ -5,6 +5,7 @@ by a live record stays. A person's page shows their newest live portrait."""
 from __future__ import annotations
 
 import io
+import json
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -284,3 +285,89 @@ def test_a_restored_person_gets_their_portrait_back(client: Client, loaded: None
     assert restore(client, image).status_code == 200
     assert photo_file(person_id) == photo.archive_key
     assert verify_chain(connection.cursor()) == []
+
+
+# ---------------------------------------------------------------- the Source box (N46)
+
+
+@override_settings(**ON)
+def test_the_source_box_keeps_the_malayalam_title_number_and_pages(
+    client: Client, loaded: None
+) -> None:
+    from pap.staff.tests.test_edits import person_id
+
+    pid = person_id("Test Candidate One")
+    box = {
+        "url": "https://example.org/pap-test/gazette.pdf",
+        "title": "Gazette of members",
+        "title_ml": "അംഗങ്ങളുടെ ഗസറ്റ്",
+        "official_reference": "G.O.(Rt) No. 1234/2031/GAD",
+        "page_count": "12",
+        "publisher": "Test Office",
+        "record_type": "government_order",
+    }
+    response = edit(client, pid, {"honorific": "Dr."}, source=box)
+    assert response.status_code == 200, response.content
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT r.title, r.official_reference, r.page_count, c.title, c.page_count "
+            "FROM source_record r JOIN source_current c ON c.entity_id = r.id "
+            "WHERE r.original_url = %s",
+            (box["url"],),
+        )
+        title, number, pages_, shown_title, shown_pages = cursor.fetchone()
+    title = json.loads(title) if isinstance(title, str) else title
+    assert title == {"en": "Gazette of members", "ml": "അംഗങ്ങളുടെ ഗസറ്റ്"}
+    assert (json.loads(shown_title) if isinstance(shown_title, str) else shown_title) == title
+    assert number == "G.O.(Rt) No. 1234/2031/GAD"
+    assert pages_ == shown_pages == 12
+
+
+@override_settings(**ON)
+@pytest.mark.parametrize(
+    ("extra", "field"),
+    [
+        ({"title_ml": "Gazette in English"}, "title_ml"),
+        ({"page_count": 0}, "page_count"),
+        ({"page_count": "twelve"}, "page_count"),
+        ({"official_reference": "Call 9876543210"}, "official_reference"),
+    ],
+)
+def test_the_source_box_refuses_wrong_details(
+    client: Client, loaded: None, extra: dict[str, Any], field: str
+) -> None:
+    from pap.staff.tests.test_edits import person_id
+
+    box = {
+        "url": "https://example.org/pap-test/other.pdf",
+        "title": "Other",
+        "publisher": "Test Office",
+        **extra,
+    }
+    response = edit(client, person_id("Test Candidate One"), {"honorific": "Dr."}, source=box)
+    assert response.status_code == 400, response.content
+    assert f"source.{field}" in response.json()["error"]["message"]
+
+
+@override_settings(**ON)
+def test_cited_by_lists_every_record_that_names_a_source(client: Client, loaded: None) -> None:
+    public_id, hash12 = source()
+    by_id = client.get(url(public_id, "/cited-by"))
+    assert by_id.status_code == 200, by_id.content
+    found = by_id.json()["data"]
+    assert found["total"] >= 1 and found["rows"]
+    row = found["rows"][0]
+    assert row["label"] and not row["label"].startswith("pap-")
+    assert row["fields"] and all(f["label"] for f in row["fields"])
+    assert row["claims"] >= len(row["fields"])
+    assert sum(k["records"] for k in found["by_kind"]) == found["total"]
+    by_short = client.get(f"/staff/v1/records/{hash12}/cited-by").json()["data"]
+    assert by_short["total"] == found["total"]
+    one_kind = found["rows"][0]["kind"]
+    only = client.get(url(public_id, "/cited-by"), {"kind": one_kind}).json()["data"]
+    assert {r["kind"] for r in only["rows"]} == {one_kind}
+    nothing = client.get(url(uncited()[0], "/cited-by")).json()["data"]
+    assert nothing["total"] == 0 and nothing["rows"] == []
+    from pap.staff.tests.test_edits import person_id
+
+    assert client.get(url(person_id("Test Candidate One"), "/cited-by")).status_code == 400

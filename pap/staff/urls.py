@@ -5,6 +5,7 @@ from django.urls import include, path
 from pap.accounts.admin_views import UsersView
 from pap.staff.records import (
     BoundariesView,
+    CitedByView,
     CoverageView,
     DocumentFileView,
     DocumentsView,
@@ -113,6 +114,7 @@ urlpatterns = [
     path("records/<path:ref>/restore", RestoreView.as_view(), name="staff-record-restore"),
     path("records/<path:ref>/sections", SectionsView.as_view(), name="staff-record-sections"),
     path("records/<path:ref>/history", HistoryView.as_view(), name="staff-record-history"),
+    path("records/<path:ref>/cited-by", CitedByView.as_view(), name="staff-record-cited-by"),
     path("records/<path:ref>/verify", VerifyView.as_view(), name="staff-record-verify"),
     path("records/<path:ref>/images", ImagesView.as_view(), name="staff-record-images"),
     path("records/<path:ref>/boundaries", BoundariesView.as_view(), name="staff-record-boundaries"),
