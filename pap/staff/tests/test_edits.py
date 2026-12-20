@@ -160,7 +160,7 @@ def test_record_shows_values_and_history(client: Client, loaded: None) -> None:
 def test_find_by_name(client: Client, loaded: None) -> None:
     found = client.get("/staff/v1/kinds/person/records", {"q": "candidate one"}).json()["data"]
     assert [r["title"] for r in found["records"]] == ["Test Candidate One"]
-    assert client.get("/staff/v1/kinds/person/records", {"q": "x"}).status_code == 400
+    assert client.get("/staff/v1/kinds/person/records", {"q": "x"}).status_code == 200
     assert client.get("/staff/v1/kinds/nothing/records", {"q": "xy"}).status_code == 404
 
 
@@ -429,15 +429,16 @@ def test_put_needs_every_field(client: Client, loaded: None) -> None:
 @override_settings(**ON)
 def test_clearing_a_field(client: Client, loaded: None) -> None:
     pid = person_id("Test Candidate One")
-    assert "ml" in current(pid)["name"]
-    response = send(client, "delete", url(pid, "/fields/name.ml"), {"reason": REASON})
+    titled = send(client, "patch", url(pid), {"values": {"honorific": "Dr."}, "reason": REASON})
+    assert titled.status_code == 200, titled.content
+    response = send(client, "delete", url(pid, "/fields/honorific"), {"reason": REASON})
     assert response.status_code == 200, response.content
-    assert claims(pid, "name.ml")[-1][0] is None
-    assert "ml" not in current(pid)["name"]
-    assert "name_ml" not in current(pid)["refs"]
-    assert "ml" not in pages.get(client, f"people/{pid}")["data"]["name"]
-    required = send(client, "delete", url(pid, "/fields/name.en"), {"reason": REASON})
-    assert required.status_code == 400
+    assert claims(pid, "honorific")[-1][0] is None
+    # The English name is always required; the Malayalam name once a person has one (A2).
+    assert "ml" in current(pid)["name"]
+    for key in ("name.en", "name.ml"):
+        required = send(client, "delete", url(pid, f"/fields/{key}"), {"reason": REASON})
+        assert required.status_code == 400, key
 
 
 # ---------------------------------------------------------------- soft delete
@@ -456,7 +457,12 @@ def test_a_named_record_cannot_be_withdrawn(client: Client, loaded: None) -> Non
 def test_withdraw_and_restore(client: Client, loaded: None) -> None:
     pid = bare_person("Test Duplicate Person")
     pages.get(client, f"people/{pid}")
-    gone = send(client, "delete", url(pid), {"reason": "Loaded twice by mistake."})
+    gone = send(
+        client,
+        "delete",
+        url(pid),
+        {"reason": "Loaded twice by mistake.", "accept_warnings": ["hides_public_page"]},
+    )
     assert gone.status_code == 200, gone.content
     assert gone.json()["data"]["withdrawn"] is True
     assert current(pid) == {}  # the page row is gone

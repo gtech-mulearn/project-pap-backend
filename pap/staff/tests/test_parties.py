@@ -311,3 +311,78 @@ def test_find_parties_fronts_and_memberships(client: Client, loaded: None) -> No
     assert found("front_membership", "tpa") == [MEMBERSHIP]
     assert withdraw(client, TF, cascade=True).status_code == 200
     assert found("front", "test front") == [TF]  # a withdrawn one can still be found
+
+
+# ---------------------------------------------------------------- party roles (A21, D17, D18)
+
+# A position is filed under the person's state, so it cites a Kerala source, not the national one.
+HELD = {
+    "source": {
+        "url": "https://example.org/party/state-committee-2030",
+        "title": "State committee list 2030",
+        "publisher": "Test Party Alpha",
+    }
+}
+
+
+@override_settings(**ON)
+def test_party_roles_are_made_once_and_held_by_people(client: Client, loaded: None) -> None:
+    made = add(
+        client,
+        "party_role",
+        {
+            "party_id": TPA,
+            "name.en": "State Secretary",
+            "name.ml": "സംസ്ഥാന സെക്രട്ടറി",
+            "level_code": "state",
+        },
+    )
+    assert made.status_code == 201, made.content
+    role = made.json()["data"]["id"]
+    assert role == "pap-partyrole:pap-party:in/tpa#state-secretary"
+    again = add(client, "party_role", {"party_id": TPA, "name.en": "State Secretary"})
+    assert again.status_code == 409
+    wrong_level = add(client, "party_role", {"party_id": TPA, "name.en": "X", "level_code": "ward"})
+    assert wrong_level.status_code == 400
+
+    pid = person_id("Test Candidate One")
+    held = add(
+        client,
+        "party_position",
+        {"party_id": TPA, "person_id": pid, "party_role_id": role, "start_on": "2030-01-01"},
+        **HELD,
+    )
+    assert held.status_code == 201, held.content
+    position = client.get(url(held.json()["data"]["id"])).json()["data"]
+    shown = {f["key"]: f["shown"] for f in position["fields"] if f["shown"]}
+    assert shown["role.en"]["value"] == "State Secretary"  # taken from the role
+
+    roles = client.get(f"/staff/v1/records/{TPA}/sections", {"only": "party_role"}).json()["data"]
+    listed = roles["sections"][0]["rows"]
+    assert [row["label"] for row in listed] == ["Test Party Alpha (TPA) · State Secretary"]
+    options = client.get("/staff/v1/options/party_role").json()["data"]["options"]
+    assert [o["label"] for o in options] == ["Test Party Alpha (TPA) · State Secretary"]
+    nothing = add(client, "party_position", {"party_id": TPA, "person_id": pid}, **HELD)
+    assert nothing.status_code == 422
+    assert "party_role_id" in nothing.json()["error"]["details"]["fields"]
+
+
+@override_settings(**ON)
+def test_a_position_holds_a_role_of_its_own_party(client: Client, loaded: None) -> None:
+    other = add(
+        client,
+        "party",
+        {"short_name.en": "TPB", "name.en": "Test Party Beta", "name.ml": "ടെസ്റ്റ് പാർട്ടി"},
+    )
+    assert other.status_code == 201, other.content
+    role = add(
+        client, "party_role", {"party_id": other.json()["data"]["id"], "name.en": "Treasurer"}
+    ).json()["data"]["id"]
+    refused = add(
+        client,
+        "party_position",
+        {"party_id": TPA, "person_id": person_id("Test Candidate One"), "party_role_id": role},
+        **HELD,
+    )
+    assert refused.status_code == 422
+    assert "another party" in refused.json()["error"]["details"]["fields"]["party_role_id"]

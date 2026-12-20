@@ -92,6 +92,7 @@ class CoverageEntry(models.Model):
     id = models.UUIDField(primary_key=True)
     place = ref(null=False)
     dataset_code = models.TextField()
+    coverage_key = models.TextField()  # the period: "current", a year or a term (alter 0022)
     coverage_state_code = models.TextField()
     last_checked_at = models.DateTimeField()
 

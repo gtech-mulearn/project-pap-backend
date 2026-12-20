@@ -27,7 +27,7 @@ from pap.staff import registry as r
 MAX_TEXT = 4000  # promise texts are long; names are short but share the limit
 MAX_PLAIN = 500
 MAX_URL = 2000
-_URL = re.compile(r"https?://[^\s<>\"]+")
+_URL = re.compile(r"https://[^\s<>\"]+")  # secure links only (note A6)
 _SPACES = re.compile(r"\s+")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 

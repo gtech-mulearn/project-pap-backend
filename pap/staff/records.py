@@ -43,7 +43,8 @@ from uuid import UUID
 
 from django.conf import settings
 from django.db import DatabaseError, IntegrityError, connections, transaction
-from rest_framework.parsers import MultiPartParser
+from django.http import FileResponse, HttpResponse
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -51,8 +52,10 @@ from rest_framework.views import APIView
 from pap.accounts.authentication import StaffJWTAuthentication
 from pap.accounts.permissions import StaffOnly, roles_for
 from pap.api.reports.throttles import ReportRateThrottle
+from pap.staff import context, previews
 from pap.staff import permissions as allowed
 from pap.staff import registry as r
+from pap.staff import warnings as warn
 from pap.staff.actor import actor
 from pap.staff.edits import EditError, Editor
 from pap.util.constants import NO_STORE
@@ -174,17 +177,262 @@ class KindRecordsView(_StaffView):
         if found is None:
             raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
         query = str(request.query_params.get("q", "")).strip()
-        if len(query) < 2:
-            raise ApiError(400, "bad_request", "Give at least two letters in `q`.")
-        rows = self.run(request, lambda e: e.search(found, query), write=False)
-        return Response({"kind": kind, "records": rows})
+
+        def work(e: Editor) -> Any:
+            from pap.staff.extras import DEFAULT_SORT, EXTRAS
+            from pap.staff.lists import Lists
+
+            table = Lists(e).table(
+                found,
+                request.query_params,
+                extras=EXTRAS.get(found.code),
+                default_sort=DEFAULT_SORT.get(found.code, "label"),
+            )
+            # `records` keeps the earlier search answer (id, title, withdrawn) for callers
+            # written against it; `rows` is the table (A19).
+            table["records"] = (
+                e.search(found, query)
+                if query
+                else [
+                    {"id": row["id"], "title": row["label"], "withdrawn": row["withdrawn"]}
+                    for row in table["rows"]
+                ]
+            )
+            return table
+
+        return Response(self.run(request, work, write=False))
 
     def post(self, request: Request, kind: str) -> Response:
         found = r.kind_of(kind)
         if found is None:
             raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
-        result = self.run(request, lambda e: e.create(found, request.data), write=True)
+
+        def work(e: Editor) -> Any:
+            body, codes = warn.accepted(request.data)
+            found_warnings = warn.for_create(e, found, body)
+            return _created(e, request, found, body, codes, found_warnings)
+
+        result = self.run(request, work, write=True)
         return Response(result, status=200 if result.get("check") else 201)
+
+
+def _created(
+    e: Editor,
+    request: Request,
+    kind: r.Kind,
+    body: Any,
+    codes: set[str],
+    found_warnings: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """An add, answered the same way on every route: errors first, then the warnings must be
+    accepted, then the preview's labels and effects and the follow-on suggestions (A12, A13,
+    A33)."""
+    result = e.create(kind, body)  # errors answer before warnings
+    warn.require(found_warnings, codes, _checking(request))  # undoes the save if refused
+    result = previews.for_create(e, kind, result)
+    follow = context.suggestions(e, kind, result["id"], created=True)
+    return {**result, "warnings": found_warnings, "next": follow}
+
+
+class ContextAddView(_StaffView):
+    """POST: add a record on its parent's page (N50, A33); the parent comes from the address
+    and a different one in the body is refused. `?via=` names the field when a kind can hang on
+    the parent in more than one way."""
+
+    def post(self, request: Request, ref: str, kind: str) -> Response:
+        found = r.kind_of(kind)
+        if found is None:
+            raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
+
+        def work(e: Editor) -> Any:
+            parent = e.find(_ref(ref))
+            body, codes = warn.accepted(request.data)
+            body = context.with_parent(parent, found, body, request.query_params.get("via"))
+            found_warnings = warn.for_create(e, found, body)
+            return _created(e, request, found, body, codes, found_warnings)
+
+        result = self.run(request, work, write=True)
+        return Response(result, status=200 if result.get("check") else 201)
+
+
+class ContestsAllSeatsView(_StaffView):
+    """POST: one contest for every seat of a general election, in one step; ?check=1."""
+
+    def post(self, request: Request, ref: str) -> Response:
+        return Response(
+            self.run(
+                request,
+                lambda e: context.contests_for_all_seats(e, _ref(ref), request.data),
+                write=True,
+            )
+        )
+
+
+class WardsRangeView(_StaffView):
+    """POST: wards `from` to `to` of a local body in one delimitation; ?check=1."""
+
+    def post(self, request: Request, ref: str) -> Response:
+        return Response(
+            self.run(request, lambda e: context.wards_range(e, _ref(ref), request.data), write=True)
+        )
+
+
+class NamedTableView(_StaffView):
+    """GET: one kind's table under a readable path (/posts, /elections, ...): the same
+    answer as GET /kinds/{kind}/records. Records are added through that route."""
+
+    kind = ""
+
+    def get(self, request: Request) -> Response:
+        return KindRecordsView.get(self, request, self.kind)  # type: ignore[arg-type]
+
+
+class ExportView(_StaffView):
+    """GET: a section's table as a CSV file (N43, A29), with the table's filters."""
+
+    def get(self, request: Request, kind: str) -> HttpResponse:
+        from pap.staff.csvio import export
+
+        found = r.kind_of(kind)
+        if found is None:
+            raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
+        name, text = self.run(
+            request, lambda e: export(e, found, request.query_params), write=False
+        )
+        response = HttpResponse(text, content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = f'attachment; filename="{name}"'
+        return response
+
+
+class ImportView(_StaffView):
+    """POST: add or change a section's records from a CSV file (N43, A29); ?check=1 previews.
+    Rows that would need an extractor's upload go through the editor's rules like any edit."""
+
+    parser_classes = (MultiPartParser, FormParser)
+
+    def post(self, request: Request, kind: str) -> Response:
+        from pap.staff.csvio import import_csv
+
+        found = r.kind_of(kind)
+        if found is None:
+            raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
+        upload = request.FILES.get("file")
+        if upload is None:
+            raise ApiError(400, "bad_request", "Send the CSV file in the `file` form field.")
+        data = upload.read()
+        return Response(
+            self.run(request, lambda e: import_csv(e, found, data, request.data), write=True)
+        )
+
+
+class OptionsView(_StaffView):
+    """GET: drop-down choices of a kind, with readable labels (A10)."""
+
+    def get(self, request: Request, kind: str) -> Response:
+        from pap.staff.lists import Lists
+
+        found = r.kind_of(kind)
+        if found is None:
+            raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
+        return Response(
+            self.run(request, lambda e: Lists(e).options(found, request.query_params), write=False)
+        )
+
+
+class ListsView(_StaffView):
+    """GET: every pick list with its labels, and which list each field uses (A10)."""
+
+    def get(self, request: Request) -> Response:
+        from pap.staff import labels
+
+        _alias()
+        fields = {
+            kind.code: {f.key: labels.list_name_of(f) for f in kind.fields if f.type == r.CODE}
+            for kind in r.KINDS.values()
+        }
+        from pap.staff.edits import COLLECTION_METHODS
+
+        lists = {
+            **labels.all_lists(),
+            # How the research team collected a value (the Data collector source, D34).
+            "collection_method": [{"code": c, "label": t} for c, t in COLLECTION_METHODS.items()],
+        }
+        return Response({"lists": lists, "fields": fields})
+
+
+class SectionsView(_StaffView):
+    """GET: a record with the records that hang on it, section by section (A33)."""
+
+    def get(self, request: Request, ref: str) -> Response:
+        from pap.staff.lists import record_sections
+
+        return Response(
+            self.run(
+                request,
+                lambda e: record_sections(e, _ref(ref), request.query_params),
+                write=False,
+            )
+        )
+
+
+class HistoryView(_StaffView):
+    """GET: the change history of a record and the records attached to it (A37)."""
+
+    def get(self, request: Request, ref: str) -> Response:
+        from pap.staff.history import history
+
+        return Response(
+            self.run(request, lambda e: history(e, _ref(ref), request.query_params), write=False)
+        )
+
+
+class CitedByView(_StaffView):
+    """GET: every record and field that cites a source (N45, A30)."""
+
+    def get(self, request: Request, ref: str) -> Response:
+        from pap.staff.cited import cited_by
+
+        return Response(
+            self.run(request, lambda e: cited_by(e, _ref(ref), request.query_params), write=False)
+        )
+
+
+class OverviewView(_StaffView):
+    """GET: the dashboard's statistics, ready for charts (N48, A31)."""
+
+    def get(self, request: Request) -> Response:
+        from pap.staff.overview import overview
+
+        return Response(self.run(request, lambda e: overview(e, request.query_params), write=False))
+
+
+class SearchView(_StaffView):
+    """GET: the console's global search across every kind (N40, A35)."""
+
+    def get(self, request: Request) -> Response:
+        from pap.staff.search import search
+
+        return Response(self.run(request, lambda e: search(e, request.query_params), write=False))
+
+
+class PeopleView(_StaffView):
+    """GET: every person with completeness and verification (A1, A4, A8, A9)."""
+
+    def get(self, request: Request) -> Response:
+        from pap.staff.people import people
+
+        return Response(self.run(request, lambda e: people(e, request.query_params), write=False))
+
+
+class PersonView(_StaffView):
+    """GET: one person with every stored detail and section (A1, A5, A7, A9, A17)."""
+
+    def get(self, request: Request, ref: str) -> Response:
+        from pap.staff.people import person
+
+        return Response(
+            self.run(request, lambda e: person(e, _ref(ref), request.query_params), write=False)
+        )
 
 
 class RecordView(_StaffView):
@@ -198,7 +446,13 @@ class RecordView(_StaffView):
         def work(e: Editor) -> Any:
             record = e.find(_ref(ref))
             e.lock(record)
-            return e.patch(record, request.data, full=full)
+            body, codes = warn.accepted(request.data)
+            found_warnings = warn.for_patch(e, record, body)
+            result = e.patch(record, body, full=full)  # errors answer before warnings
+            warn.require(found_warnings, codes, _checking(request))  # undoes the save if refused
+            result = previews.for_patch(e, record, result)
+            follow = context.suggestions(e, record.kind, record.public_id, created=False)
+            return {**result, "warnings": found_warnings, "next": follow}
 
         return Response(self.run(request, work, write=True))
 
@@ -212,7 +466,11 @@ class RecordView(_StaffView):
         def work(e: Editor) -> Any:
             record = e.find(_ref(ref))
             e.lock(record)
-            return e.withdraw(record, request.data)
+            body, codes = warn.accepted(request.data)
+            found_warnings = warn.for_withdraw(e, record)
+            result = e.withdraw(record, body)  # errors answer before warnings
+            warn.require(found_warnings, codes, _checking(request))  # undoes the save if refused
+            return {**previews.for_withdraw(e, record, result), "warnings": found_warnings}
 
         return Response(self.run(request, work, write=True))
 
@@ -222,7 +480,7 @@ class RestoreView(_StaffView):
         def work(e: Editor) -> Any:
             record = e.find(_ref(ref))
             e.lock(record)
-            return e.restore(record, request.data)
+            return previews.for_restore(e, record, e.restore(record, request.data))
 
         return Response(self.run(request, work, write=True))
 
@@ -355,19 +613,50 @@ class LocalBodyTypeView(_StaffView):
 
 
 class CoverageView(_StaffView):
+    """GET ?place=: one place's coverage, dataset by dataset, in readable words (A32).
+    PUT: set a state for one or many places, a period and optionally the places inside;
+    ?check=1 previews."""
+
     def get(self, request: Request) -> Response:
-        from pap.staff import reference
+        from pap.staff import coverage
 
         place = str(request.query_params.get("place", "")).strip()
         if not place:
             raise ApiError(400, "bad_request", "Name the place in `place`.")
-        return Response(self.run(request, lambda e: reference.coverage(e, place), write=False))
+        return Response(
+            self.run(request, lambda e: coverage.place(e, place, request.query_params), write=False)
+        )
 
     def put(self, request: Request) -> Response:
-        from pap.staff import reference
+        from pap.staff import coverage, reference
+
+        def work(editor: Any) -> Any:
+            allowed = {
+                "place_id",
+                "places",
+                "include_inside",
+                "dataset_code",
+                "state",
+                "period",
+                "rti_request_id",
+                "checked_on",
+                "source_id",
+                "source",
+            }
+            reason = reference._reason(request.data, allowed)
+            return coverage.set_coverage(editor, request.data, reason)
+
+        return Response(self.run(request, work, write=True))
+
+
+class CoverageGridView(_StaffView):
+    """GET: the coverage register's grid, places by datasets, with filters (A32)."""
+
+    def get(self, request: Request) -> Response:
+        from pap.staff import coverage
 
         return Response(
-            self.run(request, lambda e: reference.set_coverage(e, request.data), write=True)
+            self.run(request, lambda e: coverage.grid(e, request.query_params), write=False)
         )
 
 
@@ -482,7 +771,11 @@ class MergesView(_StaffView):
     def post(self, request: Request) -> Response:
         from pap.staff import merges
 
-        result = self.run(request, lambda e: merges.merge(e, request.data), write=True)
+        result = self.run(
+            request,
+            lambda e: previews.for_merge(e, merges.merge(e, request.data)),
+            write=True,
+        )
         return Response(result, status=200 if result.get("check") else 201)
 
 
@@ -491,7 +784,13 @@ class MergeReverseView(_StaffView):
         from pap.staff import merges
 
         return Response(
-            self.run(request, lambda e: merges.reverse(e, str(pk), request.data), write=True)
+            self.run(
+                request,
+                lambda e: previews.for_merge(
+                    e, merges.reverse(e, str(pk), request.data), reverse=True
+                ),
+                write=True,
+            )
         )
 
 
@@ -531,6 +830,24 @@ class DocumentsView(_FileView):
         self.limit = files.MAX_DOCUMENT_BYTES
         upload, form = self.sent(request)
         return self.created(request, lambda e, alias: files.add_document(e, alias, upload, form))
+
+
+class DocumentFileView(_StaffView):
+    """GET: the stored file of an uploaded source, for staff to open and check it."""
+
+    def get(self, request: Request, ref: str) -> FileResponse:
+        from pap.staff import files
+
+        found = self.run(request, lambda e: files.document_file(e, _ref(ref)), write=False)
+        response = FileResponse(
+            found["path"].open("rb"),
+            content_type=found["media_type"],
+            as_attachment=not found["inline"],
+            filename=found["filename"],
+        )
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Content-Security-Policy"] = "sandbox"
+        return response
 
 
 class ImagesView(_FileView):
@@ -573,9 +890,26 @@ class VerifyView(_StaffView):
         def work(e: Editor) -> Any:
             record = e.find(_ref(ref))
             e.lock(record)
-            return verify.verify(e, record, request.data)
+            return previews.for_verify(verify.verify(e, record, request.data))
 
         return Response(self.run(request, work, write=True))
+
+
+class BulkVerifyView(_StaffView):
+    """POST: verify many records at once (N42, A28); ?check=1 previews."""
+
+    write_roles = allowed.VERIFY
+
+    def post(self, request: Request) -> Response:
+        from pap.staff import verify
+
+        return Response(
+            self.run(
+                request,
+                lambda e: previews.for_verify(verify.bulk_verify(e, request.data)),
+                write=True,
+            )
+        )
 
 
 class UnverifiedView(_StaffView):

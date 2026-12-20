@@ -390,5 +390,6 @@ def test_add_a_web_source_that_cites_itself(client: Client, loaded: None) -> Non
         "promise",
         {"manifesto_id": public_id_of("manifesto"), "sequence_no": 9, "promise_text.en": "Roads"},
         source={"id": new},
+        accept_warnings=["source_link_only"],  # the G.O. was added link-only
     )
     assert cited.status_code == 201, cited.json()

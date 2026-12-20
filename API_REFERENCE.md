@@ -12,7 +12,7 @@ PAP is an open, neutral record of who represents every place in India, what they
 | **Health checks** | `/health/`, `/health/ready/` |
 | **Answer format** | JSON, UTF-8, in one fixed envelope ([section 3](#3-the-answer-envelope)) |
 | **Schema version** | `1.0.0` (in every answer as `schema_version`) |
-| **Last checked against the code** | 19 December 2026 |
+| **Last checked against the code** | 20 December 2026 |
 
 ### About the examples
 
@@ -20,6 +20,45 @@ PAP is an open, neutral record of who represents every place in India, what they
 - **Staff API examples are real answers** from the backend's own test suite, which runs the real code against a test database with made-up records. Their IDs, names and numbers are **test data**.
 - **Long answers are shortened:** every list shows only its first one or two items, and very long text ends with `…`. The other keys are left in, so each example still shows the whole shape of the answer.
 - Secrets in the examples are replaced with placeholders such as `<access token>`.
+
+---
+
+## API changes
+
+Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
+
+### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
+
+- **New automatic linking (A33, D33, N50):** new `POST /staff/v1/records/{id}/add/{kind}` adds a record on its parent's page with the parent filled in from the address (`400 wrong_parent` for another parent). Every add and correction answers `next`: follow-on records already filled in, such as the office term a won candidacy leads to, a contest for every seat of a new general election, or the wards of a new local body. New `POST /staff/v1/records/{id}/contests/all-seats` and `POST /staff/v1/records/{id}/wards/range` add those in one step, all or nothing, with `already_there` for records that exist and `?check=1` to preview.
+- **New previews with labels and effects (A13, N17):** corrections add a `label` to each changed field and to its before and after values, plus `record`; adds give each value a `label` and `value_label`. Every write, restore, merge, reversal and Verified click answers `effects`, what else happens, such as "the record stops showing on the public site" or "3 values stop showing ?".
+- **New warnings before a save (A12, N16, D9):** every add, correction and withdraw answers `warnings` (`code`, `field`, `message`, `links`, `needs_accepting`), also in the `?check=1` preview. **Breaking:** a save must send the codes of the warnings that need accepting in `accept_warnings`, or it answers `409 warnings_not_accepted` and saves nothing. This applies today to withdrawing a person (`hides_public_page`), correcting or withdrawing a verified value (`changes_verified`, `withdraws_verified`), adding a person with a similar name (`similar_person`), citing a link-only source or one dated after the value (`source_link_only`, `source_after_value`) and office term dates outside the House term.
+- **New coverage register page (A32, N49, D32):** new `GET /staff/v1/coverage/grid`, places down the side and datasets across the top, with each cell's state in words, whether it is inherited from a place that contains it (and which), the last check date and, where PAP can count it, what it holds; filters `level`, `within`, `state`, `q`, `dataset`, `coverage_state` and `period`, a summary per dataset and the list of periods. `GET /staff/v1/coverage?place=` now answers every dataset with readable labels, the source and RTI request as readable lines, and the inherited state; the earlier `coverage` list is kept. `PUT /staff/v1/coverage` adds `period` (`current`, a year or a term such as `2025-30`), `places` (many at once, up to 500), `include_inside` (the places inside, such as a local body's wards) and `source` (the Source box); the answer adds `changes` (before and after, per place), `warnings` and `?check=1`. A row the collection loader wrote reads as the current period. **Public API:** each item of a place's `coverage` adds `period`, and the current period's row is preferred. **Database:** alter `0022_coverage_period_read.sql` lets `pap_read` read the period column; apply it before deploying.
+- **New on the Staff accounts page (A27, N41):** `GET /staff/v1/users` now filters (`q` on username and display name, `role`, `state`, `active`, `locked`, `mfa`) and pages (`page`, `page_size` up to 200; answer adds `total`, `page`, `page_size`, `pages`, the `users` list is unchanged). New `GET /staff/v1/users/roles` lists the roles with labels, descriptions, whether 2FA is required and whether the grant may be national, and the states with readable names, for the role and state drop-downs. New `GET /staff/v1/users/{id}/history`: what happened to one account and which admin did it, newest first. Every account change (`POST /staff/v1/users`, `PATCH /staff/v1/users/{id}`, the account actions and role grants and revokes) now takes `?check=1`: it runs every guard, such as "the last admin", and saves nothing (`"check": true, "saved": false`).
+- **New party roles (A21, D17, D18):** a new kind `party_role`, a role inside a party such as "State Secretary", added once and shared by everyone who holds it (`POST /staff/v1/kinds/party_role/records` with `party_id`, `name.en`, `name.ml` and `level_code` = national, state, district, block or local). Its ID is `pap-partyrole:<party>#<role-slug>`, and the same role twice answers `409 exists`. Party roles are national records, like their party. A `party_position` now takes `party_role_id`, a role of the same party (another party's role answers `422 rule_broken` naming `party_role_id`); `role.en` is no longer required and is filled from the role's name. A position must name a role one way or the other. **Database:** alter `0021_party_role.sql` (new `party_role` table, new `party_position.party_role_id` column); apply it before deploying.
+- **New CSV export and import (A29):** `GET /staff/v1/kinds/{kind}/export` downloads a section's table as CSV (UTF-8 for Excel, readable columns, links as name plus ID); `POST /staff/v1/kinds/{kind}/import` adds and changes records from such a file, matching links by name only when exactly one record fits, all or nothing, with `?check=1` to preview and repeat imports adding nothing.
+- **Changed validation (A6):** **Breaking:** staff writes accept only `https://` links (the Source box included). A profile link must be on the site of its kind (`422 rule_broken` naming `url`), and the same page cannot be added twice to one person under another kind or spelling (`409 exists`).
+- **New Data collector source (A34, D34):** every write's `source` may be `{"collector": {"team", "collected_on", "method", "note"?}}` for a value collected without an official document. It is refused with `422 needs_official_document` for criminal cases, money amounts and election results. `GET /staff/v1/lists` adds the `collection_method` list. **Public API:** such a source shows `original_url` and `source_url` as null and a title such as "Collected by … on … (…)".
+- **New `GET /staff/v1/search` (A35):** the console's global search across every kind, published or not: words of any name or title in English or Malayalam, near spellings, a person's name typed any way, or a pasted ID or a source's 12-character ID. Results carry readable labels and say which field matched.
+- **New `GET /staff/v1/overview` (A31):** the Dashboard's statistics in one answer: totals, records and verified values per kind grouped like the side menu, people published and missing a Malayalam name, the kinds waiting most for a checker, daily activity, coverage by dataset, and open merge cases, reports and RTI requests.
+- **New `POST /staff/v1/verify` (A28):** bulk verify for checkers, by ticked records (`items`) or every record still showing `?` (`all`, optionally of one kind), up to 500 at a time, with `?check=1` to preview. A record that changed meanwhile, was withdrawn or lies outside the checker's states is skipped with the reason instead of failing the whole request.
+- **New `GET /staff/v1/records/{id}/cited-by` (A30):** every record and field that cites a source, with readable labels and counts by kind. The source can be named by its 12-character ID.
+- **Changed, the Source box on every write (A30, N46):** a new web-link source also takes `title_ml` (in Malayalam script), `official_reference` and `page_count`, checked like the source form; a wrong one answers `400` naming the field.
+- **New worked-out columns and named tables (A3, A11, A14, A15, A16, A20, A22 to A25):** the kind tables add columns worked out when asked: the current holder of a post, members entered in a House term, whether an election is upcoming, polled or counted, a party's current front and a front's parties, counts for places, the status and progress of promises and the status and money of works (from the rules engine), affidavit totals, and where a source is cited. Elections, sources, office terms, money events and council meetings now list in a more useful default order. New read-only paths: `GET /staff/v1/posts`, `/house-terms`, `/office-terms`, `/elections` and `/sources`. A `q` search also looks in the worked-out columns.
+- **New `GET /staff/v1/people` and `GET /staff/v1/people/{id}` (A1, A4, A5, A7, A8, A9, A17):** the Person page table, with every person, published or not, the completeness bar (7 items), the verification bar for the person and their records, and filters for a missing Malayalam name, completeness, published and values waiting for a checker. The detail answer adds every section, affidavits, official IDs, merges and the list of values still showing `?`.
+- **New `GET /staff/v1/records/{id}/history` (A37):** the change history of any record and the records attached to it: added, changed, cleared, withdrawn, restored, verified and merged. Values are shown with readable labels, and whoever made the change by role, never by name.
+- **Breaking, adding a person (A2):** `POST /staff/v1/kinds/person/records` now requires `name.ml` as well as `name.en` (`400` with `details.missing` otherwise). Editing a person added before the rule never fails only because the Malayalam name is empty; clearing a Malayalam name that exists answers `400`. The person form fields now come with `placeholder` and `help`.
+- **New tables for every kind (A19):** `GET /staff/v1/kinds/{kind}/records` now works without `q`, pages (`page`, `page_size`), sorts and filters (`withdrawn`, `unverified`, `current`, `merged`, `state`, any field). Each row carries readable labels, the verified state of each value and verification counts. **Breaking:** a `q` of one letter no longer answers `400`. The earlier `records` list is still returned.
+- **New `GET /staff/v1/options/{kind}` (A10):** drop-down choices with readable labels, live records only, with `for_election` and `for_post` to offer only what fits.
+- **New `GET /staff/v1/lists` (A10):** every pick list with labels.
+- **New `GET /staff/v1/records/{id}/sections` (A5, A7, A17, A18, A20, A22 to A25):** a record with every section of records that hang on it, and its images.
+- **Changed `GET /staff/v1/kinds` (A19, A30):** each kind adds `needs_source`, `columns` and `sections`; each field adds `required_on_create`, and where given `placeholder` and `help`; code fields add `options` (code and label).
+- **Changed `POST /staff/v1/documents`** ([section 33](#33-files-documents-images-boundaries)):
+  - **Breaking:** the size limit is now **10 MB** instead of 50 MB. The server can set it lower with `PAP_MAX_DOCUMENT_MB` (1 to 10). A larger file answers `413 too_large`.
+  - **New accepted types:** Word, Excel and PowerPoint (`.docx`, `.xlsx`, `.pptx`), OpenDocument (`.odt`, `.ods`, `.odp`) and UTF-8 text (`.csv`, `.txt`). PDF, jpg, png and webp are still accepted.
+  - **New refusals:** files with macros, password-protected files, old `.doc`, `.xls` and `.ppt` files, damaged files, and zips that unpack to more than 100 MB answer `415 wrong_type`. **Breaking:** plain UTF-8 text that answered `415` before is now kept as `.txt`.
+  - **New optional fields:** `title_ml` (the title in Malayalam script) and `page_count` (a whole number from 1).
+  - Files stay on the server's own disk, in the private archive folder, stored by the same code as the portraits.
+- **New `GET /staff/v1/documents/{source}/file`** ([section 33](#33-files-documents-images-boundaries)): opens the stored file of an uploaded source. Any staff role may call it. PDFs and images open in the browser; other types download.
 
 ---
 
@@ -937,7 +976,7 @@ The page of one place. `{id}` is the place ID as it is, with its slashes.
 | `lok_sabha_seat`, `assembly_seats`, `local_body`, `local_body_type`, `district` | The places it relates to. |
 | `representatives` | Who represents it now. Each holding has `person`, `party` (a fact), `level`, `role`, `term`, `start_on`, `end_on`, `portfolio`, `is_current` and `for_place` (the place the office belongs to). |
 | `summary` | Counts and money: local bodies, wards, people in office, works, completed works, promises, moving promises, debt, and `money` (sanctioned, released and spent paise). All computed. |
-| `coverage` | What is loaded for this place by topic. Use it to show "Not added yet" or "Requested by RTI" instead of an empty section. |
+| `coverage` | What is loaded for this place by topic. Use it to show "Not added yet" or "Requested by RTI" instead of an empty section. Each item has `dataset`, `state`, `last_checked_at`, `recorded_for` (the place the state was recorded for) and `period` (`current`, a year or a term; added 20 December 2026). The current period's row is preferred. |
 | `ward_sabha_visits` | A ward's latest ward sabha visits (see [observations](#19-field-observations)). |
 | `check` | How many facts on the page are verified or not, and when they were last checked. |
 | `updated_at` | When anything on the page last changed. |
@@ -5362,6 +5401,8 @@ Cache-Control: public, max-age=60, stale-while-revalidate=300
 ### `GET /api/v1/records/{hash12}`
 One source document: what it is, who issued it, its link, its licence, and the pages that cite it (`used_by`). `{hash12}` is the 12-character source ID from any fact's `source`.
 
+**Collected data.** A value the research team collected without an official document cites a "Data collector" source. Its `title` says who collected it, when and how, for example "Collected by PAP research team Ernakulam on 01-06-2031 (visit to the office)"; its `type` is `other`, and `original_url` and `source_url` are null, because there is no document to open. Show it as "no official document yet". An official document found later replaces the value; the collected value stays in history.
+
 **Paged:** `limit` and `offset` page the `used_by` list, and `meta.total` counts it.
 
 Request (test data):
@@ -6484,6 +6525,16 @@ Only admins can use `/staff/v1/users`. Accounts are never deleted, only deactiva
 ### `GET /staff/v1/users`
 Every staff account: `{id, username, display_name, is_active, email_set, mfa_enrolled, must_change_password, locked, last_sign_in_at, roles, revoked_roles}`. The email is never returned; `email_set` only says whether one is on file.
 
+Filters, all optional (added 20 December 2026): `q` (part of the username or display name), `role` (holds this role now), `state` (has a grant for this state, or a national one), `active`, `locked` and `mfa` (`true` or `false`; anything else answers `400`). Paging: `page` (from 1) and `page_size` (1 to 200, default 50). The answer adds `total`, `page`, `page_size` and `pages` next to `users`, for example (test data):
+
+```http
+GET /staff/v1/users?q=new.ed&page_size=20
+```
+
+```json
+{"page": 1, "page_size": 20, "pages": 1, "total": 1, "users": [{"username": "new.editor", …}]}
+```
+
 Request (test data):
 
 ```http
@@ -6939,6 +6990,48 @@ Cache-Control: no-store
 
 **Guards:** an admin cannot deactivate themselves or remove their own admin role (`409 not_on_yourself`), and the last active admin can never lose the role (`409 last_admin`).
 
+### `GET /staff/v1/users/roles`
+The choices for the role and state drop-downs on the Staff accounts page (added 20 December 2026). `national` says whether a grant of the role may cover the whole country (only admin). `requires_mfa` says whether the holder must set up 2FA.
+
+Response `200` (`data` only, test data):
+
+```json
+{
+  "roles": [
+    {"code": "extractor", "label": "Extractor", "description": "Loads the research workbook into the platform through the adapters.", "national": false, "requires_mfa": false},
+    {"code": "checker", "label": "Checker", "description": "Sees what the extractor loaded and verifies each claim with one click.", "national": false, "requires_mfa": false},
+    {"code": "editor", "label": "Editor", "description": "Edits details by adding a correcting claim that supersedes the old one. Cannot set a status.", "national": false, "requires_mfa": true},
+    {"code": "admin", "label": "Admin", "description": "Manages users, roles and settings.", "national": true, "requires_mfa": true}
+  ],
+  "states": [
+    {"code": "in", "label": "National"},
+    {"code": "kl", "label": "Kerala"}
+  ]
+}
+```
+
+### `GET /staff/v1/users/{id}/history`
+What happened to one account and who did it, newest first (added 20 December 2026): created, roles granted and revoked, deactivated and reactivated, password resets, unlocks, 2FA resets, and its sign-in events. `by` is the admin's username, `"system"` for an automatic event, or `null` when the account acted itself. No address, browser or email is kept. Paging: `page` and `page_size` (1 to 200, default 50); at most the 500 newest events.
+
+Response `200` (`data` only, test data):
+
+```json
+{
+  "id": "01a29301-72bd-7a1f-80ec-64e5c9a0738d",
+  "total": 3,
+  "page": 1,
+  "page_size": 50,
+  "events": [
+    {"at": "2026-12-20T10:31:15.318747+00:00", "by": "main.admin", "event": "user_deactivated", "label": "User deactivated", "details": {"reason": {"en": "Left the team."}, "sessions_closed": 0}},
+    {"at": "2026-12-20T10:31:15.318747+00:00", "by": "main.admin", "event": "role_granted", "label": "Role granted", "details": {"grant": "01a29301-72f1-75a8-a1b4-12769a59f42d", "role": "editor", "state": "kl"}},
+    {"at": "2026-12-20T10:31:15.318747+00:00", "by": "main.admin", "event": "user_created", "label": "User created", "details": {}}
+  ]
+}
+```
+
+### Previews of account changes: `?check=1`
+Every account write takes `?check=1` (added 20 December 2026): `POST /staff/v1/users`, `PATCH /staff/v1/users/{id}`, `POST /staff/v1/users/{id}/{action}`, `POST /staff/v1/users/{id}/roles` and `DELETE /staff/v1/users/{id}/roles/{grant id}`. The change runs in full, every guard answers as it would (for example `409` when deactivating the last admin), and then it is undone. A preview answers `200` with the usual answer plus `"check": true, "saved": false`. Use it for the console's Preview step before the admin confirms.
+
 ## 29. Records: find, read, add, correct, withdraw
 
 The console edits 42 **kinds** of record (people, offices, elections, parties, places, promises, works, money, affidavits, sources). They all use the same calls. [Appendix B](#appendix-b-record-kinds-and-their-fields) lists every kind and field.
@@ -6964,7 +7057,7 @@ Every write (`POST`, `PUT`, `PATCH`, `DELETE`) takes a JSON body like this:
 |---|---|
 | `reason` | **Required on every write**, up to 1,000 characters. Stored with the change. |
 | `values` | Field key → new value (`PATCH`, `PUT`, `POST`). Field keys and value types are in [Appendix B](#appendix-b-record-kinds-and-their-fields). |
-| `source` | Where the value comes from: an existing source `{"id": "<hash12, public ID or UUID>"}`, or a web link `{"url", "title", "publisher"}` with optional `document_on`, `record_type`, `kind` and `link_only`. Optional on a correction (it then cites the source of the value it corrects). **Required when adding a record.** |
+| `source` | Where the value comes from: an existing source `{"id": "<hash12, public ID or UUID>"}`, or a web link `{"url", "title", "publisher"}` with optional `title_ml` (the title in Malayalam script), `official_reference` (the official number, such as a G.O. number), `document_on`, `record_type`, `page_count` (a whole number from 1), `kind` and `link_only`. A wrong optional detail answers `400` naming it (for example `` `source.title_ml` ``). Or, for a value the research team collected without a document, `{"collector": {"team", "collected_on", "method", "note"?}}`: `team` is the team's name (never a person's phone or email), `collected_on` a date not in the future, `method` one of the `collection_method` list in `GET /staff/v1/lists` (`field_visit`, `office_visit`, `phone_call_to_office`, `notice_board`, `ward_sabha`, `other`). One source is kept per team, date and method. It is refused (`422 needs_official_document`) for criminal cases, money amounts and election results (contests, votes and results). Optional on a correction (it then cites the source of the value it corrects). **Required when adding a record.** |
 | `expected` | Field → the `claim_id` the person saw. If the field changed since, the answer is `409 changed_meanwhile` and nothing is saved. Always send it from edit forms. |
 | `valid_from` | The date the value took effect, when known. Left out, a correction keeps the date of the value it corrects. |
 | `machine_translated` | A list of text fields holding unreviewed machine translation. |
@@ -6983,13 +7076,29 @@ Every write (`POST`, `PUT`, `PATCH`, `DELETE`) takes a JSON body like this:
 | `paise` | Whole paise as a number: ₹35 lakh is `350000000`. Never `"35 lakh"`, a decimal or a negative number. |
 | `number` | A number of 0 or more. |
 | `bool` | `true` or `false`. |
+| `url` | A full web link starting with `https://` (`http://` is refused). A profile link must be on the site of its kind: Wikipedia on `wikipedia.org`, Facebook on `facebook.com` or `fb.com`, Instagram on `instagram.com`, X on `x.com` or `twitter.com`; an official website or profile page may be on any site. A person cannot have the same page twice, under any kind, even with other capitals or a trailing `/` (`409 exists`). |
 | `code` | A code from the field's `codes` list, or the label the sheet uses (`"Work started"` is read as `work_started`). |
 | `ref` | Another record's public ID. It must exist and must not be withdrawn. |
 
 **Preview any write with `?check=1`.** The server runs the whole change and answers with what it would do, with `"check": true, "saved": false`, and saves nothing. Every write answer carries `check` and `saved`.
 
 ### `GET /staff/v1/kinds`
-Every kind with its fields: the console's form schema. Each field has `key`, `type`, `label`, `required`, and depending on its type: `language` (text), `list` and `codes` (code fields: every accepted code, for a drop-down), `targets` (ref fields: which kinds it may point to), and `create_only` (part of the ID: set when adding, never changed). A kind with `can_create: false` cannot be added here (images and boundaries are uploaded; the rest come only from the loaders).
+Every kind with its fields: the console's form schema.
+
+**Each field has:**
+- `key`, `type`, `label`, `required`.
+- `required_on_create`: required when a record is added. It can be true while `required` is false: a person's Malayalam name is required for new people, but people added before the rule can still be edited without one.
+- `placeholder` and `help`, where given: an example to show in the empty box, and a line to show under it.
+- `language` (text fields).
+- Code fields: `list` (the pick list), `codes` (every accepted code) and `options` (each code with its readable `label`, for the drop-down).
+- Ref fields: `targets` (which kinds it may point to). Fill a ref field from [`GET /staff/v1/options/{kind}`](#get-staffv1optionskind), never from a typed ID.
+- `create_only`: part of the ID, set when adding and never changed.
+
+**Each kind has:**
+- `can_create`: false when it cannot be added here (images and boundaries are uploaded; the rest come only from the loaders).
+- `needs_source`: whether its forms show a Source box. False only for sources, which cite themselves.
+- `columns`: the fields a table of this kind shows by default.
+- `sections`: the kinds whose records hang on this one, and the field that links them (a person's profile links, office terms, candidacies). See [`GET /staff/v1/records/{id}/sections`](#get-staffv1recordsidsections).
 
 Request (test data):
 
@@ -7006,58 +7115,67 @@ Cache-Control: no-store
 
 ```json
 {
-  "as_of": "2026-12-19",
+  "as_of": "2032-01-01",
   "data": {
     "kinds": [
       {
         "can_create": true,
+        "columns": [
+          "name.en",
+          "name.ml",
+          "honorific",
+          "gender_code"
+        ],
         "fields": [
           {
-            "key": "name.en",
-            "label": "Name (English)",
-            "language": "en",
-            "required": true,
-            "type": "text"
-          },
-          {
+            "help": "In Malayalam script.",
             "key": "name.ml",
             "label": "Name (Malayalam)",
             "language": "ml",
+            "placeholder": "ഹൈബി ഈഡൻ",
             "required": false,
+            "required_on_create": true,
             "type": "text"
-          }
-        ],
-        "kind": "person",
-        "label": "Person"
-      },
-      {
-        "can_create": true,
-        "fields": [
-          {
-            "create_only": true,
-            "key": "person_id",
-            "label": "Person",
-            "required": true,
-            "targets": [
-              "person"
-            ],
-            "type": "ref"
           },
           {
             "codes": [
-              "facebook",
-              "instagram"
+              "female",
+              "male"
             ],
-            "create_only": true,
-            "key": "link_kind_code",
-            "label": "Kind of link",
-            "list": "link_type",
-            "required": true,
+            "key": "gender_code",
+            "label": "Gender",
+            "list": "gender",
+            "options": [
+              {
+                "code": "female",
+                "label": "Female"
+              },
+              {
+                "code": "male",
+                "label": "Male"
+              }
+            ],
+            "placeholder": "Choose",
+            "required": false,
+            "required_on_create": false,
             "type": "code"
           }
         ],
-        "kind": "person_link",
-        "label": "Profile link"
+        "kind": "person",
+        "label": "Person",
+        "needs_source": true,
+        "sections": [
+          {
+            "kind": "person_link",
+            "label": "Profile link (Person)",
+            "via": "person_id"
+          },
+          {
+            "kind": "office_term",
+            "label": "Office term (Person)",
+            "via": "person_id"
+          }
+        ]
       }
     ]
   },
@@ -7074,13 +7192,37 @@ Cache-Control: no-store
 }
 ```
 
-### `GET /staff/v1/kinds/{kind}/records?q=`
-Finds records of a kind by the text shown or by ID. `q` needs at least 2 letters. Withdrawn records are found too, so they can be restored.
+### `GET /staff/v1/kinds/{kind}/records`
+Every record of a kind as a table, paged. Use it for every section page of the console. A search is optional.
+
+| Query | Meaning |
+|---|---|
+| `q` | Optional text to look for, in the label, the values and the labels of linked records and list values (any length). |
+| `page`, `page_size` | Page from 1; 1 to 200 rows a page, default 50. |
+| `sort` | `label` (the default for most kinds), `id`, `verified`, `unverified`, any field key, or a worked-out column (see below); put `-` in front for the reverse order. Empty values go last. |
+| `withdrawn` | `true` or `false`; default both (withdrawn records are listed with a flag, so they can be restored). |
+| `unverified` | `true`: records with at least one value still showing `?`; `false`: fully verified. |
+| `current` | `true`: records with no end date (terms, memberships, wards still in force). |
+| `merged` | People only: `true` for people merged into another. |
+| `state` | A state code. |
+| any field key | Keep records whose value of that field is this: a code (`gender_code=female`), a linked record's ID (`person_id=pap-person:…`) or `true`/`false`. |
+
+**The answer:**
+- `total`, `page`, `page_size`, `pages`, and `columns` (as in `GET /staff/v1/kinds`).
+- `rows`, one per record:
+  - `id`, `entity_id`, `label`: a readable name such as "Test Candidate One" or "Councillor · Ward 3 Test Ward, Testtown Municipality".
+  - `withdrawn`, `merged_into`, `current`, `state`.
+  - `verification`: how many values are verified and how many still show `?`.
+  - `values`: one entry per field.
+    - `value` is what is shown.
+    - `label` is present for list values and links to other records.
+    - `claim_id`, `source`, `source_kind`, `valid_from` and `verified` describe the claim shown. `verified` is null for values that are part of the record's ID, which are not claims.
+- `records`: the earlier search answer (`id`, `title`, `withdrawn`), kept for clients written against it. With `q`, it is the earlier search's result; new clients should read `rows`.
 
 Request (test data):
 
 ```http
-GET /staff/v1/kinds/loan/records?q=bank
+GET /staff/v1/kinds/person/records?q=candidate%20one
 ```
 
 Response `200`:
@@ -7094,13 +7236,1066 @@ Cache-Control: no-store
 {
   "as_of": "2032-01-01",
   "data": {
-    "kind": "loan",
-    "records": []
+    "columns": [
+      "name.en",
+      "name.ml",
+      "honorific",
+      "gender_code"
+    ],
+    "kind": "person",
+    "label": "Person",
+    "page": 1,
+    "page_size": 50,
+    "pages": 1,
+    "records": [
+      {
+        "id": "pap-person:01a292c7-a669-797f-806f-a87aa881bd37",
+        "title": "Test Candidate One",
+        "withdrawn": false
+      }
+    ],
+    "rows": [
+      {
+        "current": true,
+        "entity_id": "01a292c7-a669-79ea-afae-75d0d414dc65",
+        "id": "pap-person:01a292c7-a669-797f-806f-a87aa881bd37",
+        "kind": "person",
+        "label": "Test Candidate One",
+        "merged_into": null,
+        "state": "kl",
+        "values": {
+          "gender_code": {
+            "claim_id": "01a292c7-a6cc-7a94-a8a4-426a9751244a",
+            "label": "Female",
+            "source": "0a2e5d331c11",
+            "source_kind": "official_document",
+            "valid_from": "2031-05-10",
+            "value": "female",
+            "verified": false
+          },
+          "name.en": {
+            "claim_id": "01a292c7-a6c4-728a-8068-be48fed54a14",
+            "source": "0a2e5d331c11",
+            "source_kind": "official_document",
+            "valid_from": "2031-05-10",
+            "value": "Test Candidate One",
+            "verified": false
+          }
+        },
+        "verification": {
+          "not_verified": 4,
+          "verified": 0
+        },
+        "withdrawn": false
+      }
+    ],
+    "total": 1
   },
   "error": null,
   "has_error": false,
   "links": {
-    "self": "/staff/v1/kinds/loan/records?q=bank"
+    "self": "/staff/v1/kinds/person/records?q=candidate%20one"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+A linked record comes with its label (test data):
+
+Request (test data):
+
+```http
+GET /staff/v1/kinds/office_term/records?page_size=1
+```
+
+Response `200`:
+
+```http
+Allow: GET, POST, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "columns": [
+      "post_id",
+      "legislature_term_id",
+      "term_key",
+      "person_id",
+      "party_id",
+      "start_on"
+    ],
+    "kind": "office_term",
+    "label": "Office term",
+    "page": 1,
+    "page_size": 1,
+    "pages": 5,
+    "records": [
+      {
+        "id": "pap-term:ocd-division/country:in/state:kl#minister:minister-for-testing@2031",
+        "title": "Test Candidate One · Minister for testing · Kerala",
+        "withdrawn": false
+      }
+    ],
+    "rows": [
+      {
+        "current": true,
+        "entity_id": "01a292c7-a6e4-75ab-a190-3cead1986e09",
+        "id": "pap-term:ocd-division/country:in/state:kl#minister:minister-for-testing@2031",
+        "kind": "office_term",
+        "label": "Test Candidate One · Minister for testing · Kerala",
+        "merged_into": null,
+        "state": "kl",
+        "values": {
+          "end_on": {
+            "value": null,
+            "verified": null
+          },
+          "legislature_term_id": {
+            "label": "20th Test Assembly",
+            "value": "pap-legislature:ocd-division/country:in/state:kl#state_assembly@2031",
+            "verified": null
+          },
+          "person_id": {
+            "claim_id": "01a292c7-a6e7-79d5-9a95-43e815487800",
+            "label": "Test Candidate One",
+            "source": "0a2e5d331c11",
+            "source_kind": "official_document",
+            "valid_from": "2031-05-20",
+            "value": "pap-person:01a292c7-a669-797f-806f-a87aa881bd37",
+            "verified": false
+          },
+          "post_id": {
+            "label": "Minister for testing · Kerala",
+            "value": "pap-post:ocd-division/country:in/state:kl#minister:minister-for-testing",
+            "verified": null
+          }
+        },
+        "verification": {
+          "not_verified": 4,
+          "verified": 0
+        },
+        "withdrawn": false
+      }
+    ],
+    "total": 5
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/kinds/office_term/records?page_size=1"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### Worked-out columns and named tables
+Some tables add columns that are worked out when asked, never stored (rule 5). They sit on each row next to `values`, and a `q` search also looks in them. Statuses and money come from the same rules engine as the public pages, so staff and the public see the same status; a promise or work that is not published yet shows `"code": null, "label": "Not published yet"`. Each column below can be used in `sort` (for object columns the `sort` inside it is used).
+
+| Kind | Columns added | Default order |
+|---|---|---|
+| `post` | `holder` (the current holder's name, or null), `current_holders` (`id`, `label` of every term running today) | label |
+| `legislature_term` | `members_entered` (`entered`: live office terms in it, `seats`), `sitting` (true while it runs today) | label |
+| `election` | `when` (`code` `upcoming`, `polled` or `counted`, from the poll and counting dates and today; `label`), `contests`, `manifestos` (counts) | upcoming first (soonest first), then held ones newest first |
+| `party` | `current_front` (`id`, `label`, or null), from the memberships running today | label |
+| `front` | `member_parties` (`count`, `parties`: names of the member parties today) | label |
+| `local_body` | `wards` (count), `district_now` (`id`, `label`, or null) | label |
+| `district` | `local_bodies_now` (count) | label |
+| `constituency` | `assembly_seats` (Assembly seats of a Lok Sabha seat), `wards_and_bodies` (wards and local bodies linked to an Assembly seat) | label |
+| `promise` | `status` (`code`, `label` such as "No official record yet" or "In progress"), `progress` (`documented`, `target`, `unit`, `evidence`) | label |
+| `work` | `status`, `money` (`sanctioned_paise`, `released_paise`, `spent_paise`, `spent_pct_of_released`), `multi_seat` | label |
+| `affidavit` | `totals_paise` (`assets` and `liabilities`, each by owner such as `self` and `spouse`, plus `all`; subtotal lines left out) | label |
+| `source_record` | `hash12`, `file` (`media_type`, `size_bytes`, or null for a link), `link_only`, `cited` (`claims` and `records` that cite it), `added_at` | newest first |
+| `council_meeting` | `decisions` (count) | meeting date, newest first |
+| `office_term`, `money_event` | none | start date or event date, newest first |
+
+The same tables are served under readable paths, with the same query and answer as `GET /staff/v1/kinds/{kind}/records` (GET only; records are added through `POST /staff/v1/kinds/{kind}/records`):
+
+| Path | Kind |
+|---|---|
+| `GET /staff/v1/posts` | `post` |
+| `GET /staff/v1/house-terms` | `legislature_term` |
+| `GET /staff/v1/office-terms` | `office_term` |
+| `GET /staff/v1/elections` | `election` |
+| `GET /staff/v1/sources` | `source_record` (search by the 12-character ID with `q`) |
+
+Request (test data):
+
+```http
+GET /staff/v1/posts?page_size=2&sort=-holder
+```
+
+One row of the response `200` (`values` left out):
+
+```json
+{
+  "current": true,
+  "current_holders": [
+    {
+      "id": "pap-person:01a292d2-2a79-77f1-b187-b06e50a95986",
+      "label": "Test Councillor Three"
+    }
+  ],
+  "entity_id": "01a292d2-2a7d-77b3-840f-d4b3ff21caf6",
+  "holder": "Test Councillor Three",
+  "id": "pap-post:ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3#councillor",
+  "kind": "post",
+  "label": "Councillor · Ward 3 Test Ward, Testtown Municipality",
+  "merged_into": null,
+  "state": "kl",
+  "verification": {
+    "not_verified": 0,
+    "verified": 0
+  },
+  "withdrawn": false
+}
+```
+
+One row of `GET /staff/v1/sources` (test data, `values` left out):
+
+```json
+{
+  "added_at": "2026-12-20T09:39:35.792089+00:00",
+  "cited": {
+    "claims": 37,
+    "records": 11,
+    "sort": 11
+  },
+  "file": null,
+  "hash12": "b5dc79124708",
+  "id": "pap-src:link:b5dc79124708274804ddff5ef363f3c852290283429c1bc39f5bfd440bceb173",
+  "label": "https://example.org/pap-test/form20.pdf",
+  "link_only": false
+}
+```
+
+A promise row adds, for example, `"status": {"code": "in_progress", "label": "In progress", "sort": 1}` and `"progress": {"documented": 120.0, "evidence": 1, "target": 500.0, "unit": "homes"}`; an affidavit row adds `"totals_paise": {"assets": {"all": 255000000, "self": 5000000, "spouse": 250000000}, "liabilities": {"all": 12000000, "self": 12000000}}`.
+
+### `GET /staff/v1/kinds/{kind}/export`
+A section's table as a CSV file, for the "Export CSV" button. It takes the same filters as `GET /staff/v1/kinds/{kind}/records` (`q`, `withdrawn`, `unverified`, `state`, any field, `sort`) and returns every matching record, not one page. Any staff role may call it.
+
+- The file is UTF-8 with a byte order mark, so Excel shows Malayalam correctly. It downloads as `pap-{kind}-{date}.csv`.
+- Columns: `ID`, `Name shown`, `State`, `Withdrawn` (yes or no), `Values not verified`, then one column per field, headed by the field's label (as in `GET /staff/v1/kinds`). A list value shows its label ("Female"); yes/no fields show yes or no.
+- A link to another record is two columns: its readable name (`Person`) and its ID (`Person (ID)`).
+
+```http
+GET /staff/v1/kinds/person/export?q=candidate
+```
+
+```text
+ID,Name shown,State,Withdrawn,Values not verified,Name (English),Name (Malayalam),Title,Gender
+pap-person:01a29301-6a50-7e30-9309-7373623815fb,Test Candidate One,kl,no,4,Test Candidate One,ടെസ്റ്റ് ഒന്ന്,Smt.,Female
+```
+
+### `POST /staff/v1/kinds/{kind}/import`
+Add or change a section's records from a CSV file in the export's columns: the "Import CSV" button. Needs the editor role. Send `multipart/form-data`:
+
+| Field | Meaning |
+|---|---|
+| `file` | **Required.** A UTF-8 CSV file (Excel's "CSV UTF-8"), at most 2 MB and 2,000 rows. |
+| `reason` | **Required.** Stored with every change. |
+| `source` | The Source box as JSON text, as on every write (a web link, `{"id": …}` or `{"collector": …}`). Needed for rows that add a record; rows that change one may leave it out (each value then cites the source of the value it corrects). |
+
+**How rows are read:**
+- **A row with an `ID`** changes that record, only the values that differ. Fields that are part of the record's ID (such as a term's person and post) are never changed by an import.
+- **A row without an `ID`** adds a record. If the same record exists already, the row counts as unchanged, so importing the same file twice adds nothing.
+- **An empty cell changes nothing**; clear a value on the record's Edit form.
+- **Column headings** are the field labels from the export, or field keys. `Name shown`, `State`, `Withdrawn` and `Values not verified` are ignored.
+- **Links to other records:** the `… (ID)` column if filled; otherwise the name must match exactly one live record of the right kind. A name that matches none or several is a problem, never a guess.
+- **Values:** dates as `YYYY-MM-DD` or `DD-MM-YYYY`; whole numbers and paise in figures (commas allowed, words such as "35 lakh" refused); yes/no; list values as their label or code. Every value goes through the same checks as the Edit form and shows `?` until a checker verifies it.
+
+**All or nothing.** The whole file is checked first. With `?check=1` nothing is saved and the answer shows what would happen. If any row has a problem, nothing is saved and the answer is `422 import_problems`, with the same report in `error.details`.
+
+**The answer:** `kind`, `rows`, `added` (`row`, `id`), `changed` (`row`, `id`, `fields`), `unchanged` (`row`, `id`), `problems` (`row`, `column`, `message`; row 1 is the heading row) and `unknown_columns`.
+
+Request (test data). The file has two rows: row 2 gives an existing person a title, row 3 adds a new person:
+
+```http
+POST /staff/v1/kinds/person/import?check=1
+Content-Type: multipart/form-data
+
+file=people.csv
+reason=From the 2031 members list
+source={"url": "https://example.org/pap-test/list.pdf", "title": "Test list", "publisher": "Test"}
+```
+
+```text
+ID,Name (English),Title,Name (Malayalam),Gender
+pap-person:01a29301-6a50-7e30-9309-7373623815fb,Test Candidate One,Dr.,,
+,Test Csv Person,,ടെസ്റ്റ് വ്യക്തി,Female
+```
+
+Response `200` (`data` only):
+
+```json
+{
+  "added": [{"id": "pap-person:01a29301-7242-7315-92b9-537218b362ad", "row": 3}],
+  "changed": [{"fields": ["honorific"], "id": "pap-person:01a29301-6a50-7e30-9309-7373623815fb", "row": 2}],
+  "check": true,
+  "kind": "person",
+  "problems": [],
+  "rows": 2,
+  "saved": false,
+  "unchanged": [],
+  "unknown_columns": []
+}
+```
+
+A file with a problem answers `422 import_problems` and saves nothing. `details` holds the same report, with each problem by row and column, for example a new person without a Malayalam name:
+
+```json
+{
+  "code": "import_problems",
+  "message": "1 problem(s) in the file; nothing was saved.",
+  "details": {
+    "added": [], "changed": [], "kind": "person",
+    "problems": [{"column": "Name (Malayalam)", "message": "required", "row": 2}],
+    "rows": 1, "unchanged": [], "unknown_columns": []
+  }
+}
+```
+
+A cell equal to the value already shown changes nothing, whichever source the file cites, so importing the same file twice adds and changes nothing.
+
+### `GET /staff/v1/options/{kind}`
+Drop-down choices for a field that points to another record. Withdrawn records and people merged into another are left out. Current records come first: no end date, and for elections, contests, House terms and manifestos the newest. Each option has `id`, `label`, `detail` (a second line that tells similar options apart, such as dates or an LGD code), `current` and `state`.
+
+| Query | Meaning |
+|---|---|
+| `q` | Optional text to look for. |
+| `page`, `page_size` | As in the table. |
+| any field key | As in the table, for example `place_id=…` for the posts of one place, or `body_code=…` for one House. |
+| `for_election` | Seats only (`constituency`, `ward`): the seats that fit that election's type. |
+| `for_post` | House terms only: the terms of that post's House. |
+
+Request (test data):
+
+```http
+GET /staff/v1/options/post?page_size=2
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "kind": "post",
+    "options": [
+      {
+        "current": true,
+        "detail": null,
+        "id": "pap-post:ocd-division/country:in/state:kl/mty:999001#chairperson",
+        "label": "Chairperson · Testtown Municipality",
+        "state": "kl"
+      },
+      {
+        "current": true,
+        "detail": null,
+        "id": "pap-post:ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3#councillor",
+        "label": "Councillor · Ward 3 Test Ward, Testtown Municipality",
+        "state": "kl"
+      }
+    ],
+    "page": 1,
+    "page_size": 2,
+    "total": 5
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/options/post?page_size=2"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /staff/v1/lists`
+Every pick list with each code's readable label, and which list each code field uses (`fields`: kind, then field, then list name). Use it to show labels instead of codes.
+
+Request (test data):
+
+```http
+GET /staff/v1/lists
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "fields": {
+      "person": {
+        "gender_code": "gender",
+        "honorific": null
+      }
+    },
+    "lists": {
+      "end_kind": [
+        {
+          "code": "term_end",
+          "label": "Term ended"
+        },
+        {
+          "code": "resigned",
+          "label": "Resigned"
+        },
+        {
+          "code": "died",
+          "label": "Died"
+        }
+      ],
+      "gender": [
+        {
+          "code": "female",
+          "label": "Female"
+        },
+        {
+          "code": "male",
+          "label": "Male"
+        },
+        {
+          "code": "third_gender",
+          "label": "Third gender"
+        }
+      ]
+    }
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/lists"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /staff/v1/records/{id}/sections`
+A record with the records that hang on it, for its View and Edit pages:
+- a person's profile links, office terms, candidacies and party positions
+- an election's contests and manifestos
+- a front's member parties
+- a local body's wards, district links, Assembly segments and council meetings
+- a promise's places, evidence and government statements
+- a work's money events, places and site checks
+
+**The answer:**
+- `record`: the record as a table row.
+- `sections`: one per kind that hangs on it. Each has `kind`, `label`, `via` (the field that names this record), `count` (live records), `columns` and `rows` (table rows). Live records come before withdrawn ones, and current ones first.
+- `images`: the record's images, each with role, file, source, description, credit, licence, withdrawn flag and verification counts.
+
+`only=person_link,office_term` limits the answer to those sections. A merged person's ID leads to the kept person, with `redirected_from`.
+
+Request (test data):
+
+```http
+GET /staff/v1/records/pap-person%3A01a292c7-a669-797f-806f-a87aa881bd37/sections?only=person_link,office_term
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "images": [],
+    "record": {
+      "current": true,
+      "entity_id": "01a292c7-a669-79ea-afae-75d0d414dc65",
+      "id": "pap-person:01a292c7-a669-797f-806f-a87aa881bd37",
+      "kind": "person",
+      "label": "Test Candidate One",
+      "merged_into": null,
+      "state": "kl",
+      "values": {
+        "name.en": {
+          "claim_id": "01a292c7-a6c4-728a-8068-be48fed54a14",
+          "source": "0a2e5d331c11",
+          "source_kind": "official_document",
+          "valid_from": "2031-05-10",
+          "value": "Test Candidate One",
+          "verified": false
+        }
+      },
+      "verification": {
+        "not_verified": 4,
+        "verified": 0
+      },
+      "withdrawn": false
+    },
+    "sections": [
+      {
+        "columns": [
+          "person_id",
+          "link_kind_code",
+          "url"
+        ],
+        "count": 1,
+        "kind": "person_link",
+        "label": "Profile link",
+        "rows": [
+          {
+            "current": true,
+            "entity_id": "01a292c7-a763-7dcc-a371-da08dad3175f",
+            "id": "pap-personlink:pap-person:01a292c7-a669-797f-806f-a87aa881bd37#wikipedia:7a92e3e9dd2a",
+            "kind": "person_link",
+            "label": "Wikipedia: https://example.org/pap-test/wiki/one",
+            "merged_into": null,
+            "state": "kl",
+            "values": {
+              "link_kind_code": {
+                "claim_id": "01a292c7-a768-70c7-92ab-13546249ec31",
+                "label": "Wikipedia",
+                "source": "0a2e5d331c11",
+                "source_kind": "official_document",
+                "valid_from": "2031-05-05",
+                "value": "wikipedia",
+                "verified": false
+              },
+              "url": {
+                "claim_id": "01a292c7-a766-76e8-bff8-55f492e4f1c0",
+                "source": "0a2e5d331c11",
+                "source_kind": "official_document",
+                "valid_from": "2031-05-05",
+                "value": "https://example.org/pap-test/wiki/one",
+                "verified": false
+              }
+            },
+            "verification": {
+              "not_verified": 2,
+              "verified": 0
+            },
+            "withdrawn": false
+          }
+        ],
+        "via": "person_id"
+      }
+    ]
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/records/pap-person:01a292c7-a669-797f-806f-a87aa881bd37/sections?only=person_link,office_term"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /staff/v1/people`
+The Person page table: every person in the database, published or not, withdrawn and merged included. It takes every query of [`GET /staff/v1/kinds/{kind}/records`](#get-staffv1kindskindrecords), plus:
+
+| Query | Meaning |
+|---|---|
+| `published` | `true`: people with a public page; `false`: people without one (withdrawn, merged, or never shown). |
+| `missing=name_ml` | People with no Malayalam name (they can be edited to add one). |
+| `complete` | `true`: all 7 completeness items filled; `false`: at least one missing. |
+| `needs_checking` | `true`: the person or one of their live records still has a value showing `?`. |
+| `sort` | Also `completeness` and `family_verification` (fewest first; `-` for the reverse). |
+
+**Each row adds:**
+- `published`.
+- `malayalam_name_missing`.
+- `completeness`: `filled` of `counted` (7), and `missing`, a list of the missing items, each with `item` and `label`. The 7 items are:
+  - Name (English)
+  - Name (Malayalam)
+  - Title
+  - Gender
+  - at least one live profile link
+  - at least one live office term or election stood in
+  - a portrait
+- `family_verification`: values verified and still showing `?` across the person and their live profile links, office terms, candidacies and party positions. `verification` counts the person's own fields only.
+- `counts`: live profile links, office terms and candidacies.
+
+All of these are worked out when asked; none is stored.
+
+Request (test data):
+
+```http
+GET /staff/v1/people?q=candidate%20one
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "columns": [
+      "name.en",
+      "name.ml",
+      "honorific",
+      "gender_code"
+    ],
+    "kind": "person",
+    "label": "Person",
+    "page": 1,
+    "page_size": 50,
+    "pages": 1,
+    "rows": [
+      {
+        "completeness": {
+          "counted": 7,
+          "filled": 6,
+          "missing": [
+            {
+              "item": "portrait",
+              "label": "A portrait photo"
+            }
+          ],
+          "sort": 6
+        },
+        "counts": {
+          "candidacies": 1,
+          "office_terms": 2,
+          "profile_links": 1
+        },
+        "current": true,
+        "entity_id": "01a292cc-e927-721e-b223-ce8ca2dc5ee4",
+        "family_verification": {
+          "not_verified": 21,
+          "sort": 21,
+          "verified": 0
+        },
+        "id": "pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b",
+        "kind": "person",
+        "label": "Test Candidate One",
+        "malayalam_name_missing": false,
+        "merged_into": null,
+        "published": true,
+        "state": "kl",
+        "values": {
+          "name.en": {
+            "claim_id": "01a292cc-e9b0-79e5-9cb1-d9ba9857e0af",
+            "source": "0a2e5d331c11",
+            "source_kind": "official_document",
+            "valid_from": "2031-05-10",
+            "value": "Test Candidate One",
+            "verified": false
+          },
+          "name.ml": {
+            "claim_id": "01a292cc-e9b4-7219-9549-cbb820990bd1",
+            "source": "0a2e5d331c11",
+            "source_kind": "official_document",
+            "valid_from": "2031-05-10",
+            "value": "ടെസ്റ്റ് ഒന്ന്",
+            "verified": false
+          }
+        },
+        "verification": {
+          "not_verified": 4,
+          "verified": 0
+        },
+        "withdrawn": false
+      }
+    ],
+    "total": 1
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/people?q=candidate%20one"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /staff/v1/people/{id}`
+One person with every stored detail, for the View and Edit pages. It is the answer of [`GET /staff/v1/records/{id}/sections`](#get-staffv1recordsidsections) (the person, their sections and images), plus:
+- `published`.
+- `completeness`: as in the table.
+- `verification`: `verified`, `not_verified`, and `waiting`, every value still showing `?` with its record, field label, claim ID and value. This is the list the verification bar opens.
+- `affidavits`: the affidavits filed with the person's candidacies, as table rows.
+- `external_ids`: official IDs, each with system, scope, key and whether it is retired.
+- `merges`: `merged_into` (the kept person, if this one was merged) and `merged_from` (people merged into this one), each with ID and label.
+
+`only=` limits the sections, as in `sections`. A merged person's ID leads to the kept person, with `redirected_from`. Any other kind of record answers `404`.
+
+Request (test data):
+
+```http
+GET /staff/v1/people/pap-person%3A01a292cc-e925-735e-aea7-c5e15a375e9b?only=person_link
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "affidavits": [],
+    "completeness": {
+      "counted": 7,
+      "filled": 6,
+      "missing": [
+        {
+          "item": "portrait",
+          "label": "A portrait photo"
+        }
+      ],
+      "sort": 6
+    },
+    "external_ids": [
+      {
+        "id": "01a292cc-e92a-7660-a75a-b325e812ae19",
+        "key": "ac-77:test candidate one",
+        "retired": false,
+        "scope": "pap-contest:eci/kl/2031-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+        "system": "eci_result_row",
+        "system_label": "ECI result row"
+      }
+    ],
+    "images": [],
+    "merges": {
+      "merged_from": [],
+      "merged_into": null
+    },
+    "published": true,
+    "record": {
+      "current": true,
+      "entity_id": "01a292cc-e927-721e-b223-ce8ca2dc5ee4",
+      "id": "pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b",
+      "kind": "person",
+      "label": "Test Candidate One",
+      "merged_into": null,
+      "state": "kl",
+      "values": {
+        "name.en": {
+          "claim_id": "01a292cc-e9b0-79e5-9cb1-d9ba9857e0af",
+          "source": "0a2e5d331c11",
+          "source_kind": "official_document",
+          "valid_from": "2031-05-10",
+          "value": "Test Candidate One",
+          "verified": false
+        }
+      },
+      "verification": {
+        "not_verified": 4,
+        "verified": 0
+      },
+      "withdrawn": false
+    },
+    "sections": [
+      {
+        "columns": [
+          "person_id",
+          "link_kind_code",
+          "url"
+        ],
+        "count": 1,
+        "kind": "person_link",
+        "label": "Profile link",
+        "rows": [
+          {
+            "current": true,
+            "entity_id": "01a292cc-eaa9-774b-a680-829ab4ffdbc6",
+            "id": "pap-personlink:pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b#wikipedia:7a92e3e9dd2a",
+            "kind": "person_link",
+            "label": "Wikipedia: https://example.org/pap-test/wiki/one",
+            "merged_into": null,
+            "state": "kl",
+            "values": {
+              "url": {
+                "claim_id": "01a292cc-eaad-7715-bdc4-167aa868ef12",
+                "source": "0a2e5d331c11",
+                "source_kind": "official_document",
+                "valid_from": "2031-05-05",
+                "value": "https://example.org/pap-test/wiki/one",
+                "verified": false
+              }
+            },
+            "verification": {
+              "not_verified": 2,
+              "verified": 0
+            },
+            "withdrawn": false
+          }
+        ],
+        "via": "person_id"
+      }
+    ],
+    "verification": {
+      "not_verified": 21,
+      "verified": 0,
+      "waiting": [
+        {
+          "claim_id": "01a292cc-e9b0-79e5-9cb1-d9ba9857e0af",
+          "field": "name.en",
+          "field_label": "Name (English)",
+          "kind": "person",
+          "record": "pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b",
+          "record_label": "Test Candidate One",
+          "value": "Test Candidate One",
+          "value_label": null
+        },
+        {
+          "claim_id": "01a292cc-e9b4-7219-9549-cbb820990bd1",
+          "field": "name.ml",
+          "field_label": "Name (Malayalam)",
+          "kind": "person",
+          "record": "pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b",
+          "record_label": "Test Candidate One",
+          "value": "ടെസ്റ്റ് ഒന്ന്",
+          "value_label": null
+        }
+      ]
+    }
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/people/pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b?only=person_link"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
+### `GET /staff/v1/records/{id}/cited-by`
+Every record and field that cites a source: the "Cited by" part of a source's Edit form. `{id}` is the source's public ID, entity UUID or 12-character ID. Any staff role may call it. Any other kind of record answers `400`.
+
+| Query | Meaning |
+|---|---|
+| `kind` | Only records of this kind, such as `person` or `office_term`. |
+| `page`, `page_size` | Page from 1; 1 to 200 rows a page, default 50. |
+
+**The answer:**
+- `source`: `id` and `label` of the source.
+- `total`, `page`, `page_size`, `pages`.
+- `by_kind`: how many records of each kind cite it (`kind`, `label`, `records`), for filter chips.
+- `rows`, newest citation first, one per record:
+  - `id`, `kind`, `kind_label`, `label` (a readable name, never an ID)
+  - `fields`: the fields whose values cite this source (`key`, `label`)
+  - `claims`: how many values, old ones included, cite it
+  - `latest`: when it was last cited
+
+Request (test data):
+
+```http
+GET /staff/v1/records/b5dc79124708/cited-by?page_size=1
+```
+
+Response `200` (`data` only; `by_kind` cut to its first 3 entries):
+
+```json
+{
+  "by_kind": [
+    {
+      "kind": "candidacy",
+      "label": "Candidacy",
+      "records": 2
+    },
+    {
+      "kind": "constituency",
+      "label": "Constituency (seat)",
+      "records": 2
+    },
+    {
+      "kind": "contest",
+      "label": "Contest (one seat in one election)",
+      "records": 1
+    }
+  ],
+  "page": 1,
+  "page_size": 1,
+  "pages": 11,
+  "rows": [
+    {
+      "claims": 4,
+      "fields": [
+        {
+          "key": "name.en",
+          "label": "Name (English)"
+        },
+        {
+          "key": "name.ml",
+          "label": "Name (Malayalam)"
+        },
+        {
+          "key": "parent_pc_id",
+          "label": "Lok Sabha seat it lies in"
+        },
+        {
+          "key": "reservation_code",
+          "label": "Reserved for"
+        }
+      ],
+      "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+      "kind": "constituency",
+      "kind_label": "Constituency (seat)",
+      "label": "Testac (AC 77)",
+      "latest": "2026-12-20T09:48:56.132385+00:00"
+    }
+  ],
+  "source": {
+    "id": "pap-src:link:b5dc79124708274804ddff5ef363f3c852290283429c1bc39f5bfd440bceb173",
+    "label": "https://example.org/pap-test/form20.pdf"
+  },
+  "total": 11
+}
+```
+
+### `GET /staff/v1/records/{id}/history`
+The change history of a record and of the records attached to it, newest first, for the History tab of every View and Edit page. For a person it covers the person and their profile links, office terms, candidacies, party positions, affidavits and photos. For an election it covers the election, its contests and its manifestos, and so on for every kind. Nothing new is stored: it reads the claims ledger, Verified clicks and person merges.
+
+| Query | Meaning |
+|---|---|
+| `include` | `sections` (default): the record and its attached records; `self`: the record only. |
+| `change` | `added`, `changed`, `cleared`, `withdrawn`, `restored`, `verified`, `merged` or `merge_reversed`. |
+| `kind`, `field`, `record` | Only changes to that kind, field or attached record. |
+| `from`, `to` | Dates (`YYYY-MM-DD`) of when the change was recorded. |
+| `page`, `page_size` | As in the tables (default 50 a page). |
+
+**Each entry:**
+- `at`: when the change was recorded.
+- `change`.
+- `record`, `record_label`, `kind`, `kind_label`: which record changed.
+- `field`, `field_label`: which field changed.
+- `before` and `after`: each a value, with a `label` for list values and linked records; null when there is none.
+- `valid_from`, `reason`.
+- `source`: its 12-character `id`, `title` and `kind`.
+- `claim_id`.
+- `recorded_by`: a service name (such as `importer`) or the roles of the staff member who made the change (such as `editor`). It is never a person's name.
+
+Merge entries carry `merge_id`. The answer also gives `records`, the number of records covered, and `total`.
+
+Request (test data):
+
+```http
+GET /staff/v1/records/pap-person%3A01a292cc-e925-735e-aea7-c5e15a375e9b/history?page_size=2
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "entries": [
+      {
+        "after": {
+          "label": "Dr.",
+          "value": "Dr."
+        },
+        "at": "2026-12-20T09:33:51.336111+00:00",
+        "before": {
+          "label": "Smt.",
+          "value": "Smt."
+        },
+        "change": "changed",
+        "claim_id": "01a292cc-f0da-734c-ab0d-057d3f525975",
+        "field": "honorific",
+        "field_label": "Title",
+        "kind": "person",
+        "kind_label": "Person",
+        "reason": {
+          "en": "Spelling fixed from the official list."
+        },
+        "record": "pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b",
+        "record_label": "Test Candidate One",
+        "recorded_by": "admin",
+        "source": {
+          "id": "0a2e5d331c11",
+          "kind": "editorial",
+          "title": "Members of the Test Assembly"
+        },
+        "valid_from": "2031-05-10"
+      },
+      {
+        "after": {
+          "value": 0
+        },
+        "at": "2026-12-20T09:33:51.336111+00:00",
+        "before": null,
+        "change": "added",
+        "claim_id": "01a292cc-ead8-76a4-bf95-40c6f1e1f07f",
+        "field": "declared_case_count",
+        "field_label": "Pending cases declared",
+        "kind": "affidavit",
+        "kind_label": "Affidavit (Form 26)",
+        "reason": null,
+        "record": "pap-affidavit:eci/kl/2031-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b@2031-03-20",
+        "record_label": "Affidavit · Test Candidate One · Test Assembly 2031 · Testac (AC 77)",
+        "recorded_by": "importer",
+        "source": {
+          "id": "11f1b85aeee2",
+          "kind": "official_document",
+          "title": "Affidavit, Test Candidate One"
+        },
+        "valid_from": "2031-03-20"
+      }
+    ],
+    "id": "pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b",
+    "include": "sections",
+    "label": "Test Candidate One",
+    "page": 1,
+    "page_size": 2,
+    "records": 6,
+    "total": 30
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/records/pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b/history?page_size=2"
   },
   "meta": {
     "lang": "en"
@@ -7193,6 +8388,7 @@ Adds a record. A `source` is required. The new record gets the same ID the loade
 
 - A person whose name matches an existing person answers `409 possible_duplicate`, listing them. Open the existing one, or resend with `force_new: true` if it really is a different person.
 - A record that already exists answers `409 exists` with `details.id`. If it is withdrawn, restore it instead.
+- Every field with `required_on_create: true` in `GET /staff/v1/kinds` must be given, or the answer is `400` with `details.missing`. A person needs both `name.en` and `name.ml` (in Malayalam script). People added before this rule can still be edited without a Malayalam name, but once they have one it cannot be cleared.
 
 Request (test data):
 
@@ -7568,14 +8764,282 @@ Cache-Control: no-store
 }
 ```
 
+### Warnings before a save
+
+A **warning** points out something staff should look at before saving, such as a similar person already in PAP, or a verified value about to show `?` again. A warning is not an error: errors (the table in [Edit error codes](#edit-error-codes)) block a save, while a warning can be accepted.
+
+Every add (`POST /staff/v1/kinds/{kind}/records` and `POST /staff/v1/records/{id}/add/{kind}`), correction (`PATCH` and `PUT /staff/v1/records/{id}`) and withdraw (`DELETE /staff/v1/records/{id}`) answers a `warnings` list. Each warning has:
+
+| Field | Meaning |
+|---|---|
+| `code` | What the warning is about (table below). |
+| `field` | The field it is about, or null for the whole record. Show the warning next to that field. |
+| `message` | A sentence to show as it is. |
+| `links` | Records to open, each `{"id", "label"}`, such as the similar person. |
+| `needs_accepting` | `true`: the save is refused until the warning is accepted. `false`: a note only. |
+
+**The flow:**
+
+1. Send the write with `?check=1` (the Preview step). It saves nothing and answers the warnings, with errors first if there are any.
+2. Show each warning. For the ones with `needs_accepting: true`, staff tick "I have read this".
+3. Send the same write without `?check=1`, adding `"accept_warnings": ["<code>", ...]` to the body with the codes staff accepted.
+4. A save that leaves out a warning that needs accepting answers `409 warnings_not_accepted` and saves nothing. `details.warnings` holds every warning and `details.missing` the codes not accepted. A warning raised after the preview (because someone else changed the data meanwhile) is caught the same way, so nobody skips one by accident.
+
+`accept_warnings` must be a list of codes; anything else answers `400`. Accepting a code that was not raised does nothing.
+
+| `code` | When | Needs accepting |
+|---|---|---|
+| `similar_person` | Adding a person whose name matches one in PAP closely (also when `force_new` is sent for the exact same name). `links` lists the people. | yes |
+| `before_house_term` | An office term starts before its House or council term's first sitting. | yes |
+| `after_house_term` | An office term starts after its House or council term ended. | yes |
+| `open_after_house_ended` | An office term has no end date though its House or council term has ended. | yes |
+| `source_link_only` | The source is link-only, so the value will not be published. | yes |
+| `source_after_value` | The source's document date is after the value's start date. | yes |
+| `changes_verified` | A correction replaces a value a checker verified; the new value shows `?` again. | yes |
+| `hides_public_page` | Withdrawing a person hides their public page and their name in every list. | yes |
+| `withdraws_verified` | Withdrawing a record with verified values. | yes |
+| `nothing_to_change` | A correction where every value equals the one shown. | no |
+| `malayalam_name_missing` | Editing a person who still has no Malayalam name (D2): a reminder to add it. | no |
+
+Real preview of correcting a verified English name (`PATCH /staff/v1/records/pap-person%3A01a2931e-…?check=1`, the `data` part):
+
+```json
+{
+  "warnings": [
+    {
+      "code": "changes_verified",
+      "field": "name.en",
+      "links": [],
+      "message": "A checker verified Name (English); the new value will show ? again until it is verified.",
+      "needs_accepting": true
+    }
+  ],
+  "check": true,
+  "saved": false
+}
+```
+
+The same write sent without `accept_warnings`:
+
+```json
+{
+  "status": 409,
+  "has_error": true,
+  "data": null,
+  "error": {
+    "code": "warnings_not_accepted",
+    "details": {
+      "missing": [
+        "changes_verified"
+      ],
+      "warnings": [
+        {
+          "code": "changes_verified",
+          "field": "name.en",
+          "links": [],
+          "message": "A checker verified Name (English); the new value will show ? again until it is verified.",
+          "needs_accepting": true
+        }
+      ]
+    },
+    "message": "Read the warnings and send their codes in `accept_warnings` to save anyway."
+  }
+}
+```
+
+Sent again with `"accept_warnings": ["changes_verified"]`, it saves (`"saved": true`) and still lists the warning it accepted.
+
+### Previews: readable labels and effects
+
+The Preview step (`?check=1`) and the saved answer of every write now carry what the confirm screen needs (N17), so the console never shows IDs or codes:
+
+- **Corrections** (`PATCH`, `PUT`): each item of `changed` adds `label` (the field's name), and its `before` and `after` add `label`, a readable value for links, pick lists and yes/no fields (`null` for plain text, which reads as it is). The answer adds `record` (`{"id", "label"}`).
+- **Adds:** each item of `values` adds `label` (the field's name) and `value_label` (the readable value, or `null` for plain text).
+- **Every write, merge and Verified click** adds `effects`: what else happens, each `{"code", "message", "links"}`.
+
+| Effect `code` | On | Meaning |
+|---|---|---|
+| `shows_unverified` | add, correction | The new values show `?` until a checker verifies them. |
+| `pages_refreshed` | correction | The public pages that show this record are refreshed. |
+| `hidden` | withdraw | The record stops showing on the public site and in drop-downs; it can be restored. |
+| `withdrawn_with_it` | withdraw with `cascade` | The attached records withdrawn in the same step, listed in `links`. |
+| `shown_again` | restore | The record shows again with the values it had. |
+| `redirects` | merge | The retired person's ID and page lead to the person kept. The answer also adds `people` (both, with labels). |
+| `split_again` | reverse a merge | The two people show separately again. |
+| `question_mark_dropped` | Verified, bulk verify | How many values stop showing `?`. |
+
+Real `data` of the preview above (the parts this adds):
+
+```json
+{
+  "changed": [
+    {
+      "after": {
+        "claim_id": "01a2931e-f1b7-7b5b-896f-3c03765e9a5f",
+        "label": null,
+        "source": "0a2e5d331c11",
+        "source_kind": "editorial",
+        "valid_from": "2031-05-10",
+        "value": "Test Candidate Uno",
+        "verified": false
+      },
+      "before": {
+        "claim_id": "01a2931e-eb73-728e-8316-66e8fb7bc67b",
+        "label": null,
+        "value": "Test Candidate One"
+      },
+      "field": "name.en",
+      "label": "Name (English)"
+    }
+  ],
+  "record": {
+    "id": "pap-person:01a2931e-eb04-7f03-b172-bb053e13ea3f",
+    "label": "Test Candidate Uno"
+  },
+  "effects": [
+    {
+      "code": "shows_unverified",
+      "links": [],
+      "message": "1 new value(s) will show ? until a checker verifies them."
+    },
+    {
+      "code": "pages_refreshed",
+      "links": [
+        {
+          "id": "pap-person:01a2931e-eb04-7f03-b172-bb053e13ea3f",
+          "label": "Test Candidate Uno"
+        }
+      ],
+      "message": "The public pages that show this record are refreshed."
+    }
+  ]
+}
+```
+
+### `POST /staff/v1/records/{id}/add/{kind}`
+
+Adds a record on its parent's page (D33): an office term from a person's Edit form, a contest from an election's, a ward from a local body's. `{id}` is the parent; the parent field of the new record is filled in from the address, so the form has no drop-down for it. Same body, `?check=1`, warnings and answer as [`POST /staff/v1/kinds/{kind}/records`](#post-staffv1kindskindrecords). Editors only.
+
+- `?via=<field>` picks the field when the kind can hang on the parent in more than one way.
+- Sending the parent field with a different record answers `400 wrong_parent`. A kind that cannot hang on this parent answers `400`.
+- The parent must be live.
+
+### What to add next: `next`
+
+Every add and correction answers `next`, a list of follow-on records the console can offer, each already filled in (D33, N50). Nothing is saved until staff confirm; each offer goes through Preview and Confirm like any write, cites a source and shows `?` until verified.
+
+| `action` | Offered after | What it fills in |
+|---|---|---|
+| `add_office_term` | A candidacy saved with result `won`. | The person, the post of the seat (MLA, MP, councillor), the House or council term formed by that election, the party, the start date (the counting date) and how it began (`elected` or `by_election`). The source defaults to the one the candidacy cites. |
+| `add_contests_for_all_seats` | A new general election. | A path to add a contest for every seat of that type in the state in one step. |
+| `add_wards` | A new local body. | A path to add its wards as a range. |
+
+Each offer has `label` (a sentence for the button), `method`, `path`, `body` (the filled-in write; add a `reason`), `missing` (fields PAP cannot fill yet, which staff must pick) and `note`.
+
+Real answer of adding a won candidacy on a person's page (the `data` part, shortened):
+
+```json
+{
+  "id": "pap-candidacy:eci/kl/2033-02/ac-bye-77#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a2931e-eb33-7c7e-8246-d174d6c5035e",
+  "kind": "candidacy",
+  "values": {
+    "party_id": {
+      "claim_id": "01a2931e-f2bb-737b-8b33-5c8050dc5d7a",
+      "label": "Party",
+      "value": "independent",
+      "value_label": "Independent"
+    },
+    "result": {
+      "claim_id": "01a2931e-f2be-7c44-88ab-7c77d48a6b87",
+      "label": "Declared result",
+      "value": "won",
+      "value_label": "Won"
+    }
+  },
+  "effects": [
+    {
+      "code": "shows_unverified",
+      "links": [],
+      "message": "The new candidacy shows ? until a checker verifies it."
+    }
+  ],
+  "next": [
+    {
+      "action": "add_office_term",
+      "body": {
+        "source": {
+          "id": "a423e90c3767"
+        },
+        "values": {
+          "party_id": "independent",
+          "person_id": "pap-person:01a2931e-eb33-7c7e-8246-d174d6c5035e",
+          "post_id": "pap-post:ocd-division/country:in/state:kl/delimitation:2008/ac:77#mla",
+          "start_kind_code": "by_election",
+          "start_on": "2033-02-13"
+        }
+      },
+      "label": "Add the office term Test Candidate Two won (Testac (AC 77))",
+      "method": "POST",
+      "missing": [
+        "legislature_term_id"
+      ],
+      "note": "Check the post and the House term; PAP holds no House or council term for it yet, so add that first. The source defaults to the one the candidacy cites; add a reason.",
+      "path": "/staff/v1/records/pap-person%3A01a2931e-eb33-7c7e-8246-d174d6c5035e/add/office_term"
+    }
+  ],
+  "warnings": []
+}
+```
+
+Here the by-election formed no House term in PAP yet, so `legislature_term_id` is in `missing`.
+
+### `POST /staff/v1/records/{id}/contests/all-seats`
+
+Adds a contest for every seat of the election's type in its state (for example all 140 Assembly seats), with one source and reason. `{id}` is the election. Body: `{"source": {…}, "reason": "…"}`. Editors only.
+
+- All or nothing, up to 500 records. Seats that already have a contest in this election are listed in `already_there` and not added again, so sending it twice adds nothing.
+- `?check=1` previews the list and saves nothing.
+- `400` if PAP holds no seats of that type in the state yet.
+
+### `POST /staff/v1/records/{id}/wards/range`
+
+Adds the wards of a local body as a range. `{id}` is the local body. Body: `{"from": 1, "to": 74, "delimitation_year": 2025, "source": {…}, "reason": "…"}` (`from` defaults to 1). Editors only.
+
+- All or nothing, up to 500 wards. Wards that exist are listed in `already_there`.
+- Whole numbers from 1 upwards; anything else answers `400`.
+
+Real preview (`?check=1`, the `data` part):
+
+```json
+{
+  "added": [
+    {
+      "id": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:40",
+      "label": "Ward 40, Testtown Municipality"
+    },
+    {
+      "id": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:41",
+      "label": "Ward 41, Testtown Municipality"
+    }
+  ],
+  "already_there": [],
+  "check": true,
+  "kind": "ward",
+  "local_body": "ocd-division/country:in/state:kl/mty:999001",
+  "saved": false
+}
+```
+
 ### Edit error codes
 
 | HTTP | `code` | Meaning, and what to show |
 |---|---|---|
 | 400 | `bad_request` | A value or the request was refused. `details.fields` maps each field to its problem; every problem comes at once. |
 | 400 | `unknown_field` | The kind has no such field. Statuses and totals are never fields. |
+| 400 | `wrong_parent` | Adding on a parent's page: the body names a different parent. |
 | 404 | `not_found` | No such record or kind. |
 | 409 | `changed_meanwhile` | Someone else edited the field. Reload the record. |
+| 409 | `warnings_not_accepted` | The save raised warnings that need accepting (`details.warnings`, `details.missing`). Show them and resend with `accept_warnings`. See [Warnings before a save](#warnings-before-a-save). |
 | 409 | `exists` | The record already exists (`details.id`). Restore it if it is withdrawn. |
 | 409 | `possible_duplicate` | A record with the same name exists (`details`). Open it, or resend with `force_new`. |
 | 409 | `has_children` | Other records belong to this one (`details.children`). Offer `cascade`. |
@@ -7602,6 +9066,217 @@ Cache-Control: no-store
 > - **IDs never change.** Correcting a name or title keeps the ID. The page slug follows the new name, and old links keep working.
 > - **Sources.** A source's file, hash and link never change; its title, publisher, reference, date, type and page count can be corrected. Marking a source link-only (`publishable: false`) cannot be undone here. A source cited by any live record cannot be withdrawn.
 > - **Documents added twice.** A document re-added after its first entry was withdrawn gets a new ID ending in `~2`. The old one then cannot be restored while the new one is live.
+
+### `GET /staff/v1/overview`
+Every statistic of the console's Dashboard page in one answer, shaped for charts. Everything is counted when asked, never stored. Any staff role may call it.
+
+| Query | Meaning |
+|---|---|
+| `days` | How many days of activity to return, 7 to 365; default 30. |
+| `state` | Only records of this state, such as `kl`. Merge cases and readers' reports are counted for every state. |
+
+**The answer:**
+- `totals`: live `records`, `withdrawn`, `verified_values`, `unverified_values` (values shown now) and `verified_share` (per cent, or null when there are no values). For the headline tiles.
+- `sections`: the side-menu groups (People and offices, Elections, Parties and fronts, Places, Manifestos and promises, Works and site checks, Funds, Declarations, Councils, Sources and reference), each with one row per kind: `records`, `withdrawn`, `verified_values`, `unverified_values`. For a bar chart per group.
+- `people`: `total`, `published`, `not_published`, `malayalam_name_missing`, `with_portrait` (people merged into another are left out).
+- `waiting_for_checker`: the 10 kinds with the most values still showing `?`, most first.
+- `activity`: `days` and `series`, one entry per day, oldest first, with `values_changed` (values added, changed, withdrawn or restored) and `values_verified`. For a line chart.
+- `coverage`: `states` (the coverage states in use, with labels) and `datasets`, each with `counts` by state and `places`. For a stacked bar per dataset.
+- `queues`: `merge_cases_open`, `reports_open`, `rti_requests_open`.
+
+Request (test data):
+
+```http
+GET /staff/v1/overview?days=7
+```
+
+Response `200` (`data` only; `sections` cut to its first group and two kinds, `activity.series` to the last two days, `waiting_for_checker` to two rows):
+
+```json
+{
+  "activity": {
+    "days": 7,
+    "series": [
+      {
+        "date": "2026-12-19",
+        "values_changed": 0,
+        "values_verified": 0
+      },
+      {
+        "date": "2026-12-20",
+        "values_changed": 163,
+        "values_verified": 0
+      }
+    ]
+  },
+  "as_of": "2026-12-20",
+  "coverage": {
+    "datasets": [
+      {
+        "counts": {
+          "requested": 1
+        },
+        "dataset": "affidavits_mla_and_mp_candidates",
+        "label": "Affidavits MLA and MP candidates",
+        "places": 1
+      }
+    ],
+    "states": [
+      {
+        "code": "requested",
+        "label": "Requested"
+      }
+    ]
+  },
+  "people": {
+    "malayalam_name_missing": 0,
+    "not_published": 0,
+    "published": 4,
+    "total": 4,
+    "with_portrait": 0
+  },
+  "queues": {
+    "merge_cases_open": 1,
+    "reports_open": 0,
+    "rti_requests_open": 0
+  },
+  "sections": [
+    {
+      "group": "People and offices",
+      "kinds": [
+        {
+          "kind": "person",
+          "label": "Person",
+          "records": 4,
+          "unverified_values": 15,
+          "verified_values": 0,
+          "withdrawn": 0
+        },
+        {
+          "kind": "person_link",
+          "label": "Profile link",
+          "records": 1,
+          "unverified_values": 2,
+          "verified_values": 0,
+          "withdrawn": 0
+        }
+      ]
+    }
+  ],
+  "state": null,
+  "totals": {
+    "records": 59,
+    "unverified_values": 160,
+    "verified_share": 0.0,
+    "verified_values": 0,
+    "withdrawn": 0
+  },
+  "waiting_for_checker": [
+    {
+      "kind": "office_term",
+      "label": "Office term",
+      "unverified_values": 17
+    },
+    {
+      "kind": "affidavit_asset",
+      "label": "Asset (affidavit)",
+      "unverified_values": 15
+    }
+  ]
+}
+```
+
+### `GET /staff/v1/search`
+The console's search box in the top bar: every kind of record, published or not, withdrawn ones included and flagged. It matches:
+- the words of any name, title or text value shown now, in English or Malayalam, as a part of the text or a near spelling;
+- a person's name typed any way ("vd sadishan" for "V. D. Satheesan"), as the public search does;
+- an ID pasted in: a public ID, an entity UUID or a source's 12-character ID.
+
+Any staff role may call it.
+
+| Query | Meaning |
+|---|---|
+| `q` | **Required**, at least 2 characters. |
+| `kind` | Only records of this kind, such as `person`. |
+| `limit` | 1 to 50 results; default 20. |
+
+**The answer:** `q`, `total` (all matches), `by_kind` (matches per kind, most first, for filter chips) and `results`, best first; on a tie a match on the record's own name or title comes first. Each result has `id`, `kind`, `kind_label`, `label` (a readable name), `state`, `withdrawn`, `matched` (`field`, its `label`, and the `text` that matched) and `score` (2 for an exact ID, 1 for text that contains `q`, lower for near spellings). Open a result with `GET /staff/v1/records/{id}`, or `GET /staff/v1/people/{id}` for a person.
+
+Request (test data, a misspelt name):
+
+```http
+GET /staff/v1/search?q=tst%20candidat%20one&limit=3
+```
+
+Response `200` (`data` only):
+
+```json
+{
+  "by_kind": [
+    {
+      "count": 2,
+      "kind": "candidacy",
+      "label": "Candidacy"
+    },
+    {
+      "count": 2,
+      "kind": "person",
+      "label": "Person"
+    },
+    {
+      "count": 1,
+      "kind": "affidavit",
+      "label": "Affidavit (Form 26)"
+    }
+  ],
+  "q": "tst candidat one",
+  "results": [
+    {
+      "id": "pap-person:01a292e3-378f-709d-a751-29bd4a0817c8",
+      "kind": "person",
+      "kind_label": "Person",
+      "label": "Test Candidate One",
+      "matched": {
+        "field": "name.en",
+        "label": "Name (English)",
+        "text": "Test Candidate One"
+      },
+      "score": 0.737,
+      "state": "kl",
+      "withdrawn": false
+    },
+    {
+      "id": "pap-affidavit:eci/kl/2031-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a292e3-378f-709d-a751-29bd4a0817c8@2031-03-20",
+      "kind": "affidavit",
+      "kind_label": "Affidavit (Form 26)",
+      "label": "Affidavit · Test Candidate One · Test Assembly 2031 · Testac (AC 77)",
+      "matched": {
+        "field": "name_in_affidavit",
+        "label": "Name as written in the affidavit",
+        "text": "Test Candidate One"
+      },
+      "score": 0.636,
+      "state": "kl",
+      "withdrawn": false
+    },
+    {
+      "id": "pap-candidacy:eci/kl/2031-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a292e3-378f-709d-a751-29bd4a0817c8",
+      "kind": "candidacy",
+      "kind_label": "Candidacy",
+      "label": "Test Candidate One · Test Assembly 2031 · Testac (AC 77)",
+      "matched": {
+        "field": "name_on_ballot",
+        "label": "Name on the ballot",
+        "text": "Test Candidate One"
+      },
+      "score": 0.636,
+      "state": "kl",
+      "withdrawn": false
+    }
+  ],
+  "total": 5
+}
+```
 
 ## 30. Verified
 
@@ -7710,6 +9385,89 @@ Cache-Control: no-store
   },
   "schema_version": "1.0.0",
   "status": 200
+}
+```
+
+### `POST /staff/v1/verify`
+Verify many records at once: the "Verify selected" action of the To verify page. Needs the checker role (admins may too). Add `?check=1` to preview: the answer is the same and nothing is saved.
+
+| Body | Meaning |
+|---|---|
+| `items` | The ticked records, each `{"id", "fields"?, "expected"?}` as for one record: without `fields` every value shown is verified; `expected` (field → the `claim_id` the checker saw) skips the record if a value changed meanwhile. At most 500. |
+| `all` | Instead of `items`: every record still showing `?`, optionally of one kind (`{"kind": "person"}` or `{}`), the longest waiting first, up to 500. `more` in the answer says whether more are waiting. |
+| `reason` | Optional; default "Checked against the cited source." |
+
+Each value still gets its own Verified event, recorded as the signed-in checker. A record is **skipped, not refused**, when it changed since the page loaded (`changed_meanwhile`), was withdrawn (`withdrawn`), lies outside the checker's states (`out_of_scope`), was not found (`not_found`) or shows no value; the others are verified. Only a malformed body answers `400`.
+
+**The answer:** `verified_records`, `verified_values`, `already_verified_values`, `skipped_records`, `more`, `records` (one per record, as `POST /staff/v1/records/{id}/verify` answers) and `skipped` (`id`, `kind`, `reason`, `message`, and `details` where given).
+
+Request (test data):
+
+```http
+POST /staff/v1/verify
+Content-Type: application/json
+```
+
+```json
+{
+  "items": [
+    {
+      "id": "pap-person:01a292dd-931b-796a-babd-e51980ad88ef",
+      "fields": [
+        "name.en",
+        "gender_code"
+      ]
+    },
+    {
+      "id": "pap-person:01a292dd-9347-7393-8e49-016e048176af",
+      "expected": {
+        "name.en": "01000000-0000-7000-8000-000000000000"
+      }
+    }
+  ]
+}
+```
+
+Response `200` (`data` only; the second person's name changed after the page loaded):
+
+```json
+{
+  "already_verified_values": 0,
+  "check": false,
+  "more": false,
+  "records": [
+    {
+      "already_verified": [],
+      "claims": {
+        "gender_code": "01a292dd-9389-74aa-a4f8-74ceec0b3e1a",
+        "name.en": "01a292dd-9380-7b66-8c6e-55e884544a9a"
+      },
+      "id": "pap-person:01a292dd-931b-796a-babd-e51980ad88ef",
+      "kind": "person",
+      "verified": [
+        "name.en",
+        "gender_code"
+      ]
+    }
+  ],
+  "saved": true,
+  "skipped": [
+    {
+      "details": {
+        "no_longer_shown": [],
+        "now_shown": {
+          "name.en": "01a292dd-935b-7ac0-8850-585b1925c64a"
+        }
+      },
+      "id": "pap-person:01a292dd-9347-7393-8e49-016e048176af",
+      "kind": "person",
+      "message": "A value changed after you opened the record; look again before verifying.",
+      "reason": "changed_meanwhile"
+    }
+  ],
+  "skipped_records": 1,
+  "verified_records": 1,
+  "verified_values": 2
 }
 ```
 
@@ -7924,12 +9682,16 @@ const res = await fetch(`${BASE}/staff/v1/documents`, {
 ```
 
 ### `POST /staff/v1/documents`
-A source document: a PDF or image (jpg, png, webp) up to 50 MB, kept in the private archive as a source record.
+A source document up to 10 MB (`PAP_MAX_DOCUMENT_MB`, 1 to 10), kept on the server's own disk in the private archive (`PAP_ARCHIVE_DIR`) as a source record. The same code stores the portraits; only the folder differs, because a document may not be republishable.
+
+Accepted, read from the file's bytes: PDF; jpg, png, webp; Word, Excel and PowerPoint (`.docx`, `.xlsx`, `.pptx`); OpenDocument (`.odt`, `.ods`, `.odp`); UTF-8 text (`.csv`, `.txt`). Refused with **415 `wrong_type`**: files with macros, password-protected files, old `.doc`/`.xls`/`.ppt` files, damaged files and zips that unpack to more than 100 MB. Too large: **413 `too_large`**.
 
 | Field | Required | Meaning |
 |---|---|---|
 | `file` | yes | The document. |
 | `title`, `publisher` | yes | What it is and who issued it. |
+| `title_ml` | no | The title in Malayalam script. |
+| `page_count` | no | Number of pages, a whole number from 1. |
 | `reason` | yes | Why it is added. |
 | `record_type` | no | The document type (default `other`). |
 | `document_on`, `official_reference`, `original_url` | no | Its date, its own number, its original link. |
@@ -7979,6 +9741,20 @@ Cache-Control: no-store
   "schema_version": "1.0.0",
   "status": 201
 }
+```
+
+### `GET /staff/v1/documents/{source}/file`
+The stored file of an uploaded source, so staff can open it and check it before verifying. Every staff role may call it; the archive is never public. `{source}` is the source's 12-character ID or its `pap-src:sha256:` ID.
+
+- PDFs and images open in the browser (`Content-Disposition: inline`); every other type downloads (`attachment`).
+- The answer carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox` and `Cache-Control: no-store`.
+- **404 `no_file`:** the source is a web link, so there is no file; open its link. **404 `file_missing`:** the file is not on this server. **404 `not_found`:** no such source. **400:** the ID is not a source ID.
+
+```js
+const res = await fetch(`${BASE}/staff/v1/documents/${hash12}/file`, {
+  headers: { Authorization: `Bearer ${access}` },
+});
+const url = URL.createObjectURL(await res.blob()); // open in a new tab or an <iframe>
 ```
 
 ### `POST /staff/v1/records/{id}/images`
@@ -8543,51 +10319,160 @@ Cache-Control: no-store
 }
 ```
 
-### Coverage: `GET /staff/v1/coverage?place=`; `PUT /staff/v1/coverage`
-The coverage register: what we hold for each dataset at a place. It drives the "Not added yet" and "Requested by RTI" states on public pages. `PUT` takes `{place_id, dataset_code, ...}` and a `reason`. "Requested" names the RTI request; a check date is never moved back.
+### Coverage: `GET /staff/v1/coverage/grid`, `GET /staff/v1/coverage?place=`, `PUT /staff/v1/coverage`
+The coverage register: what PAP holds for each dataset at a place, period by period. It drives the "Not added yet" and "Requested by RTI" states on public pages. Rewritten on 20 December 2026 for the coverage page (note N49): no place ID is typed; everything comes back with readable labels.
+
+**Periods.** Each row has a period: `current`, a year (`2026`) or a term (`2025-30`). It is stored in the row's `coverage_key`. Rows the collection loader wrote before periods existed (key `collection`) read as `current`; the first staff set of the current period moves such a row instead of keeping two.
+
+**Inherited states.** A place without a row of its own takes the state recorded for a place that contains it: its local body, its Assembly and Lok Sabha seats, then its district, the nearest first. The public pages do the same.
+
+**States:**
+
+| Code | Label | Meaning |
+|---|---|---|
+| `available` | Available | We hold all of it. |
+| `partial` | Partly available | We hold some of it. |
+| `missing` | Missing | Nobody has published it, or we cannot find it. |
+| `requested` | Requested by RTI | We asked for it under the RTI Act. |
+| `not_added_yet` | Not added yet | It exists, but we have not entered it yet. |
+| `later_phase` | Later phase | Planned for a later phase. |
+| (none) | Not recorded | Nobody has recorded it yet. |
+
+#### `GET /staff/v1/coverage/grid`
+The page's overview: places down the side, datasets across the top. Any staff role.
+
+| Parameter | Meaning |
+|---|---|
+| `level` | `lok_sabha`, `assembly`, `district`, `local_body` or `ward`. |
+| `within` | A place: only the places inside it (a local body's wards, a Lok Sabha seat's Assembly seats, an Assembly seat's local bodies and wards, a district's local bodies). |
+| `state`, `q` | The state code; part of the name in English or Malayalam, or the place ID. |
+| `dataset` | One dataset only. |
+| `coverage_state` | Only places with at least one cell in this state (`not_recorded` for none). |
+| `period` | `current` (default), a year or a term. |
+| `page`, `page_size` | Paging, 1 to 200 a page, default 50. |
+
+Each cell has `state` (code, label, meaning), `inherited` and `inherited_from` (the place it comes from), `last_checked_on`, and `holds`: what PAP holds where it can be counted (a local body's wards, a district's local bodies), otherwise `null`. The answer also has `datasets`, `states`, `summary` (counts by state per dataset), `periods` (for the period drop-down) and paging.
+
+Response `200` (`data` only, test data, `?within=…mty:999001&dataset=wards`):
+
+```json
+{
+  "period": {"code": "current", "label": "Current"},
+  "periods": [{"code": "current", "label": "Current"}, {"code": "2025-30", "label": "2025-30"}],
+  "datasets": [{"code": "wards", "label": "Wards"}],
+  "states": [{"code": "available", "label": "Available", "meaning": "We hold all of it."}, …],
+  "summary": [{"dataset": {"code": "wards", "label": "Wards"}, "counts": {"partial": 1}}],
+  "total": 1, "page": 1, "page_size": 2, "pages": 1,
+  "places": [
+    {
+      "id": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3",
+      "label": "Ward 3 Test Ward, Testtown Municipality",
+      "level": {"code": "ward", "label": "Ward"},
+      "state_code": "kl",
+      "cells": {
+        "wards": {
+          "state": {"code": "partial", "label": "Partly available", "meaning": "We hold some of it."},
+          "inherited": true,
+          "inherited_from": {"id": "ocd-division/country:in/state:kl/mty:999001", "label": "Testtown Municipality"},
+          "last_checked_on": "2026-12-20",
+          "holds": null
+        }
+      }
+    }
+  ]
+}
+```
+
+#### `GET /staff/v1/coverage?place={place}&period=`
+One place, every dataset. Each dataset has `entries` (one per period recorded at the place: `period`, `state`, `last_checked_on`, `last_checked_at`, `source` as `{id, label, link}`, `rti_request` as `{id, label, reference, closed}`, for example "Test office, filed 01-12-2031, reply due 31-12-2031, filed") and `inherited` (the state from a containing place when the place has no row of its own for the period). The earlier `coverage` list (codes only) is kept.
+
+Response `200` (`data` only, test data, datasets without entries left out):
+
+```json
+{
+  "place": {"id": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3", "label": "Ward 3 Test Ward, Testtown Municipality"},
+  "period": {"code": "2025-30", "label": "2025-30"},
+  "datasets": [
+    {
+      "dataset": {"code": "ward_members_and_local_body_heads", "label": "Ward members and local body heads"},
+      "entries": [
+        {
+          "period": {"code": "2025-30", "label": "2025-30"},
+          "state": {"code": "not_added_yet", "label": "Not added yet", "meaning": "It exists, but we have not entered it yet."},
+          "last_checked_on": "2031-12-20",
+          "source": null,
+          "rti_request": null
+        }
+      ],
+      "inherited": null
+    }
+  ],
+  "coverage": [
+    {"dataset_code": "ward_members_and_local_body_heads", "coverage_key": "2025-30", "state": "not_added_yet", "last_checked_at": "…", "source_id": null, "rti_request_id": null}
+  ]
+}
+```
+
+#### `PUT /staff/v1/coverage`
+Sets one state for one dataset and period, at one or many places. Needs the editor role. `?check=1` previews and saves nothing.
+
+| Field | Meaning |
+|---|---|
+| `place_id` or `places` | One place, or a list of up to 500 (picked in the grid). |
+| `include_inside` | `true` also sets the places inside each one (see `within` above). |
+| `dataset_code`, `state` | **Required.** |
+| `period` | `current` (default), a year or a term. |
+| `rti_request_id` | **Required for `requested`:** the RTI request, picked from the RTI register. |
+| `source_id` or `source` | The source that shows the state: an existing one, or the Source box as on every write. |
+| `checked_on` | The date someone checked; never in the future, and a later check date is never moved back. |
+| `reason` | **Required.** |
+
+The answer has `changes` (per place: `place`, `label`, `before` and `after` states) and `warnings`: `many_places` (how many places a set with `include_inside` touches), `same_state` (a place already has this state) and `rti_closed` (the RTI request named for "Requested by RTI" is closed). The earlier keys `place`, `dataset_code`, `state` and `saved_row` are kept.
 
 Request (test data):
 
 ```http
-PUT /staff/v1/coverage
+PUT /staff/v1/coverage?check=1
 Content-Type: application/json
 
 {
-  "place_id": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3",
-  "dataset_code": "site_checks",
-  "reason": "Spelling fixed from the official list.",
-  "state": "partial"
+  "place_id": "ocd-division/country:in/state:kl/mty:999001",
+  "include_inside": true,
+  "dataset_code": "ward_members_and_local_body_heads",
+  "state": "not_added_yet",
+  "period": "2025-30",
+  "checked_on": "2031-12-20",
+  "reason": "Spelling fixed from the official list."
 }
 ```
 
-Response `200`:
-
-```http
-Allow: GET, PUT, HEAD, OPTIONS
-Cache-Control: no-store
-```
+Response `200` (`data` only):
 
 ```json
 {
-  "as_of": "2032-01-01",
-  "data": {
-    "check": false,
-    "dataset_code": "site_checks",
-    "place": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3",
-    "saved": true,
-    "saved_row": true,
-    "state": "partial"
-  },
-  "error": null,
-  "has_error": false,
-  "links": {
-    "self": "/staff/v1/coverage"
-  },
-  "meta": {
-    "lang": "en"
-  },
-  "schema_version": "1.0.0",
-  "status": 200
+  "check": true,
+  "saved": false,
+  "period": {"code": "2025-30", "label": "2025-30"},
+  "dataset": {"code": "ward_members_and_local_body_heads", "label": "Ward members and local body heads"},
+  "changes": [
+    {
+      "place": "ocd-division/country:in/state:kl/mty:999001",
+      "label": "Testtown Municipality",
+      "before": {"code": null, "label": "Not recorded", "meaning": "Nobody has recorded it yet."},
+      "after": {"code": "not_added_yet", "label": "Not added yet", "meaning": "It exists, but we have not entered it yet."}
+    },
+    {
+      "place": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3",
+      "label": "Ward 3 Test Ward, Testtown Municipality",
+      "before": {"code": null, "label": "Not recorded", "meaning": "Nobody has recorded it yet."},
+      "after": {"code": "not_added_yet", "label": "Not added yet", "meaning": "It exists, but we have not entered it yet."}
+    }
+  ],
+  "warnings": [{"code": "many_places", "field": "include_inside", "message": "This sets 2 places."}],
+  "place": "ocd-division/country:in/state:kl/mty:999001",
+  "dataset_code": "ward_members_and_local_body_heads",
+  "state": "not_added_yet",
+  "saved_row": true
 }
 ```
 
@@ -9336,14 +11221,35 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `POST` | `/staff/v1/auth/refresh` | public (sign-in) | [26](#26-signing-in) |
 | `GET` | `/staff/v1/users` | admin | [28](#28-staff-accounts-admins) |
 | `POST` | `/staff/v1/users` | admin | [28](#28-staff-accounts-admins) |
+| `GET` | `/staff/v1/users/roles` | admin | [28](#28-staff-accounts-admins) |
 | `GET` | `/staff/v1/users/{pk}` | admin | [28](#28-staff-accounts-admins) |
 | `PATCH` | `/staff/v1/users/{pk}` | admin | [28](#28-staff-accounts-admins) |
+| `GET` | `/staff/v1/users/{pk}/history` | admin | [28](#28-staff-accounts-admins) |
 | `POST` | `/staff/v1/users/{pk}/roles` | admin | [28](#28-staff-accounts-admins) |
 | `DELETE` | `/staff/v1/users/{pk}/roles/{grant}` | admin | [28](#28-staff-accounts-admins) |
 | `POST` | `/staff/v1/users/{pk}/{deactivate\|reactivate\|password\|unlock\|mfa/reset}` | admin | [28](#28-staff-accounts-admins) |
 | `GET` | `/staff/v1/kinds` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/options/{kind}` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/lists` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/records/{id}/sections` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/people` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/people/{id}` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/records/{id}/history` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/records/{id}/cited-by` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `POST` | `/staff/v1/records/{id}/add/{kind}` | editor | [29](#29-records-find-read-add-correct-withdraw) |
+| `POST` | `/staff/v1/records/{id}/contests/all-seats` | editor | [29](#29-records-find-read-add-correct-withdraw) |
+| `POST` | `/staff/v1/records/{id}/wards/range` | editor | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/overview` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/search` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/kinds/{kind}/records` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/posts` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/house-terms` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/office-terms` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/elections` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/sources` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `POST` | `/staff/v1/kinds/{kind}/records` | editor | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/kinds/{kind}/export` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `POST` | `/staff/v1/kinds/{kind}/import` | editor | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/records/{ref}` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `PUT` | `/staff/v1/records/{ref}` | editor | [29](#29-records-find-read-add-correct-withdraw) |
 | `PATCH` | `/staff/v1/records/{ref}` | editor | [29](#29-records-find-read-add-correct-withdraw) |
@@ -9351,6 +11257,7 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `DELETE` | `/staff/v1/records/{ref}/fields/{field_key}` | editor | [29](#29-records-find-read-add-correct-withdraw) |
 | `POST` | `/staff/v1/records/{ref}/restore` | editor | [29](#29-records-find-read-add-correct-withdraw) |
 | `POST` | `/staff/v1/records/{ref}/verify` | checker | [30](#30-verified) |
+| `POST` | `/staff/v1/verify` | checker | [30](#30-verified) |
 | `GET` | `/staff/v1/unverified` | staff | [30](#30-verified) |
 | `POST` | `/staff/v1/external-ids/{pk}/retire` | editor | [31](#31-official-ids) |
 | `GET` | `/staff/v1/records/{ref}/external-ids` | staff | [31](#31-official-ids) |
@@ -9358,6 +11265,7 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `GET` | `/staff/v1/records/{ref}/observation-sources` | staff | [32](#32-field-observation-documents) |
 | `POST` | `/staff/v1/records/{ref}/observation-sources` | editor | [32](#32-field-observation-documents) |
 | `POST` | `/staff/v1/documents` | editor | [33](#33-files-documents-images-boundaries) |
+| `GET` | `/staff/v1/documents/{source}/file` | staff | [33](#33-files-documents-images-boundaries) |
 | `GET` | `/staff/v1/records/{ref}/boundaries` | staff | [33](#33-files-documents-images-boundaries) |
 | `POST` | `/staff/v1/records/{ref}/boundaries` | editor | [33](#33-files-documents-images-boundaries) |
 | `POST` | `/staff/v1/records/{ref}/images` | editor | [33](#33-files-documents-images-boundaries) |
@@ -9368,6 +11276,7 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `POST` | `/staff/v1/merges/{pk}/reverse` | editor | [34](#34-person-merges) |
 | `GET` | `/staff/v1/coverage` | staff | [35](#35-reference-lists) |
 | `PUT` | `/staff/v1/coverage` | editor | [35](#35-reference-lists) |
+| `GET` | `/staff/v1/coverage/grid` | staff | [35](#35-reference-lists) |
 | `GET` | `/staff/v1/local-body-types` | staff | [35](#35-reference-lists) |
 | `PATCH` | `/staff/v1/local-body-types/{code}` | editor | [35](#35-reference-lists) |
 | `GET` | `/staff/v1/topics` | staff | [35](#35-reference-lists) |
@@ -9543,10 +11452,37 @@ Can be added here: yes.
 |---|---|---|:-:|:-:|---|
 | `party_id` | Party | `ref` | yes | yes | → `party` |
 | `person_id` | Person | `ref` | yes | yes | → `person` |
-| `role.en` | Role (English) | `text` | yes |  |  |
+| `party_role_id` | Party role | `ref` |  | yes | → `party_role` |
+| `role.en` | Role (English) | `text` |  |  |  |
 | `role.ml` | Role (Malayalam) | `text` |  |  |  |
 | `start_on` | From | `date` |  |  |  |
 | `end_on` | Until | `date` |  |  |  |
+
+A new position must give `party_role_id` or `role.en`. With `party_role_id`, the role must belong to the same party, and `role.en` is filled from the role's name when it is not given.
+
+### `party_role`: Party role (a role inside a party, such as State Secretary)
+
+Can be added here: yes. National, like its party (added 20 December 2026, alter 0021).
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
+| `party_id` | Party | `ref` | yes | yes | → `party` |
+| `name.en` | Role (English) | `text` | yes |  |  |
+| `name.ml` | Role (Malayalam) | `text` |  |  |  |
+| `level_code` | Level | `code` |  |  | `block`, `district`, `local`, `national`, `state` |
+
+Example from the test suite (test data):
+
+```json
+POST /staff/v1/kinds/party_role/records
+{"values": {"party_id": "pap-party:in/tpa", "name.en": "State Secretary",
+            "name.ml": "സംസ്ഥാന സെക്രട്ടറി", "level_code": "state"},
+ "reason": "…", "source": {"url": "https://example.org/eci/parties-2031", "title": "…", "publisher": "…"}}
+
+201 → "data": {"id": "pap-partyrole:pap-party:in/tpa#state-secretary", "created": true, …}
+```
+
+In tables and drop-downs a role reads as "Test Party Alpha (TPA) · State Secretary".
 
 ### `constituency`: Constituency (seat)
 

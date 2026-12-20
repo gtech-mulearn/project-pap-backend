@@ -116,3 +116,95 @@ def unverified(editor: Editor, kind_code: str | None, limit: Any) -> dict[str, A
         ],
         "more": len(rows) > size,
     }
+
+
+MAX_BULK = 500
+
+
+def bulk_verify(editor: Editor, body: Any) -> dict[str, Any]:
+    """Verify many records in one go (note N42, A28).
+
+    `items` is a list of {id, fields?, expected?} (the rows a checker ticked), or `all` is
+    {kind?} for every record still showing "?" (up to 500, the longest waiting first).
+    Each value still gets its own Verified event by the signed-in checker. A record that
+    changed since the page loaded, was withdrawn, or lies outside the checker's states is
+    skipped and listed with the reason; the rest are verified. With ?check=1 nothing is saved.
+    """
+    if not isinstance(body, dict):
+        raise bad("send a JSON object")
+    unknown = sorted(set(body) - {"items", "all", "reason"})
+    if unknown:
+        raise bad("unknown keys: " + ", ".join(unknown))
+    reason = body.get("reason") or DEFAULT_REASON
+    if "items" in body and "all" in body:
+        raise bad("send either `items` or `all`, not both")
+    if "all" in body:
+        scope = body["all"] if isinstance(body["all"], dict) else None
+        if scope is None:
+            raise bad('`all` is an object, such as {"kind": "person"} or {}')
+        ids, more = waiting_ids(editor, scope.get("kind") or None, MAX_BULK)
+        items: list[Any] = [{"id": pid} for pid in ids]
+    else:
+        items = body.get("items")  # type: ignore[assignment]
+        more = False
+        if not isinstance(items, list) or not items:
+            raise bad("`items` is a non-empty list of {id, fields?, expected?}")
+        if len(items) > MAX_BULK:
+            raise bad(f"at most {MAX_BULK} records at a time")
+    done: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            raise bad("each item is an object with an `id`")
+        try:
+            record = editor.find(item["id"])
+        except EditError as error:
+            skipped.append({"id": item["id"], "reason": error.code, "message": error.message})
+            continue
+        if record.public_id in seen:
+            continue
+        seen.add(record.public_id)
+        request = {k: v for k, v in item.items() if k in ("fields", "expected")}
+        try:
+            editor.lock(record)
+            result = verify(editor, record, {**request, "reason": reason})
+        except EditError as error:
+            skipped.append(
+                {
+                    "id": record.public_id,
+                    "kind": record.kind.code,
+                    "reason": error.code,
+                    "message": error.message,
+                    **({"details": error.details} if error.details else {}),
+                }
+            )
+            continue
+        done.append(result)
+    return {
+        "verified_records": len([d for d in done if d["verified"]]),
+        "verified_values": sum(len(d["verified"]) for d in done),
+        "already_verified_values": sum(len(d["already_verified"]) for d in done),
+        "skipped_records": len(skipped),
+        "more": more,
+        "records": done,
+        "skipped": skipped,
+    }
+
+
+def waiting_ids(editor: Editor, kind_code: str | None, size: int) -> tuple[list[str], bool]:
+    """Public IDs of up to `size` records still showing "?", the longest waiting first."""
+    if kind_code is not None and r.kind_of(kind_code) is None:
+        raise bad(f"no editable kind {kind_code!r}")
+    editor.ledger.cursor.execute(
+        "SELECT e.public_id FROM claim c JOIN entity e ON e.id = c.entity_id "
+        "WHERE c.field_key <> %s AND (%s::text IS NULL OR e.entity_type_code = %s) "
+        "AND NOT EXISTS (SELECT 1 FROM claim n WHERE n.state_code = c.state_code "
+        "AND n.supersedes_claim_id = c.id) "
+        "AND NOT EXISTS (SELECT 1 FROM claim_event v WHERE v.claim_id = c.id "
+        "AND v.event_type_code = %s) "
+        "GROUP BY e.public_id ORDER BY min(c.created_at), e.public_id LIMIT %s",
+        (WITHDRAWN, kind_code, kind_code, VERIFIED_EVENT, size + 1),
+    )
+    found = [str(row[0]) for row in editor.ledger.cursor.fetchall()]
+    return found[:size], len(found) > size

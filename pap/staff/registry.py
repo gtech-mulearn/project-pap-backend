@@ -16,6 +16,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 from pap.shared.constants import LANGUAGES
 
@@ -58,6 +59,12 @@ class Field:
     create_only: bool = False
     # Kept only in the record's identity row (a link's person), not as a claim.
     identity: bool = False
+    # Required when the record is added, but never blocks an edit of a record added before
+    # the rule (a person's Malayalam name, decision D2): clearing it is still refused.
+    required_on_create: bool = False
+    # Shown under the field in the console's forms (an example of what to type).
+    placeholder: str | None = None
+    help: str | None = None
 
     @property
     def language(self) -> str | None:
@@ -76,17 +83,25 @@ class Field:
         return codes
 
     def describe(self) -> dict[str, Any]:
+        from pap.staff import labels
+
         out: dict[str, Any] = {
             "key": self.key,
             "type": self.type,
             "label": self.label,
             "required": self.required,
+            "required_on_create": self.required or self.required_on_create,
         }
+        if self.placeholder:
+            out["placeholder"] = self.placeholder
+        if self.help:
+            out["help"] = self.help
         if self.language:
             out["language"] = self.language
         if self.type == CODE:
-            out["list"] = self.list_name
+            out["list"] = labels.list_name_of(self)
             out["codes"] = sorted(self.allowed())
+            out["options"] = labels.field_options(self)
         if self.type == REF:
             out["targets"] = list(self.targets)
             if self.literals:
@@ -144,11 +159,20 @@ class Kind:
         return next((f for f in self.fields if f.key == key), None)
 
     def describe(self) -> dict[str, Any]:
+        from pap.staff import lists
+
         return {
             "kind": self.code,
             "label": self.label,
             "fields": [f.describe() for f in self.fields],
             "can_create": self.can_create,
+            # Sources cite themselves: their forms have no Source box (A30).
+            "needs_source": not self.extra.get("cites_itself", False),
+            # The fields a table of this kind shows as columns (A19).
+            "columns": lists.columns(self),
+            "sections": [
+                {"kind": s.kind, "via": s.via, "label": s.label} for s in lists.sections_for(self)
+            ],
         }
 
     @property
@@ -208,6 +232,27 @@ _TITLE_EN = re.compile(
 _TITLE_ML = re.compile(r"^(?:അഡ്വ|ഡോ|പ്രൊഫ|ശ്രീ|ശ്രീമതി)\s*\.")
 
 
+# The sites a profile link of each kind must be on (note A6); other kinds take any site.
+LINK_SITES = {
+    "wikipedia": ("wikipedia.org",),
+    "facebook": ("facebook.com", "fb.com"),
+    "instagram": ("instagram.com",),
+    "x": ("x.com", "twitter.com"),
+}
+
+
+def link_fits_kind(values: dict[str, Any]) -> list[tuple[str, str]]:
+    """A Wikipedia link is on wikipedia.org, a Facebook link on facebook.com, and so on."""
+    sites = LINK_SITES.get(str(values.get("link_kind_code")))
+    url = values.get("url")
+    if not sites or not isinstance(url, str):
+        return []
+    host = (urlsplit(url).hostname or "").lower()
+    if any(host == site or host.endswith("." + site) for site in sites):
+        return []
+    return [("url", f"a {values['link_kind_code']} link is on {' or '.join(sites)}")]
+
+
 def name_without_title(values: dict[str, Any]) -> list[tuple[str, str]]:
     """A courtesy title goes in `honorific`, never in the name (as the loaders store it)."""
     problems = []
@@ -226,10 +271,24 @@ register(
         title_field="name.en",
         can_create=True,
         fields=(
-            Field("name.en", TEXT, "Name (English)", required=True),
-            Field("name.ml", TEXT, "Name (Malayalam)"),
-            Field("honorific", CODE, "Title", codes=HONORIFICS),
-            Field("gender_code", CODE, "Gender", list_name="gender"),
+            Field(
+                "name.en",
+                TEXT,
+                "Name (English)",
+                required=True,
+                placeholder="Hibi Eden",
+                help="The name as on official records, without a title such as Adv. or Dr.",
+            ),
+            Field(
+                "name.ml",
+                TEXT,
+                "Name (Malayalam)",
+                required_on_create=True,
+                placeholder="ഹൈബി ഈഡൻ",
+                help="In Malayalam script.",
+            ),
+            Field("honorific", CODE, "Title", codes=HONORIFICS, placeholder="Choose a title"),
+            Field("gender_code", CODE, "Gender", list_name="gender", placeholder="Choose"),
         ),
         rules=(name_without_title,),
         dependents=(
@@ -256,6 +315,7 @@ register(
         label="Profile link",
         title_field="url",
         can_create=True,
+        rules=(link_fits_kind,),
         parents_query="SELECT person_id FROM person_link WHERE id = %s",
         refresh_parents=True,
         fields=(
@@ -870,6 +930,64 @@ register(
     )
 )
 
+# The levels a party role may have (decision D18).
+PARTY_ROLE_LEVELS = ("national", "state", "district", "block", "local")
+
+
+def role_named(values: dict[str, Any]) -> list[tuple[str, str]]:
+    """A new party position names its role: a party role from the party's list, or at least
+    the role in English (positions from before alter 0021)."""
+    if values.get("party_role_id") or values.get("role.en"):
+        return []
+    return [("party_role_id", "choose the party role (or give the role in English)")]
+
+
+register(
+    Kind(
+        code="party_role",
+        label="Party role (a role inside a party, such as State Secretary)",
+        can_create=True,
+        title_field="name.en",
+        parents_query="SELECT party_id FROM party_role WHERE id = %s",
+        extra={"state": "in"},  # a role belongs to its party, which is national
+        fields=(
+            Field(
+                "party_id",
+                REF,
+                "Party",
+                required=True,
+                targets=("party",),
+                create_only=True,
+                identity=True,
+            ),
+            Field(
+                "name.en",
+                TEXT,
+                "Role (English)",
+                required=True,
+                placeholder="State Secretary",
+                help="The role as the party names it, without the party's name.",
+            ),
+            Field(
+                "name.ml",
+                TEXT,
+                "Role (Malayalam)",
+                placeholder="സംസ്ഥാന സെക്രട്ടറി",
+                help="In Malayalam script.",
+            ),
+            Field(
+                "level_code",
+                CODE,
+                "Level",
+                codes=PARTY_ROLE_LEVELS,
+                placeholder="Choose the level",
+                help="National, state, district, block or local (mandalam or ward).",
+            ),
+        ),
+    )
+)
+
+
 register(
     Kind(
         code="party_position",
@@ -908,14 +1026,26 @@ register(
                 create_only=True,
                 identity=True,
             ),
+            # The party role held (alter 0021): picked from the party's roles. Positions from
+            # before it name the role only as text.
+            Field(
+                "party_role_id",
+                REF,
+                "Party role",
+                targets=("party_role",),
+                create_only=True,
+                identity=True,
+                placeholder="Search the party's roles",
+            ),
             # The role and its start year make the key inside the ID; the role may still be
-            # corrected later (the ID keeps the first spelling).
-            Field("role.en", TEXT, "Role (English)", required=True),
+            # corrected later (the ID keeps the first spelling). Filled from the party role
+            # when one is chosen.
+            Field("role.en", TEXT, "Role (English)"),
             Field("role.ml", TEXT, "Role (Malayalam)"),
             Field("start_on", DATE, "From"),
             Field("end_on", DATE, "Until"),
         ),
-        rules=(end_not_before_start("start_on", "end_on"),),
+        rules=(end_not_before_start("start_on", "end_on"), role_named),
     )
 )
 

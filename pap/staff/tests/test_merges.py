@@ -205,7 +205,15 @@ def test_merges_that_cannot_be_one_person_are_refused(client: Client, loaded: No
     assert targets == {str(entity(spare)): str(entity(two)), str(entity(three)): str(entity(two))}
     # A withdrawn person is restored before a merge.
     gone = bare_person("Test Gone Person")
-    assert send(client, "delete", url(gone), {"reason": REASON}).status_code == 200
+    assert (
+        send(
+            client,
+            "delete",
+            url(gone),
+            {"reason": REASON, "accept_warnings": ["hides_public_page"]},
+        ).status_code
+        == 200
+    )
     withdrawn = merge(client, gone, two)
     assert withdrawn.status_code == 409
     assert withdrawn.json()["error"]["code"] == "withdrawn"

@@ -247,10 +247,22 @@ def coverage_register(place: PlaceCurrent) -> list[dict[str, Any]]:
             "state": row.coverage_state_code,
             "last_checked_at": row.last_checked_at,
             "recorded_for": names.get(row.place_id),
+            "period": _period(row.coverage_key),
         }
         for code, row in sorted(best.items())
     ]
 
 
-def _rank(row: CoverageEntry, place: PlaceCurrent) -> tuple[bool, Any]:
-    return (row.place_id == place.entity_id, row.last_checked_at)
+def _period(key: str) -> str:
+    """A coverage row's period (pap/staff/coverage.py): "current", a year or a term. Rows the
+    collection sheet wrote before periods existed are current."""
+    return "current" if key in ("current", "collection") else key
+
+
+def _rank(row: CoverageEntry, place: PlaceCurrent) -> tuple[bool, bool, Any]:
+    """The place's own row first, then the current period, then the latest checked."""
+    return (
+        row.place_id == place.entity_id,
+        _period(row.coverage_key) == "current",
+        row.last_checked_at,
+    )

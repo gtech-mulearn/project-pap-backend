@@ -7,7 +7,9 @@ from its bytes. A boundary is a valid MultiPolygon in EPSG:4326 whose digest cit
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -140,7 +142,7 @@ def test_a_document_is_kept_once_as_a_source(
         )  # fmt: skip
         assert fixed.status_code == 200, fixed.json()
 
-        assert document(client, data=b"just some text").status_code == 415
+        assert document(client, data=b"\x00\x01 not a known file").status_code == 415
         assert document(client, data=b"").status_code == 400
         missing = upload(client, "/staff/v1/documents", "x.pdf", PDF + b"1", title="Only title")
         assert missing.status_code == 400
@@ -300,3 +302,81 @@ def test_a_boundary_is_a_valid_sourced_shape(client: Client, loaded: None) -> No
         source=json.dumps(SOURCE),
     )
     assert person.status_code == 422
+
+
+def office_file(parts: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in parts.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+DOCX = office_file({"[Content_Types].xml": b"<Types/>", "word/document.xml": b"<w:document/>"})
+
+
+@override_settings(**ON)
+def test_office_documents_are_kept_and_staff_can_open_them(
+    client: Client,
+    loaded: None,
+    folders: dict[str, Path],
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    with override_settings(ARCHIVE_DIR=str(folders["archive"])):
+        with django_capture_on_commit_callbacks(execute=True):
+            word = upload(
+                client, "/staff/v1/documents", "order.docx", DOCX,
+                title="Ward list 2025", title_ml="വാർഡ് പട്ടിക 2025",
+                publisher="Test Election Commission", page_count="12",
+            )  # fmt: skip
+        assert word.status_code == 201, word.json()
+        data = word.json()["data"]
+        assert data["media_type"].endswith("wordprocessingml.document")
+        row = one(
+            "SELECT c.title ->> 'ml', c.page_count, r.page_count FROM source_current c "
+            "JOIN source_record r ON r.id = c.entity_id WHERE c.public_id = %s",
+            data["id"],
+        )
+        assert row == ("വാർഡ് പട്ടിക 2025", 12, 12)
+
+        opened = client.get(f"/staff/v1/documents/{data['hash12']}/file")
+        assert opened.status_code == 200
+        assert opened.getvalue() == DOCX
+        assert opened["Content-Disposition"].startswith("attachment")
+        assert opened["X-Content-Type-Options"] == "nosniff"
+
+        with django_capture_on_commit_callbacks(execute=True):
+            pdf = document(client)
+        pdf_id = pdf.json()["data"]["id"]
+        shown = client.get(f"/staff/v1/documents/{pdf_id}/file")
+        assert shown.status_code == 200
+        assert shown["Content-Type"] == "application/pdf"
+        assert shown["Content-Disposition"].startswith("inline")
+
+        assert client.get("/staff/v1/documents/000000000000/file").status_code == 404
+        assert client.get("/staff/v1/documents/not-an-id/file").status_code == 400
+
+        macro = office_file({"[Content_Types].xml": b"<Types/>", "word/document.xml": b"<w/>",
+                             "word/vbaProject.bin": b"macro"})  # fmt: skip
+        assert document(client, data=macro).status_code == 415
+        old_word = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64
+        assert document(client, data=old_word).status_code == 415
+        bad_ml = upload(client, "/staff/v1/documents", "x.pdf", PDF + b"5", title="List",
+                        title_ml="Ward list", publisher="Test Election Commission")  # fmt: skip
+        assert bad_ml.status_code == 400
+        bad_pages = document(client, data=PDF + b"6", page_count="many")
+        assert bad_pages.status_code == 400
+
+
+@override_settings(**ON)
+def test_a_web_link_source_has_no_file_to_open(client: Client, loaded: None) -> None:
+    hash12 = one(
+        "SELECT hash12 FROM source_current c JOIN source_record r ON r.id = c.entity_id "
+        "WHERE r.archive_key IS NULL LIMIT 1"
+    )
+    if hash12 is None:
+        pytest.skip("the test data has no web link source")
+    with override_settings(ARCHIVE_DIR="/nonexistent"):
+        response = client.get(f"/staff/v1/documents/{hash12[0]}/file")
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "no_file"

@@ -1,6 +1,7 @@
 """Files sent to the staff edit API: source documents, images of records, place boundaries.
 
     POST /staff/v1/documents                  a document file, kept as a source record
+    GET  /staff/v1/documents/{source}/file    the stored file, for staff to open and check
     POST /staff/v1/records/{id}/images        an image of a record (portrait, symbol ...)
     GET  /staff/v1/records/{id}/boundaries    a place's boundary versions
     POST /staff/v1/records/{id}/boundaries    a new boundary version, from GeoJSON
@@ -9,12 +10,18 @@ Each is a multipart form: `file`, `reason`, and the fields named below; `source`
 taken, is the same JSON object as in other writes, sent as text. ?check=1 checks everything
 and saves nothing, and no file is written.
 
-Files are stored once under their SHA-256 (rule 2) by pap/staff/storage.py, only when the
-write commits. Their type is read from their first bytes, never from their name. A document
-goes to the private archive; an image to the public media folder, as the loaders' portraits
-do (dev server decision, alter 0014), with its own source record: licence unknown and not
-publishable until the licence and credit are recorded (decision D1). A boundary is a valid
-MultiPolygon in EPSG:4326, kept in the database; its digest (SHA-256 of the shape as
+Files are stored once under their SHA-256 (rule 2) by pap/staff/storage.py, on the server's
+own disk, only when the write commits. Their type is read from their bytes, never from their
+name (plain text alone, which has no signature, takes .csv from the name). A document is at
+most settings.MAX_DOCUMENT_MB (10 MB) and is a PDF, an image, a Word, Excel or PowerPoint
+file (.docx, .xlsx, .pptx), an OpenDocument file (.odt, .ods, .odp), or UTF-8 text (.csv,
+.txt). Office files are opened as zip archives and refused when they hold macros, are
+encrypted, or unpack to more than MAX_UNPACKED_BYTES; old .doc/.xls files are refused, as
+they can carry macros. A document goes to the private archive (staff open it through the
+API); an image to the public media folder, as the loaders' portraits do (dev server
+decision, alter 0014), with its own source record: licence unknown and not publishable
+until the licence and credit are recorded (decision D1). A boundary is a valid MultiPolygon
+in EPSG:4326, kept in the database; its digest (SHA-256 of the shape as
 little-endian WKB) is the claim that cites the document it comes from (rule 1). A shape is
 never repaired: an invalid one is refused with PostGIS's reason.
 """
@@ -22,9 +29,11 @@ never repaired: an invalid one is refused with PostGIS's reason.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import math
 import re
+import zipfile
 from dataclasses import dataclass
 from datetime import date
 from types import SimpleNamespace
@@ -42,18 +51,44 @@ from pap.staff import checks, storage
 from pap.staff import registry as r
 from pap.staff.edits import DEFAULT_STATE, EDITORIAL, EditError, Editor, Record, bad, parse_request
 
-MAX_DOCUMENT_BYTES = 50 * 1024 * 1024
+MAX_DOCUMENT_BYTES = settings.MAX_DOCUMENT_MB * 1024 * 1024
 MAX_BOUNDARY_BYTES = 20 * 1024 * 1024
+MAX_UNPACKED_BYTES = 100 * 1024 * 1024  # an office file's contents, unzipped
+MAX_ZIP_ENTRIES = 5000
 ACQUIRED_VIA = "staff_upload"
 
-_FILE_TYPES: dict[str, tuple[str, Any]] = {
-    "pdf": ("application/pdf", lambda d: d.startswith(b"%PDF-")),
-    "jpg": ("image/jpeg", lambda d: d.startswith(b"\xff\xd8\xff")),
-    "png": ("image/png", lambda d: d.startswith(b"\x89PNG\r\n\x1a\n")),
-    "webp": ("image/webp", lambda d: d[:4] == b"RIFF" and d[8:12] == b"WEBP"),
+_SIGNED: dict[str, Any] = {
+    "pdf": lambda d: d.startswith(b"%PDF-"),
+    "jpg": lambda d: d.startswith(b"\xff\xd8\xff"),
+    "png": lambda d: d.startswith(b"\x89PNG\r\n\x1a\n"),
+    "webp": lambda d: d[:4] == b"RIFF" and d[8:12] == b"WEBP",
 }
-DOCUMENT_TYPES = ("pdf", "jpg", "png", "webp")
+MEDIA_TYPES = {
+    "pdf": "application/pdf",
+    "jpg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "odt": "application/vnd.oasis.opendocument.text",
+    "ods": "application/vnd.oasis.opendocument.spreadsheet",
+    "odp": "application/vnd.oasis.opendocument.presentation",
+    "csv": "text/csv",
+    "txt": "text/plain",
+}
+# The part that names each office format inside its zip.
+_OOXML = {"word/document.xml": "docx", "xl/workbook.xml": "xlsx", "ppt/presentation.xml": "pptx"}
+_ODF = {
+    b"application/vnd.oasis.opendocument.text": "odt",
+    b"application/vnd.oasis.opendocument.spreadsheet": "ods",
+    b"application/vnd.oasis.opendocument.presentation": "odp",
+}
+_OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+DOCUMENT_TYPES = tuple(MEDIA_TYPES)
 IMAGE_TYPES = ("jpg", "png", "webp")
+# Shown inline in the browser when staff open them; every other type is downloaded.
+INLINE_TYPES = ("pdf", "jpg", "png", "webp")
 
 PLACE_KINDS = ("constituency", "local_body", "ward", "district")
 # Which records an image role belongs to (card and hero fit any record shown on a page).
@@ -144,6 +179,31 @@ def _date(form: dict[str, Any], key: str) -> date | None:
     return date.fromisoformat(checked)
 
 
+def _malayalam(form: dict[str, Any], key: str) -> str | None:
+    """Optional Malayalam text: in Malayalam script, with no personal data."""
+    raw = form.get(key)
+    if raw in (None, ""):
+        return None
+    checked, problem = checks.check(r.Field(f"{key}.ml", r.TEXT, key), raw)
+    if problem:
+        raise bad(f"`{key}` {problem}")
+    return str(checked)
+
+
+def _pages(form: dict[str, Any], key: str) -> int | None:
+    raw = form.get(key)
+    if raw in (None, ""):
+        return None
+    if isinstance(raw, str) and raw.strip().isdigit():
+        raw = int(raw.strip())  # form fields arrive as text
+    checked, problem = checks.check(r.Field(key, r.WHOLE, key), raw)
+    if problem:
+        raise bad(f"`{key}` {problem}")
+    if not 1 <= int(checked) <= 100_000:
+        raise bad(f"`{key}` is the number of pages, from 1")
+    return int(checked)
+
+
 def _flag(form: dict[str, Any], key: str) -> bool:
     raw = str(form.get(key) or "false").strip().lower()
     if raw not in {"true", "false", "1", "0", "yes", "no"}:
@@ -158,19 +218,71 @@ def _state(editor: Editor, form: dict[str, Any]) -> str:
     return str(state)
 
 
+def _refused(message: str) -> EditError:
+    return EditError(415, "wrong_type", message)
+
+
+def _office(data: bytes) -> str | None:
+    """The office format of a zip file, after checking it is safe to keep; None if not one."""
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise _refused("The file looks like a zip or office file but is damaged.") from exc
+    with archive:
+        entries = archive.infolist()
+        if len(entries) > MAX_ZIP_ENTRIES or sum(e.file_size for e in entries) > MAX_UNPACKED_BYTES:
+            raise _refused("The file unpacks to far more than its size; it is refused.")
+        if any(e.flag_bits & 0x1 for e in entries):
+            raise _refused("The file is password protected; remove the password and send it again.")
+        names = {e.filename for e in entries}
+        lowered = {n.lower() for n in names}
+        if any(
+            n.endswith("vbaproject.bin") or n.startswith(("basic/", "scripts/")) for n in lowered
+        ):
+            raise _refused(
+                "The file contains macros, which are not accepted. Save it without macros "
+                "(for example as .docx or .xlsx) or as a PDF."
+            )
+        if "[Content_Types].xml" in names:
+            for part, ext in _OOXML.items():
+                if part in names:
+                    return ext
+        if "mimetype" in names:
+            return _ODF.get(archive.read("mimetype")[:100].strip())
+    return None
+
+
+def _detect(data: bytes, name: str) -> str | None:
+    """A file's type from its bytes (and, for plain text only, .csv from its name)."""
+    for ext, looks_like in _SIGNED.items():
+        if looks_like(data):
+            return ext
+    if data.startswith(b"PK\x03\x04"):
+        return _office(data)
+    if data.startswith(_OLE):
+        raise _refused(
+            "Old Word, Excel and PowerPoint files (.doc, .xls, .ppt) can carry macros and are "
+            "not accepted. Save it as .docx, .xlsx, .pptx or PDF and send it again."
+        )
+    if b"\x00" in data:
+        return None
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return "csv" if name.lower().endswith(".csv") else "txt"
+
+
 def _sniff(upload: Upload | None, allowed: tuple[str, ...], limit: int) -> tuple[str, str, bytes]:
-    """(extension, media type, bytes): the type is read from the file's first bytes."""
+    """(extension, media type, bytes): the type is read from the file's bytes."""
     if upload is None or not upload.data:
         raise bad("send the file as `file`")
     if len(upload.data) > limit:
         raise EditError(413, "too_large", f"The file is larger than {limit // 1024 // 1024} MB.")
-    for ext in allowed:
-        media_type, looks_like = _FILE_TYPES[ext]
-        if looks_like(upload.data):
-            return ext, media_type, upload.data
-    raise EditError(
-        415, "wrong_type", f"The file is not one of: {', '.join(allowed)} (read from its bytes)."
-    )
+    ext = _detect(upload.data, upload.name)
+    if ext in allowed:
+        return str(ext), MEDIA_TYPES[str(ext)], upload.data
+    raise _refused(f"The file is not one of: {', '.join(allowed)} (read from its bytes).")
 
 
 def _live_record(editor: Editor, ref: str, kinds: tuple[str, ...], what: str) -> Record:
@@ -192,8 +304,10 @@ def add_document(editor: Editor, using: str, upload: Upload | None, form: dict[s
         form,
         {
             "title",
+            "title_ml",
             "publisher",
             "record_type",
+            "page_count",
             "document_on",
             "official_reference",
             "original_url",
@@ -207,7 +321,10 @@ def add_document(editor: Editor, using: str, upload: Upload | None, form: dict[s
     sha = hashlib.sha256(data).hexdigest()
     public_id = ids.source(sha)
     title = _text(form, "title", required=True)
+    title_ml = _malayalam(form, "title_ml")
+    titles = {"en": title, **({"ml": title_ml} if title_ml else {})}
     publisher = _text(form, "publisher", required=True)
+    pages = _pages(form, "page_count")
     record_type = _code(form, "record_type", "document_type", default="other")
     licence = _code(form, "licence", "licence", default="unknown")
     document_on = _date(form, "document_on")
@@ -233,9 +350,9 @@ def add_document(editor: Editor, using: str, upload: Upload | None, form: dict[s
     editor.ledger.cursor.execute(
         "INSERT INTO source_record (id, state_code, sha256, archive_key, media_type, size_bytes, "
         "record_type_code, title, issuer_name, official_reference, document_on, original_url, "
-        "licence_code, publishable, collected_at, acquired_via_code) VALUES (%s, %s, %s, %s, "
-        "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now(), %s) ON CONFLICT (id, state_code) "
-        "DO NOTHING",
+        "page_count, licence_code, publishable, collected_at, acquired_via_code) VALUES (%s, "
+        "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now(), %s) "
+        "ON CONFLICT (id, state_code) DO NOTHING",
         (
             entity_id,
             state,
@@ -244,11 +361,12 @@ def add_document(editor: Editor, using: str, upload: Upload | None, form: dict[s
             media_type,
             len(data),
             record_type,
-            json.dumps({"en": title}, ensure_ascii=False),
+            json.dumps(titles, ensure_ascii=False),
             json.dumps({"en": publisher}, ensure_ascii=False),
             reference,
             document_on,
             url,
+            pages,
             licence,
             publishable,
             ACQUIRED_VIA,
@@ -262,11 +380,12 @@ def add_document(editor: Editor, using: str, upload: Upload | None, form: dict[s
         {
             "hash12": sha[:12],
             "record_type_code": record_type,
-            "title": {"en": title},
+            "title": titles,
             "issuer_name": {"en": publisher},
             "official_reference": reference,
             "document_on": document_on,
             "original_url": url,
+            "page_count": pages,
             "licence_code": licence,
             "language_tags": [],
             "sha256_hex": sha,
@@ -286,6 +405,36 @@ def add_document(editor: Editor, using: str, upload: Upload | None, form: dict[s
         "media_type": media_type,
         "size_bytes": len(data),
         "publishable": publishable,
+    }
+
+
+def document_file(editor: Editor, ref: str) -> dict[str, Any]:
+    """Where an uploaded source document is kept, for staff to open it (never public)."""
+    ref = ref.strip()
+    if ref.startswith("pap-src:sha256:"):
+        ref = ref.removeprefix("pap-src:sha256:")[:12]
+    if not re.fullmatch(r"[0-9a-f]{12}", ref):
+        raise bad("give the source's 12-character ID or its pap-src: ID")
+    row = editor.ledger.fetchone(
+        "SELECT r.archive_key, r.media_type, c.public_id FROM source_current c "
+        "JOIN source_record r ON r.id = c.entity_id AND r.state_code = c.state_code "
+        "WHERE c.hash12 = %s",
+        (ref,),
+    )
+    if row is None:
+        raise EditError(404, "not_found", "No source with this ID.")
+    if not row[0]:
+        raise EditError(404, "no_file", "This source is a web link; open its link instead.")
+    path = storage.archive().path(row[0])
+    if not path.is_file():
+        raise EditError(404, "file_missing", "The file of this source is not on this server.")
+    ext = row[0].rsplit(".", 1)[1]
+    return {
+        "path": path,
+        "media_type": row[1] or MEDIA_TYPES.get(ext, "application/octet-stream"),
+        "filename": f"{ref}.{ext}",
+        "inline": ext in INLINE_TYPES,
+        "id": row[2],
     }
 
 

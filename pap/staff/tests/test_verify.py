@@ -86,8 +86,8 @@ def test_verified_drops_the_question_mark(client: Client, loaded: None) -> None:
 
     # An edit shows a new value with its "?" back; the old event stays with the old claim.
     old_claim = shown["name.en"]["claim_id"]
-    fixed = send(client, "patch", url(pid), {"values": {"name.en": "Test Candidate 2"},
-                                             "reason": REASON})  # fmt: skip
+    edit = {"values": {"name.en": "Test Candidate 2"}, "reason": REASON}
+    fixed = send(client, "patch", url(pid), {**edit, "accept_warnings": ["changes_verified"]})
     assert fixed.status_code == 200, fixed.json()
     assert public_name(client, pid)["verified"] is False
     stale = verify(client, pid, {"fields": ["name.en"], "expected": {"name.en": old_claim}})
@@ -105,7 +105,15 @@ def test_what_cannot_be_verified(client: Client, loaded: None) -> None:
     assert verify(client, pid, {"fields": "name.en"}).status_code == 400
     assert verify(client, pid, {"colour": "blue"}).status_code == 400
     gone = bare_person("Test Gone Person")
-    assert send(client, "delete", url(gone), {"reason": REASON}).status_code == 200
+    assert (
+        send(
+            client,
+            "delete",
+            url(gone),
+            {"reason": REASON, "accept_warnings": ["hides_public_page"]},
+        ).status_code
+        == 200
+    )
     withdrawn = verify(client, gone)
     assert withdrawn.status_code == 409
     assert withdrawn.json()["error"]["code"] == "withdrawn"
@@ -127,3 +135,56 @@ def test_the_unverified_list(client: Client, loaded: None) -> None:
     assert client.get("/staff/v1/unverified?kind=nothing").status_code == 400
     assert client.get("/staff/v1/unverified?limit=0").status_code == 400
     assert client.get("/staff/v1/unverified?limit=x").status_code == 400
+
+
+# ---------------------------------------------------------------- bulk verify (N42, A28)
+
+
+def bulk(client: Client, body: dict[str, Any], **query: str) -> Any:
+    return send(client, "post", "/staff/v1/verify", body, **query)
+
+
+@override_settings(**ON)
+def test_bulk_verify_ticks_many_records_and_skips_what_changed(
+    client: Client, loaded: None
+) -> None:
+    one, two = person_id("Test Candidate One"), person_id("Test Candidate Two")
+    record = client.get(url(two)).json()["data"]
+    name = next(f for f in record["fields"] if f["key"] == "name.en")["shown"]
+    preview = bulk(client, {"items": [{"id": one}]}, check="1")
+    assert preview.status_code == 200, preview.content
+    assert preview.json()["data"]["verified_values"] >= 1
+    assert events(one) == []  # a preview saves nothing
+
+    stale = {"id": two, "expected": {"name.en": "01000000-0000-7000-8000-000000000000"}}
+    response = bulk(client, {"items": [{"id": one}, stale, {"id": "pap-person:nobody"}]})
+    assert response.status_code == 200, response.content
+    found = response.json()["data"]
+    assert found["verified_records"] == 1
+    assert {s["id"]: s["reason"] for s in found["skipped"]} == {
+        two: "changed_meanwhile",
+        "pap-person:nobody": "not_found",
+    }
+    assert events(one) and {user for _key, user in events(one)} == {ADMIN}
+    assert events(two) == []
+
+    fresh = {"id": two, "fields": ["name.en"], "expected": {"name.en": name["claim_id"]}}
+    again = bulk(client, {"items": [fresh, {"id": one}]}).json()["data"]
+    assert again["verified_values"] == 1
+    assert again["already_verified_values"] >= 1  # one's values were verified already
+    assert [key for key, _user in events(two)] == ["name.en"]
+
+
+@override_settings(**ON)
+def test_bulk_verify_all_waiting_of_a_kind(client: Client, loaded: None) -> None:
+    waiting = client.get("/staff/v1/unverified", {"kind": "party"}).json()["data"]["records"]
+    assert waiting
+    answer = bulk(client, {"all": {"kind": "party"}})
+    assert answer.status_code == 200, answer.content
+    found = answer.json()["data"]
+    assert found["verified_records"] == len(waiting)
+    left = client.get("/staff/v1/unverified", {"kind": "party"}).json()["data"]["records"]
+    assert left == []
+    assert bulk(client, {"items": []}).status_code == 400
+    assert bulk(client, {"items": [{"id": "x"}], "all": {}}).status_code == 400
+    assert bulk(client, {"nope": 1}).status_code == 400

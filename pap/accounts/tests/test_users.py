@@ -279,3 +279,53 @@ def test_create_admin_command(monkeypatch: pytest.MonkeyPatch) -> None:
             password_stdin=True,
             database="default",
         )
+
+
+# ---------------------------------------------------------------- the Staff accounts page (A27)
+
+
+def test_the_account_list_filters_and_pages(as_admin: Client, admin: UUID) -> None:
+    send(as_admin, "post", USERS, NEW)
+    make_user("plain.checker", (("checker", "kl"),))
+    everyone = as_admin.get(USERS).json()["data"]
+    assert everyone["total"] == len(everyone["users"]) >= 3
+    found = as_admin.get(USERS, {"q": "new.ed"}).json()["data"]
+    assert [u["username"] for u in found["users"]] == ["new.editor"]
+    checkers = as_admin.get(USERS, {"role": "checker"}).json()["data"]["users"]
+    assert [u["username"] for u in checkers] == ["plain.checker"]
+    paged = as_admin.get(USERS, {"page_size": "1"}).json()["data"]
+    assert len(paged["users"]) == 1 and paged["pages"] == paged["total"]
+    no_mfa = as_admin.get(USERS, {"mfa": "false"}).json()["data"]["users"]
+    assert all(not u["mfa_enrolled"] for u in no_mfa)
+    assert as_admin.get(USERS, {"active": "maybe"}).status_code == 400
+
+
+def test_the_role_catalogue_names_roles_and_states(as_admin: Client) -> None:
+    data = as_admin.get(f"{USERS}/roles").json()["data"]
+    assert [r["code"] for r in data["roles"]] == ["extractor", "checker", "editor", "admin"]
+    editor = next(r for r in data["roles"] if r["code"] == "editor")
+    assert editor["description"] and editor["requires_mfa"] is True and editor["national"] is False
+    assert {"code": "kl", "label": "Kerala"} in data["states"]
+    assert {"code": "in", "label": "National"} in data["states"]
+
+
+def test_previews_change_nothing_and_history_shows_who(as_admin: Client, admin: UUID) -> None:
+    preview = as_admin.post(f"{USERS}?check=1", NEW, content_type="application/json")
+    assert preview.status_code == 200, preview.json()
+    assert preview.json()["data"]["saved"] is False
+    assert as_admin.get(USERS, {"q": "new.editor"}).json()["data"]["users"] == []
+
+    made = send(as_admin, "post", USERS, NEW).json()["data"]
+    path = f"{USERS}/{made['id']}"
+    off = as_admin.post(
+        f"{path}/deactivate?check=1", {"reason": "Left"}, content_type="application/json"
+    )
+    assert off.status_code == 200 and off.json()["data"]["saved"] is False
+    assert as_admin.get(path).json()["data"]["is_active"] is True
+    last = as_admin.post(f"{USERS}/{admin}/deactivate?check=1", {"reason": "x"},
+                         content_type="application/json")  # fmt: skip
+    assert last.status_code == 409  # the guards answer in a preview too
+    send(as_admin, "post", f"{path}/deactivate", {"reason": "Left the team."})
+    history = as_admin.get(f"{path}/history").json()["data"]
+    assert history["events"][0]["by"] == "main.admin"
+    assert history["total"] >= 2
