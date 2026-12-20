@@ -29,6 +29,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
+- **New on the Staff accounts page (A27, N41):** `GET /staff/v1/users` now filters (`q` on username and display name, `role`, `state`, `active`, `locked`, `mfa`) and pages (`page`, `page_size` up to 200; answer adds `total`, `page`, `page_size`, `pages`, the `users` list is unchanged). New `GET /staff/v1/users/roles` lists the roles with labels, descriptions, whether 2FA is required and whether the grant may be national, and the states with readable names, for the role and state drop-downs. New `GET /staff/v1/users/{id}/history`: what happened to one account and which admin did it, newest first. Every account change (`POST /staff/v1/users`, `PATCH /staff/v1/users/{id}`, the account actions and role grants and revokes) now takes `?check=1`: it runs every guard, such as "the last admin", and saves nothing (`"check": true, "saved": false`).
 - **New party roles (A21, D17, D18):** a new kind `party_role`, a role inside a party such as "State Secretary", added once and shared by everyone who holds it (`POST /staff/v1/kinds/party_role/records` with `party_id`, `name.en`, `name.ml` and `level_code` = national, state, district, block or local). Its ID is `pap-partyrole:<party>#<role-slug>`, and the same role twice answers `409 exists`. Party roles are national records, like their party. A `party_position` now takes `party_role_id`, a role of the same party (another party's role answers `422 rule_broken` naming `party_role_id`); `role.en` is no longer required and is filled from the role's name. A position must name a role one way or the other. **Database:** alter `0021_party_role.sql` (new `party_role` table, new `party_position.party_role_id` column); apply it before deploying.
 - **New CSV export and import (A29):** `GET /staff/v1/kinds/{kind}/export` downloads a section's table as CSV (UTF-8 for Excel, readable columns, links as name plus ID); `POST /staff/v1/kinds/{kind}/import` adds and changes records from such a file, matching links by name only when exactly one record fits, all or nothing, with `?check=1` to preview and repeat imports adding nothing.
 - **Changed validation (A6):** **Breaking:** staff writes accept only `https://` links (the Source box included). A profile link must be on the site of its kind (`422 rule_broken` naming `url`), and the same page cannot be added twice to one person under another kind or spelling (`409 exists`).
@@ -6520,6 +6521,16 @@ Only admins can use `/staff/v1/users`. Accounts are never deleted, only deactiva
 ### `GET /staff/v1/users`
 Every staff account: `{id, username, display_name, is_active, email_set, mfa_enrolled, must_change_password, locked, last_sign_in_at, roles, revoked_roles}`. The email is never returned; `email_set` only says whether one is on file.
 
+Filters, all optional (added 20 December 2026): `q` (part of the username or display name), `role` (holds this role now), `state` (has a grant for this state, or a national one), `active`, `locked` and `mfa` (`true` or `false`; anything else answers `400`). Paging: `page` (from 1) and `page_size` (1 to 200, default 50). The answer adds `total`, `page`, `page_size` and `pages` next to `users`, for example (test data):
+
+```http
+GET /staff/v1/users?q=new.ed&page_size=20
+```
+
+```json
+{"page": 1, "page_size": 20, "pages": 1, "total": 1, "users": [{"username": "new.editor", …}]}
+```
+
 Request (test data):
 
 ```http
@@ -6974,6 +6985,48 @@ Cache-Control: no-store
 ```
 
 **Guards:** an admin cannot deactivate themselves or remove their own admin role (`409 not_on_yourself`), and the last active admin can never lose the role (`409 last_admin`).
+
+### `GET /staff/v1/users/roles`
+The choices for the role and state drop-downs on the Staff accounts page (added 20 December 2026). `national` says whether a grant of the role may cover the whole country (only admin). `requires_mfa` says whether the holder must set up 2FA.
+
+Response `200` (`data` only, test data):
+
+```json
+{
+  "roles": [
+    {"code": "extractor", "label": "Extractor", "description": "Loads the research workbook into the platform through the adapters.", "national": false, "requires_mfa": false},
+    {"code": "checker", "label": "Checker", "description": "Sees what the extractor loaded and verifies each claim with one click.", "national": false, "requires_mfa": false},
+    {"code": "editor", "label": "Editor", "description": "Edits details by adding a correcting claim that supersedes the old one. Cannot set a status.", "national": false, "requires_mfa": true},
+    {"code": "admin", "label": "Admin", "description": "Manages users, roles and settings.", "national": true, "requires_mfa": true}
+  ],
+  "states": [
+    {"code": "in", "label": "National"},
+    {"code": "kl", "label": "Kerala"}
+  ]
+}
+```
+
+### `GET /staff/v1/users/{id}/history`
+What happened to one account and who did it, newest first (added 20 December 2026): created, roles granted and revoked, deactivated and reactivated, password resets, unlocks, 2FA resets, and its sign-in events. `by` is the admin's username, `"system"` for an automatic event, or `null` when the account acted itself. No address, browser or email is kept. Paging: `page` and `page_size` (1 to 200, default 50); at most the 500 newest events.
+
+Response `200` (`data` only, test data):
+
+```json
+{
+  "id": "01a29301-72bd-7a1f-80ec-64e5c9a0738d",
+  "total": 3,
+  "page": 1,
+  "page_size": 50,
+  "events": [
+    {"at": "2026-12-20T10:31:15.318747+00:00", "by": "main.admin", "event": "user_deactivated", "label": "User deactivated", "details": {"reason": {"en": "Left the team."}, "sessions_closed": 0}},
+    {"at": "2026-12-20T10:31:15.318747+00:00", "by": "main.admin", "event": "role_granted", "label": "Role granted", "details": {"grant": "01a29301-72f1-75a8-a1b4-12769a59f42d", "role": "editor", "state": "kl"}},
+    {"at": "2026-12-20T10:31:15.318747+00:00", "by": "main.admin", "event": "user_created", "label": "User created", "details": {}}
+  ]
+}
+```
+
+### Previews of account changes: `?check=1`
+Every account write takes `?check=1` (added 20 December 2026): `POST /staff/v1/users`, `PATCH /staff/v1/users/{id}`, `POST /staff/v1/users/{id}/{action}`, `POST /staff/v1/users/{id}/roles` and `DELETE /staff/v1/users/{id}/roles/{grant id}`. The change runs in full, every guard answers as it would (for example `409` when deactivating the last admin), and then it is undone. A preview answers `200` with the usual answer plus `"check": true, "saved": false`. Use it for the console's Preview step before the admin confirms.
 
 ## 29. Records: find, read, add, correct, withdraw
 
@@ -10787,8 +10840,10 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `POST` | `/staff/v1/auth/refresh` | public (sign-in) | [26](#26-signing-in) |
 | `GET` | `/staff/v1/users` | admin | [28](#28-staff-accounts-admins) |
 | `POST` | `/staff/v1/users` | admin | [28](#28-staff-accounts-admins) |
+| `GET` | `/staff/v1/users/roles` | admin | [28](#28-staff-accounts-admins) |
 | `GET` | `/staff/v1/users/{pk}` | admin | [28](#28-staff-accounts-admins) |
 | `PATCH` | `/staff/v1/users/{pk}` | admin | [28](#28-staff-accounts-admins) |
+| `GET` | `/staff/v1/users/{pk}/history` | admin | [28](#28-staff-accounts-admins) |
 | `POST` | `/staff/v1/users/{pk}/roles` | admin | [28](#28-staff-accounts-admins) |
 | `DELETE` | `/staff/v1/users/{pk}/roles/{grant}` | admin | [28](#28-staff-accounts-admins) |
 | `POST` | `/staff/v1/users/{pk}/{deactivate\|reactivate\|password\|unlock\|mfa/reset}` | admin | [28](#28-staff-accounts-admins) |

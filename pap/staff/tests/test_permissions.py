@@ -91,6 +91,8 @@ MATRIX: dict[str, dict[str, tuple[str, ...]]] = {
     "staff-user-action": {"POST": A},
     "staff-user-roles": {"POST": A},
     "staff-user-role": {"DELETE": A},
+    "staff-user-role-catalogue": {"GET": A},
+    "staff-user-history": {"GET": A},
     **{name: {"GET": R, "POST": R} for name in SELF},
 }
 

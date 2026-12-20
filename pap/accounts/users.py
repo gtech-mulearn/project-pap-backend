@@ -128,7 +128,21 @@ def _describe(cur: Any, row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def list_users() -> dict[str, Any]:
+def _flag(params: Any, name: str) -> bool | None:
+    raw = str(params.get(name) or "").strip().lower()
+    if not raw:
+        return None
+    if raw in ("true", "1", "yes"):
+        return True
+    if raw in ("false", "0", "no"):
+        return False
+    raise bad_request(f"`{name}` is true or false")
+
+
+def list_users(params: Any = None) -> dict[str, Any]:
+    """Every staff account, active first; filters for the Staff accounts page (note A27):
+    `q` (username or name), `role`, `state`, `active`, `locked`, `mfa`, paged."""
+    params = params or {}
     with db.cursor() as cur:
         cur.execute(
             f'SELECT {_USER_COLUMNS} FROM "user" u '  # noqa: S608 - fixed columns
@@ -136,7 +150,110 @@ def list_users() -> dict[str, Any]:
             "WHERE u.account_kind_code = 'human' ORDER BY u.is_active DESC, u.username, u.id"
         )
         rows = cur.fetchall()
-        return {"users": [_describe(cur, row) for row in rows]}
+        found = [_describe(cur, row) for row in rows]
+    q = str(params.get("q") or "").strip().lower()
+    if q:
+        found = [u for u in found if q in f"{u['username']} {u['display_name'] or ''}".lower()]
+    if role := params.get("role"):
+        found = [u for u in found if any(g["role"] == role for g in u["roles"])]
+    if state := params.get("state"):
+        found = [u for u in found if any(g["state"] in (state, None) for g in u["roles"])]
+    for name, key in (("active", "is_active"), ("locked", "locked"), ("mfa", "mfa_enrolled")):
+        wanted = _flag(params, name)
+        if wanted is not None:
+            found = [u for u in found if bool(u[key]) == wanted]
+    try:
+        page = int(params.get("page") or 1)
+        size = int(params.get("page_size") or 50)
+    except (TypeError, ValueError) as exc:
+        raise bad_request("`page` and `page_size` are whole numbers") from exc
+    if page < 1 or not 1 <= size <= 200:
+        raise bad_request("`page` is from 1 and `page_size` from 1 to 200")
+    total = len(found)
+    return {
+        "total": total,
+        "page": page,
+        "page_size": size,
+        "pages": max(1, -(-total // size)),
+        "users": found[(page - 1) * size : page * size],
+    }
+
+
+def role_catalogue() -> dict[str, Any]:
+    """The roles an admin can grant, with what each allows, and the states a grant can cover
+    (by name), for the Add account form (note N41)."""
+    from pap.staff.labels import STATE_NAMES
+
+    with db.cursor() as cur:
+        cur.execute(
+            "SELECT code, label, description, requires_mfa FROM roles "
+            "WHERE NOT is_service_role ORDER BY array_position("
+            "ARRAY['extractor','checker','editor','admin'], code), code"
+        )
+        roles = [
+            {
+                "code": code,
+                "label": _map(label).get("en") or code.title(),
+                "description": _map(description).get("en"),
+                "requires_mfa": bool(mfa),
+                "national": code == STAFF_ADMIN,  # only an admin grant may cover the nation
+            }
+            for code, label, description, mfa in cur.fetchall()
+        ]
+        cur.execute("SELECT state_code FROM state ORDER BY state_code")
+        states = [
+            {"code": code, "label": "National" if code == "in" else STATE_NAMES.get(code, code)}
+            for (code,) in cur.fetchall()
+        ]
+    return {"roles": roles, "states": states}
+
+
+def _map(value: Any) -> dict[str, str]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {"en": value}
+    return value if isinstance(value, dict) else {}
+
+
+def account_history(user_id: Any, params: Any = None) -> dict[str, Any]:
+    """What happened to one account and who did it (note N41): sign-in events about it and
+    every admin change, newest first. No address, browser or email is ever kept."""
+    uid = _uuid(user_id, "staff account")
+    params = params or {}
+    with db.cursor() as cur:
+        _row(cur, uid)
+        cur.execute(
+            "SELECT e.created_at, e.event_code, a.username, a.account_kind_code, e.details "
+            'FROM auth_event e LEFT JOIN "user" a ON a.id = e.actor_id '
+            "WHERE e.user_id = %s ORDER BY e.created_at DESC, e.id DESC LIMIT 500",
+            (str(uid),),
+        )
+        events = [
+            {
+                "at": at.isoformat(),
+                "event": code,
+                "label": code.replace("_", " ").capitalize(),
+                "by": None if who is None else (who if kind == "human" else "system"),
+                "details": details if isinstance(details, dict) else _map(details),
+            }
+            for at, code, who, kind, details in cur.fetchall()
+        ]
+    try:
+        page = int(params.get("page") or 1)
+        size = int(params.get("page_size") or 50)
+    except (TypeError, ValueError) as exc:
+        raise bad_request("`page` and `page_size` are whole numbers") from exc
+    if page < 1 or not 1 <= size <= 200:
+        raise bad_request("`page` is from 1 and `page_size` from 1 to 200")
+    return {
+        "id": str(uid),
+        "total": len(events),
+        "page": page,
+        "page_size": size,
+        "events": events[(page - 1) * size : page * size],
+    }
 
 
 def _row(cur: Any, user_id: UUID, *, lock: bool = False) -> tuple[Any, ...]:
