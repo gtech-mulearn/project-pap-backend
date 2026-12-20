@@ -32,7 +32,7 @@ def row_of(table: dict[str, Any], label: str) -> dict[str, Any]:
 
 @override_settings(**ON)
 def test_the_people_table_has_bars_and_filters(client: Client, loaded: None) -> None:
-    table = data(client.get("/staff/v1/people", {"page_size": 200}))
+    table = data(client.get("/staff/v1/people", {"page_size": "200"}))
     one = row_of(table, "Test Candidate One")
     assert one["published"] is True
     bar = one["completeness"]
@@ -42,16 +42,16 @@ def test_the_people_table_has_bars_and_filters(client: Client, loaded: None) -> 
     assert one["counts"]["office_terms"] >= 1
 
     bare = bare_person("Test Bare Person")
-    missing = data(client.get("/staff/v1/people", {"missing": "name_ml", "page_size": 200}))
+    missing = data(client.get("/staff/v1/people", {"missing": "name_ml", "page_size": "200"}))
     assert bare in [row["id"] for row in missing["rows"]]
     assert all(row["malayalam_name_missing"] for row in missing["rows"])
     unpublished_bare = row_of(missing, "Test Bare Person")
     assert {m["item"] for m in unpublished_bare["completeness"]["missing"]} >= {
         "name.ml", "profile_link", "office_or_election", "portrait",
     }  # fmt: skip
-    incomplete = data(client.get("/staff/v1/people", {"complete": "false", "page_size": 200}))
+    incomplete = data(client.get("/staff/v1/people", {"complete": "false", "page_size": "200"}))
     assert bare in [row["id"] for row in incomplete["rows"]]
-    ordered = data(client.get("/staff/v1/people", {"sort": "completeness", "page_size": 200}))
+    ordered = data(client.get("/staff/v1/people", {"sort": "completeness", "page_size": "200"}))
     fills = [row["completeness"]["filled"] for row in ordered["rows"]]
     assert fills == sorted(fills)
     assert client.get("/staff/v1/people", {"missing": "photo"}).status_code == 400
@@ -92,12 +92,12 @@ def test_history_shows_every_change_to_a_person_and_their_records(
     assert latest["before"]["value"] == "Smt." and latest["after"]["value"] == "Dr."
     assert "admin" in latest["recorded_by"]  # by role, never by name
     assert latest["reason"] == {"en": REASON}
-    kinds = {e["kind"] for e in data(client.get(path, {"page_size": 200}))["entries"]}
+    kinds = {e["kind"] for e in data(client.get(path, {"page_size": "200"}))["entries"]}
     assert {"person", "office_term"} <= kinds
-    linked = [e for e in data(client.get(path, {"page_size": 200}))["entries"]
+    linked = [e for e in data(client.get(path, {"page_size": "200"}))["entries"]
               if e["field"] == "post_id" or e["field"] == "person_id"]  # fmt: skip
     assert all("pap-" not in (e["after"] or {}).get("label", "") for e in linked)
-    only_self = data(client.get(path, {"include": "self", "page_size": 200}))
+    only_self = data(client.get(path, {"include": "self", "page_size": "200"}))
     assert {e["kind"] for e in only_self["entries"]} == {"person"}
     changed = data(client.get(path, {"change": "changed"}))
     assert {e["change"] for e in changed["entries"]} == {"changed"}
