@@ -5,6 +5,7 @@ from django.urls import include, path
 from pap.accounts.admin_views import UsersView
 from pap.staff.records import (
     BoundariesView,
+    BulkVerifyView,
     CitedByView,
     CoverageView,
     DocumentFileView,
@@ -88,6 +89,7 @@ urlpatterns = [
     path("documents", DocumentsView.as_view(), name="staff-documents"),
     path("documents/<str:ref>/file", DocumentFileView.as_view(), name="staff-document-file"),
     path("unverified", UnverifiedView.as_view(), name="staff-unverified"),
+    path("verify", BulkVerifyView.as_view(), name="staff-verify"),
     path("merge-queue", MergeQueueView.as_view(), name="staff-merge-queue"),
     path(
         "merge-queue/<uuid:pk>/resolve",

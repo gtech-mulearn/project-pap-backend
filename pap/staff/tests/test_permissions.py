@@ -74,6 +74,7 @@ MATRIX: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "staff-record-restore": {"POST": E},
     "staff-record-verify": {"POST": V},
+    "staff-verify": {"POST": V},
     "staff-record-images": {"POST": E},
     "staff-record-boundaries": {"GET": R, "POST": E},
     "staff-record-external-ids": {"GET": R, "POST": E},

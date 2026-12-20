@@ -712,6 +712,19 @@ class VerifyView(_StaffView):
         return Response(self.run(request, work, write=True))
 
 
+class BulkVerifyView(_StaffView):
+    """POST: verify many records at once (N42, A28); ?check=1 previews."""
+
+    write_roles = allowed.VERIFY
+
+    def post(self, request: Request) -> Response:
+        from pap.staff import verify
+
+        return Response(
+            self.run(request, lambda e: verify.bulk_verify(e, request.data), write=True)
+        )
+
+
 class UnverifiedView(_StaffView):
     def get(self, request: Request) -> Response:
         from pap.staff import verify

@@ -29,6 +29,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
+- **New `POST /staff/v1/verify` (A28):** bulk verify for checkers, by ticked records (`items`) or every record still showing `?` (`all`, optionally of one kind), up to 500 at a time, with `?check=1` to preview. A record that changed meanwhile, was withdrawn or lies outside the checker's states is skipped with the reason instead of failing the whole request.
 - **New `GET /staff/v1/records/{id}/cited-by` (A30):** every record and field that cites a source, with readable labels and counts by kind. The source can be named by its 12-character ID.
 - **Changed, the Source box on every write (A30, N46):** a new web-link source also takes `title_ml` (in Malayalam script), `official_reference` and `page_count`, checked like the source form; a wrong one answers `400` naming the field.
 - **New worked-out columns and named tables (A3, A11, A14, A15, A16, A20, A22 to A25):** the kind tables add columns worked out when asked: the current holder of a post, members entered in a House term, whether an election is upcoming, polled or counted, a party's current front and a front's parties, counts for places, the status and progress of promises and the status and money of works (from the rules engine), affidavit totals, and where a source is cited. Elections, sources, office terms, money events and council meetings now list in a more useful default order. New read-only paths: `GET /staff/v1/posts`, `/house-terms`, `/office-terms`, `/elections` and `/sources`. A `q` search also looks in the worked-out columns.
@@ -8756,6 +8757,89 @@ Cache-Control: no-store
 }
 ```
 
+### `POST /staff/v1/verify`
+Verify many records at once: the "Verify selected" action of the To verify page. Needs the checker role (admins may too). Add `?check=1` to preview: the answer is the same and nothing is saved.
+
+| Body | Meaning |
+|---|---|
+| `items` | The ticked records, each `{"id", "fields"?, "expected"?}` as for one record: without `fields` every value shown is verified; `expected` (field → the `claim_id` the checker saw) skips the record if a value changed meanwhile. At most 500. |
+| `all` | Instead of `items`: every record still showing `?`, optionally of one kind (`{"kind": "person"}` or `{}`), the longest waiting first, up to 500. `more` in the answer says whether more are waiting. |
+| `reason` | Optional; default "Checked against the cited source." |
+
+Each value still gets its own Verified event, recorded as the signed-in checker. A record is **skipped, not refused**, when it changed since the page loaded (`changed_meanwhile`), was withdrawn (`withdrawn`), lies outside the checker's states (`out_of_scope`), was not found (`not_found`) or shows no value; the others are verified. Only a malformed body answers `400`.
+
+**The answer:** `verified_records`, `verified_values`, `already_verified_values`, `skipped_records`, `more`, `records` (one per record, as `POST /staff/v1/records/{id}/verify` answers) and `skipped` (`id`, `kind`, `reason`, `message`, and `details` where given).
+
+Request (test data):
+
+```http
+POST /staff/v1/verify
+Content-Type: application/json
+```
+
+```json
+{
+  "items": [
+    {
+      "id": "pap-person:01a292dd-931b-796a-babd-e51980ad88ef",
+      "fields": [
+        "name.en",
+        "gender_code"
+      ]
+    },
+    {
+      "id": "pap-person:01a292dd-9347-7393-8e49-016e048176af",
+      "expected": {
+        "name.en": "01000000-0000-7000-8000-000000000000"
+      }
+    }
+  ]
+}
+```
+
+Response `200` (`data` only; the second person's name changed after the page loaded):
+
+```json
+{
+  "already_verified_values": 0,
+  "check": false,
+  "more": false,
+  "records": [
+    {
+      "already_verified": [],
+      "claims": {
+        "gender_code": "01a292dd-9389-74aa-a4f8-74ceec0b3e1a",
+        "name.en": "01a292dd-9380-7b66-8c6e-55e884544a9a"
+      },
+      "id": "pap-person:01a292dd-931b-796a-babd-e51980ad88ef",
+      "kind": "person",
+      "verified": [
+        "name.en",
+        "gender_code"
+      ]
+    }
+  ],
+  "saved": true,
+  "skipped": [
+    {
+      "details": {
+        "no_longer_shown": [],
+        "now_shown": {
+          "name.en": "01a292dd-935b-7ac0-8850-585b1925c64a"
+        }
+      },
+      "id": "pap-person:01a292dd-9347-7393-8e49-016e048176af",
+      "kind": "person",
+      "message": "A value changed after you opened the record; look again before verifying.",
+      "reason": "changed_meanwhile"
+    }
+  ],
+  "skipped_records": 1,
+  "verified_records": 1,
+  "verified_values": 2
+}
+```
+
 ## 31. Official IDs
 
 An official ID (ECI number, LGD code, SEC code, Wikidata ID, an order number) is how the loaders find a record. A wrong one sends data to the wrong record, so editors can retire it. It is never deleted, and a retired mapping is never added back by a later upload.
@@ -10424,6 +10508,7 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `DELETE` | `/staff/v1/records/{ref}/fields/{field_key}` | editor | [29](#29-records-find-read-add-correct-withdraw) |
 | `POST` | `/staff/v1/records/{ref}/restore` | editor | [29](#29-records-find-read-add-correct-withdraw) |
 | `POST` | `/staff/v1/records/{ref}/verify` | checker | [30](#30-verified) |
+| `POST` | `/staff/v1/verify` | checker | [30](#30-verified) |
 | `GET` | `/staff/v1/unverified` | staff | [30](#30-verified) |
 | `POST` | `/staff/v1/external-ids/{pk}/retire` | editor | [31](#31-official-ids) |
 | `GET` | `/staff/v1/records/{ref}/external-ids` | staff | [31](#31-official-ids) |
