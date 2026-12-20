@@ -7,6 +7,8 @@ from pap.staff.records import (
     BoundariesView,
     BulkVerifyView,
     CitedByView,
+    ContestsAllSeatsView,
+    ContextAddView,
     CoverageGridView,
     CoverageView,
     DocumentFileView,
@@ -50,6 +52,7 @@ from pap.staff.records import (
     TopicView,
     UnverifiedView,
     VerifyView,
+    WardsRangeView,
 )
 from pap.staff.uploads import CollectionCheckView, CollectionUploadView
 
@@ -123,6 +126,13 @@ urlpatterns = [
     path("people/<path:ref>", PersonView.as_view(), name="staff-person"),
     # Record IDs hold "/" (and an encoded "#"), so they are matched as paths; the longer
     # routes come first.
+    path("records/<path:ref>/add/<str:kind>", ContextAddView.as_view(), name="staff-record-add"),
+    path(
+        "records/<path:ref>/contests/all-seats",
+        ContestsAllSeatsView.as_view(),
+        name="staff-record-contests-all-seats",
+    ),
+    path("records/<path:ref>/wards/range", WardsRangeView.as_view(), name="staff-record-wards"),
     path("records/<path:ref>/restore", RestoreView.as_view(), name="staff-record-restore"),
     path("records/<path:ref>/sections", SectionsView.as_view(), name="staff-record-sections"),
     path("records/<path:ref>/history", HistoryView.as_view(), name="staff-record-history"),

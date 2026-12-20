@@ -457,7 +457,12 @@ def test_a_named_record_cannot_be_withdrawn(client: Client, loaded: None) -> Non
 def test_withdraw_and_restore(client: Client, loaded: None) -> None:
     pid = bare_person("Test Duplicate Person")
     pages.get(client, f"people/{pid}")
-    gone = send(client, "delete", url(pid), {"reason": "Loaded twice by mistake."})
+    gone = send(
+        client,
+        "delete",
+        url(pid),
+        {"reason": "Loaded twice by mistake.", "accept_warnings": ["hides_public_page"]},
+    )
     assert gone.status_code == 200, gone.content
     assert gone.json()["data"]["withdrawn"] is True
     assert current(pid) == {}  # the page row is gone

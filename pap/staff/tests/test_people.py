@@ -170,7 +170,12 @@ def test_a_person_with_the_same_name_needs_force_new(client: Client, loaded: Non
     error = same.json()["error"]
     assert error["code"] == "possible_duplicate"
     assert [p["id"] for p in error["details"]["same_name"]] == [existing]
-    forced = add(client, {"name.en": "Test Candidate One"}, force_new=True)
+    forced = add(
+        client,
+        {"name.en": "Test Candidate One"},
+        force_new=True,
+        accept_warnings=["similar_person"],
+    )
     assert forced.status_code == 201
     assert forced.json()["data"]["id"] != existing
 
@@ -238,7 +243,7 @@ def test_a_link_to_an_unknown_or_withdrawn_person_is_refused(client: Client, loa
     }
     assert send(client, "post", ADD_LINK, body).status_code == 400
     pid = bare_person("Test Gone Person")
-    send(client, "delete", url(pid), {"reason": REASON})
+    send(client, "delete", url(pid), {"reason": REASON, "accept_warnings": ["hides_public_page"]})
     body["values"]["person_id"] = pid
     refused = send(client, "post", ADD_LINK, body)
     assert refused.status_code == 400
@@ -279,7 +284,12 @@ def test_links_go_with_the_person_only_on_cascade(client: Client, loaded: None) 
     plain = send(client, "delete", url(pid), {"reason": REASON})
     assert plain.status_code == 409 and plain.json()["error"]["code"] == "has_children"
     assert plain.json()["error"]["details"]["children"] == [link]
-    both = send(client, "delete", url(pid), {"reason": REASON, "cascade": True})
+    both = send(
+        client,
+        "delete",
+        url(pid),
+        {"reason": REASON, "cascade": True, "accept_warnings": ["hides_public_page"]},
+    )
     assert both.status_code == 200 and both.json()["data"]["also"] == [link]
     assert client.get(url(link)).json()["data"]["withdrawn"] is True
     # the link cannot come back while its person is withdrawn

@@ -277,7 +277,10 @@ def test_a_restored_person_gets_their_portrait_back(client: Client, loaded: None
 
     alone = withdraw(client, person)
     assert alone.status_code == 409 and alone.json()["error"]["details"]["children"] == [image]
-    assert withdraw(client, person, cascade=True).status_code == 200
+    assert (
+        withdraw(client, person, cascade=True, accept_warnings=["hides_public_page"]).status_code
+        == 200
+    )
     assert photo_file(person_id) == "no row"
     assert restore(client, image).status_code == 409  # its person first
     assert restore(client, person).status_code == 200

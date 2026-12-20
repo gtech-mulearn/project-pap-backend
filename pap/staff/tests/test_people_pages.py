@@ -115,7 +115,12 @@ def test_history_shows_every_change_to_a_person_and_their_records(
 @override_settings(**ON)
 def test_withdrawing_shows_in_the_history(client: Client, loaded: None) -> None:
     pid = bare_person("Test History Person")
-    gone = send(client, "delete", url(pid), {"reason": "Loaded twice by mistake."})
+    gone = send(
+        client,
+        "delete",
+        url(pid),
+        {"reason": "Loaded twice by mistake.", "accept_warnings": ["hides_public_page"]},
+    )
     assert gone.status_code == 200, gone.content
     back = send(client, "post", url(pid, "/restore"), {"reason": "Not a duplicate after all."})
     assert back.status_code == 200

@@ -86,8 +86,8 @@ def test_verified_drops_the_question_mark(client: Client, loaded: None) -> None:
 
     # An edit shows a new value with its "?" back; the old event stays with the old claim.
     old_claim = shown["name.en"]["claim_id"]
-    fixed = send(client, "patch", url(pid), {"values": {"name.en": "Test Candidate 2"},
-                                             "reason": REASON})  # fmt: skip
+    edit = {"values": {"name.en": "Test Candidate 2"}, "reason": REASON}
+    fixed = send(client, "patch", url(pid), {**edit, "accept_warnings": ["changes_verified"]})
     assert fixed.status_code == 200, fixed.json()
     assert public_name(client, pid)["verified"] is False
     stale = verify(client, pid, {"fields": ["name.en"], "expected": {"name.en": old_claim}})
@@ -105,7 +105,15 @@ def test_what_cannot_be_verified(client: Client, loaded: None) -> None:
     assert verify(client, pid, {"fields": "name.en"}).status_code == 400
     assert verify(client, pid, {"colour": "blue"}).status_code == 400
     gone = bare_person("Test Gone Person")
-    assert send(client, "delete", url(gone), {"reason": REASON}).status_code == 200
+    assert (
+        send(
+            client,
+            "delete",
+            url(gone),
+            {"reason": REASON, "accept_warnings": ["hides_public_page"]},
+        ).status_code
+        == 200
+    )
     withdrawn = verify(client, gone)
     assert withdrawn.status_code == 409
     assert withdrawn.json()["error"]["code"] == "withdrawn"

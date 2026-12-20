@@ -450,7 +450,10 @@ def test_a_party_position_holds_its_person(client: Client, loaded: None) -> None
     )
     assert corrected.status_code == 200
     assert send(client, "delete", url(position), {"reason": REASON}).status_code == 200
-    assert send(client, "delete", url(person), {"reason": REASON}).status_code == 200
+    gone = send(
+        client, "delete", url(person), {"reason": REASON, "accept_warnings": ["hides_public_page"]}
+    )
+    assert gone.status_code == 200
     # Restored only while its person is live.
     back = send(client, "post", f"{url(position)}/restore", {"reason": REASON})
     assert back.status_code == 409

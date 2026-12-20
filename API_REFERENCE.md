@@ -29,6 +29,9 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
+- **New automatic linking (A33, D33, N50):** new `POST /staff/v1/records/{id}/add/{kind}` adds a record on its parent's page with the parent filled in from the address (`400 wrong_parent` for another parent). Every add and correction answers `next`: follow-on records already filled in, such as the office term a won candidacy leads to, a contest for every seat of a new general election, or the wards of a new local body. New `POST /staff/v1/records/{id}/contests/all-seats` and `POST /staff/v1/records/{id}/wards/range` add those in one step, all or nothing, with `already_there` for records that exist and `?check=1` to preview.
+- **New previews with labels and effects (A13, N17):** corrections add a `label` to each changed field and to its before and after values, plus `record`; adds give each value a `label` and `value_label`. Every write, restore, merge, reversal and Verified click answers `effects`, what else happens, such as "the record stops showing on the public site" or "3 values stop showing ?".
+- **New warnings before a save (A12, N16, D9):** every add, correction and withdraw answers `warnings` (`code`, `field`, `message`, `links`, `needs_accepting`), also in the `?check=1` preview. **Breaking:** a save must send the codes of the warnings that need accepting in `accept_warnings`, or it answers `409 warnings_not_accepted` and saves nothing. This applies today to withdrawing a person (`hides_public_page`), correcting or withdrawing a verified value (`changes_verified`, `withdraws_verified`), adding a person with a similar name (`similar_person`), citing a link-only source or one dated after the value (`source_link_only`, `source_after_value`) and office term dates outside the House term.
 - **New coverage register page (A32, N49, D32):** new `GET /staff/v1/coverage/grid`, places down the side and datasets across the top, with each cell's state in words, whether it is inherited from a place that contains it (and which), the last check date and, where PAP can count it, what it holds; filters `level`, `within`, `state`, `q`, `dataset`, `coverage_state` and `period`, a summary per dataset and the list of periods. `GET /staff/v1/coverage?place=` now answers every dataset with readable labels, the source and RTI request as readable lines, and the inherited state; the earlier `coverage` list is kept. `PUT /staff/v1/coverage` adds `period` (`current`, a year or a term such as `2025-30`), `places` (many at once, up to 500), `include_inside` (the places inside, such as a local body's wards) and `source` (the Source box); the answer adds `changes` (before and after, per place), `warnings` and `?check=1`. A row the collection loader wrote reads as the current period. **Public API:** each item of a place's `coverage` adds `period`, and the current period's row is preferred. **Database:** alter `0022_coverage_period_read.sql` lets `pap_read` read the period column; apply it before deploying.
 - **New on the Staff accounts page (A27, N41):** `GET /staff/v1/users` now filters (`q` on username and display name, `role`, `state`, `active`, `locked`, `mfa`) and pages (`page`, `page_size` up to 200; answer adds `total`, `page`, `page_size`, `pages`, the `users` list is unchanged). New `GET /staff/v1/users/roles` lists the roles with labels, descriptions, whether 2FA is required and whether the grant may be national, and the states with readable names, for the role and state drop-downs. New `GET /staff/v1/users/{id}/history`: what happened to one account and which admin did it, newest first. Every account change (`POST /staff/v1/users`, `PATCH /staff/v1/users/{id}`, the account actions and role grants and revokes) now takes `?check=1`: it runs every guard, such as "the last admin", and saves nothing (`"check": true, "saved": false`).
 - **New party roles (A21, D17, D18):** a new kind `party_role`, a role inside a party such as "State Secretary", added once and shared by everyone who holds it (`POST /staff/v1/kinds/party_role/records` with `party_id`, `name.en`, `name.ml` and `level_code` = national, state, district, block or local). Its ID is `pap-partyrole:<party>#<role-slug>`, and the same role twice answers `409 exists`. Party roles are national records, like their party. A `party_position` now takes `party_role_id`, a role of the same party (another party's role answers `422 rule_broken` naming `party_role_id`); `role.en` is no longer required and is filled from the role's name. A position must name a role one way or the other. **Database:** alter `0021_party_role.sql` (new `party_role` table, new `party_position.party_role_id` column); apply it before deploying.
@@ -8761,14 +8764,282 @@ Cache-Control: no-store
 }
 ```
 
+### Warnings before a save
+
+A **warning** points out something staff should look at before saving, such as a similar person already in PAP, or a verified value about to show `?` again. A warning is not an error: errors (the table in [Edit error codes](#edit-error-codes)) block a save, while a warning can be accepted.
+
+Every add (`POST /staff/v1/kinds/{kind}/records` and `POST /staff/v1/records/{id}/add/{kind}`), correction (`PATCH` and `PUT /staff/v1/records/{id}`) and withdraw (`DELETE /staff/v1/records/{id}`) answers a `warnings` list. Each warning has:
+
+| Field | Meaning |
+|---|---|
+| `code` | What the warning is about (table below). |
+| `field` | The field it is about, or null for the whole record. Show the warning next to that field. |
+| `message` | A sentence to show as it is. |
+| `links` | Records to open, each `{"id", "label"}`, such as the similar person. |
+| `needs_accepting` | `true`: the save is refused until the warning is accepted. `false`: a note only. |
+
+**The flow:**
+
+1. Send the write with `?check=1` (the Preview step). It saves nothing and answers the warnings, with errors first if there are any.
+2. Show each warning. For the ones with `needs_accepting: true`, staff tick "I have read this".
+3. Send the same write without `?check=1`, adding `"accept_warnings": ["<code>", ...]` to the body with the codes staff accepted.
+4. A save that leaves out a warning that needs accepting answers `409 warnings_not_accepted` and saves nothing. `details.warnings` holds every warning and `details.missing` the codes not accepted. A warning raised after the preview (because someone else changed the data meanwhile) is caught the same way, so nobody skips one by accident.
+
+`accept_warnings` must be a list of codes; anything else answers `400`. Accepting a code that was not raised does nothing.
+
+| `code` | When | Needs accepting |
+|---|---|---|
+| `similar_person` | Adding a person whose name matches one in PAP closely (also when `force_new` is sent for the exact same name). `links` lists the people. | yes |
+| `before_house_term` | An office term starts before its House or council term's first sitting. | yes |
+| `after_house_term` | An office term starts after its House or council term ended. | yes |
+| `open_after_house_ended` | An office term has no end date though its House or council term has ended. | yes |
+| `source_link_only` | The source is link-only, so the value will not be published. | yes |
+| `source_after_value` | The source's document date is after the value's start date. | yes |
+| `changes_verified` | A correction replaces a value a checker verified; the new value shows `?` again. | yes |
+| `hides_public_page` | Withdrawing a person hides their public page and their name in every list. | yes |
+| `withdraws_verified` | Withdrawing a record with verified values. | yes |
+| `nothing_to_change` | A correction where every value equals the one shown. | no |
+| `malayalam_name_missing` | Editing a person who still has no Malayalam name (D2): a reminder to add it. | no |
+
+Real preview of correcting a verified English name (`PATCH /staff/v1/records/pap-person%3A01a2931e-…?check=1`, the `data` part):
+
+```json
+{
+  "warnings": [
+    {
+      "code": "changes_verified",
+      "field": "name.en",
+      "links": [],
+      "message": "A checker verified Name (English); the new value will show ? again until it is verified.",
+      "needs_accepting": true
+    }
+  ],
+  "check": true,
+  "saved": false
+}
+```
+
+The same write sent without `accept_warnings`:
+
+```json
+{
+  "status": 409,
+  "has_error": true,
+  "data": null,
+  "error": {
+    "code": "warnings_not_accepted",
+    "details": {
+      "missing": [
+        "changes_verified"
+      ],
+      "warnings": [
+        {
+          "code": "changes_verified",
+          "field": "name.en",
+          "links": [],
+          "message": "A checker verified Name (English); the new value will show ? again until it is verified.",
+          "needs_accepting": true
+        }
+      ]
+    },
+    "message": "Read the warnings and send their codes in `accept_warnings` to save anyway."
+  }
+}
+```
+
+Sent again with `"accept_warnings": ["changes_verified"]`, it saves (`"saved": true`) and still lists the warning it accepted.
+
+### Previews: readable labels and effects
+
+The Preview step (`?check=1`) and the saved answer of every write now carry what the confirm screen needs (N17), so the console never shows IDs or codes:
+
+- **Corrections** (`PATCH`, `PUT`): each item of `changed` adds `label` (the field's name), and its `before` and `after` add `label`, a readable value for links, pick lists and yes/no fields (`null` for plain text, which reads as it is). The answer adds `record` (`{"id", "label"}`).
+- **Adds:** each item of `values` adds `label` (the field's name) and `value_label` (the readable value, or `null` for plain text).
+- **Every write, merge and Verified click** adds `effects`: what else happens, each `{"code", "message", "links"}`.
+
+| Effect `code` | On | Meaning |
+|---|---|---|
+| `shows_unverified` | add, correction | The new values show `?` until a checker verifies them. |
+| `pages_refreshed` | correction | The public pages that show this record are refreshed. |
+| `hidden` | withdraw | The record stops showing on the public site and in drop-downs; it can be restored. |
+| `withdrawn_with_it` | withdraw with `cascade` | The attached records withdrawn in the same step, listed in `links`. |
+| `shown_again` | restore | The record shows again with the values it had. |
+| `redirects` | merge | The retired person's ID and page lead to the person kept. The answer also adds `people` (both, with labels). |
+| `split_again` | reverse a merge | The two people show separately again. |
+| `question_mark_dropped` | Verified, bulk verify | How many values stop showing `?`. |
+
+Real `data` of the preview above (the parts this adds):
+
+```json
+{
+  "changed": [
+    {
+      "after": {
+        "claim_id": "01a2931e-f1b7-7b5b-896f-3c03765e9a5f",
+        "label": null,
+        "source": "0a2e5d331c11",
+        "source_kind": "editorial",
+        "valid_from": "2031-05-10",
+        "value": "Test Candidate Uno",
+        "verified": false
+      },
+      "before": {
+        "claim_id": "01a2931e-eb73-728e-8316-66e8fb7bc67b",
+        "label": null,
+        "value": "Test Candidate One"
+      },
+      "field": "name.en",
+      "label": "Name (English)"
+    }
+  ],
+  "record": {
+    "id": "pap-person:01a2931e-eb04-7f03-b172-bb053e13ea3f",
+    "label": "Test Candidate Uno"
+  },
+  "effects": [
+    {
+      "code": "shows_unverified",
+      "links": [],
+      "message": "1 new value(s) will show ? until a checker verifies them."
+    },
+    {
+      "code": "pages_refreshed",
+      "links": [
+        {
+          "id": "pap-person:01a2931e-eb04-7f03-b172-bb053e13ea3f",
+          "label": "Test Candidate Uno"
+        }
+      ],
+      "message": "The public pages that show this record are refreshed."
+    }
+  ]
+}
+```
+
+### `POST /staff/v1/records/{id}/add/{kind}`
+
+Adds a record on its parent's page (D33): an office term from a person's Edit form, a contest from an election's, a ward from a local body's. `{id}` is the parent; the parent field of the new record is filled in from the address, so the form has no drop-down for it. Same body, `?check=1`, warnings and answer as [`POST /staff/v1/kinds/{kind}/records`](#post-staffv1kindskindrecords). Editors only.
+
+- `?via=<field>` picks the field when the kind can hang on the parent in more than one way.
+- Sending the parent field with a different record answers `400 wrong_parent`. A kind that cannot hang on this parent answers `400`.
+- The parent must be live.
+
+### What to add next: `next`
+
+Every add and correction answers `next`, a list of follow-on records the console can offer, each already filled in (D33, N50). Nothing is saved until staff confirm; each offer goes through Preview and Confirm like any write, cites a source and shows `?` until verified.
+
+| `action` | Offered after | What it fills in |
+|---|---|---|
+| `add_office_term` | A candidacy saved with result `won`. | The person, the post of the seat (MLA, MP, councillor), the House or council term formed by that election, the party, the start date (the counting date) and how it began (`elected` or `by_election`). The source defaults to the one the candidacy cites. |
+| `add_contests_for_all_seats` | A new general election. | A path to add a contest for every seat of that type in the state in one step. |
+| `add_wards` | A new local body. | A path to add its wards as a range. |
+
+Each offer has `label` (a sentence for the button), `method`, `path`, `body` (the filled-in write; add a `reason`), `missing` (fields PAP cannot fill yet, which staff must pick) and `note`.
+
+Real answer of adding a won candidacy on a person's page (the `data` part, shortened):
+
+```json
+{
+  "id": "pap-candidacy:eci/kl/2033-02/ac-bye-77#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a2931e-eb33-7c7e-8246-d174d6c5035e",
+  "kind": "candidacy",
+  "values": {
+    "party_id": {
+      "claim_id": "01a2931e-f2bb-737b-8b33-5c8050dc5d7a",
+      "label": "Party",
+      "value": "independent",
+      "value_label": "Independent"
+    },
+    "result": {
+      "claim_id": "01a2931e-f2be-7c44-88ab-7c77d48a6b87",
+      "label": "Declared result",
+      "value": "won",
+      "value_label": "Won"
+    }
+  },
+  "effects": [
+    {
+      "code": "shows_unverified",
+      "links": [],
+      "message": "The new candidacy shows ? until a checker verifies it."
+    }
+  ],
+  "next": [
+    {
+      "action": "add_office_term",
+      "body": {
+        "source": {
+          "id": "a423e90c3767"
+        },
+        "values": {
+          "party_id": "independent",
+          "person_id": "pap-person:01a2931e-eb33-7c7e-8246-d174d6c5035e",
+          "post_id": "pap-post:ocd-division/country:in/state:kl/delimitation:2008/ac:77#mla",
+          "start_kind_code": "by_election",
+          "start_on": "2033-02-13"
+        }
+      },
+      "label": "Add the office term Test Candidate Two won (Testac (AC 77))",
+      "method": "POST",
+      "missing": [
+        "legislature_term_id"
+      ],
+      "note": "Check the post and the House term; PAP holds no House or council term for it yet, so add that first. The source defaults to the one the candidacy cites; add a reason.",
+      "path": "/staff/v1/records/pap-person%3A01a2931e-eb33-7c7e-8246-d174d6c5035e/add/office_term"
+    }
+  ],
+  "warnings": []
+}
+```
+
+Here the by-election formed no House term in PAP yet, so `legislature_term_id` is in `missing`.
+
+### `POST /staff/v1/records/{id}/contests/all-seats`
+
+Adds a contest for every seat of the election's type in its state (for example all 140 Assembly seats), with one source and reason. `{id}` is the election. Body: `{"source": {…}, "reason": "…"}`. Editors only.
+
+- All or nothing, up to 500 records. Seats that already have a contest in this election are listed in `already_there` and not added again, so sending it twice adds nothing.
+- `?check=1` previews the list and saves nothing.
+- `400` if PAP holds no seats of that type in the state yet.
+
+### `POST /staff/v1/records/{id}/wards/range`
+
+Adds the wards of a local body as a range. `{id}` is the local body. Body: `{"from": 1, "to": 74, "delimitation_year": 2025, "source": {…}, "reason": "…"}` (`from` defaults to 1). Editors only.
+
+- All or nothing, up to 500 wards. Wards that exist are listed in `already_there`.
+- Whole numbers from 1 upwards; anything else answers `400`.
+
+Real preview (`?check=1`, the `data` part):
+
+```json
+{
+  "added": [
+    {
+      "id": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:40",
+      "label": "Ward 40, Testtown Municipality"
+    },
+    {
+      "id": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:41",
+      "label": "Ward 41, Testtown Municipality"
+    }
+  ],
+  "already_there": [],
+  "check": true,
+  "kind": "ward",
+  "local_body": "ocd-division/country:in/state:kl/mty:999001",
+  "saved": false
+}
+```
+
 ### Edit error codes
 
 | HTTP | `code` | Meaning, and what to show |
 |---|---|---|
 | 400 | `bad_request` | A value or the request was refused. `details.fields` maps each field to its problem; every problem comes at once. |
 | 400 | `unknown_field` | The kind has no such field. Statuses and totals are never fields. |
+| 400 | `wrong_parent` | Adding on a parent's page: the body names a different parent. |
 | 404 | `not_found` | No such record or kind. |
 | 409 | `changed_meanwhile` | Someone else edited the field. Reload the record. |
+| 409 | `warnings_not_accepted` | The save raised warnings that need accepting (`details.warnings`, `details.missing`). Show them and resend with `accept_warnings`. See [Warnings before a save](#warnings-before-a-save). |
 | 409 | `exists` | The record already exists (`details.id`). Restore it if it is withdrawn. |
 | 409 | `possible_duplicate` | A record with the same name exists (`details`). Open it, or resend with `force_new`. |
 | 409 | `has_children` | Other records belong to this one (`details.children`). Offer `cascade`. |
@@ -10965,6 +11236,9 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `GET` | `/staff/v1/people/{id}` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/records/{id}/history` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/records/{id}/cited-by` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `POST` | `/staff/v1/records/{id}/add/{kind}` | editor | [29](#29-records-find-read-add-correct-withdraw) |
+| `POST` | `/staff/v1/records/{id}/contests/all-seats` | editor | [29](#29-records-find-read-add-correct-withdraw) |
+| `POST` | `/staff/v1/records/{id}/wards/range` | editor | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/overview` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/search` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/kinds/{kind}/records` | staff | [29](#29-records-find-read-add-correct-withdraw) |

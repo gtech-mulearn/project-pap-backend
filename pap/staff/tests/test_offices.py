@@ -422,7 +422,9 @@ def test_a_term_cannot_come_back_while_its_holder_is_withdrawn(
         assert send(client, "delete", url(public_id), {"reason": REASON}).status_code == 200
     # The chairperson row's same-name person was kept apart for the merge queue.
     assert {COUNCILLOR, COMMITTEE} <= set(held) and CHAIRPERSON not in held
-    gone = send(client, "delete", url(holder), {"reason": REASON})
+    gone = send(
+        client, "delete", url(holder), {"reason": REASON, "accept_warnings": ["hides_public_page"]}
+    )
     assert gone.status_code == 200, gone.content
     refused = send(client, "post", url(COUNCILLOR) + "/restore", {"reason": REASON})
     assert refused.status_code == 409

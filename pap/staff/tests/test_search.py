@@ -60,7 +60,15 @@ def test_search_by_id_and_withdrawn_records_are_flagged(client: Client, loaded: 
     assert by_id["results"][0]["id"] == pid
     assert by_id["results"][0]["matched"]["label"] == "ID"
     bare = bare_person("Withdrawn Searchable Person")
-    assert send(client, "delete", url(bare), {"reason": REASON}).status_code == 200
+    assert (
+        send(
+            client,
+            "delete",
+            url(bare),
+            {"reason": REASON, "accept_warnings": ["hides_public_page"]},
+        ).status_code
+        == 200
+    )
     gone = next(r for r in search(client, q="withdrawn searchable")["results"] if r["id"] == bare)
     assert gone["withdrawn"] is True
 
