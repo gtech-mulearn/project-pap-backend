@@ -245,6 +245,17 @@ class SectionsView(_StaffView):
         )
 
 
+class HistoryView(_StaffView):
+    """GET: the change history of a record and the records attached to it (A37)."""
+
+    def get(self, request: Request, ref: str) -> Response:
+        from pap.staff.history import history
+
+        return Response(
+            self.run(request, lambda e: history(e, _ref(ref), request.query_params), write=False)
+        )
+
+
 class PeopleView(_StaffView):
     """GET: every person with completeness and verification (A1, A4, A8, A9)."""
 

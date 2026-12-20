@@ -11,6 +11,7 @@ from pap.staff.records import (
     ExternalIdRetireView,
     ExternalIdsView,
     FieldView,
+    HistoryView,
     ImagesView,
     KindRecordsView,
     KindsView,
@@ -97,6 +98,7 @@ urlpatterns = [
     # routes come first.
     path("records/<path:ref>/restore", RestoreView.as_view(), name="staff-record-restore"),
     path("records/<path:ref>/sections", SectionsView.as_view(), name="staff-record-sections"),
+    path("records/<path:ref>/history", HistoryView.as_view(), name="staff-record-history"),
     path("records/<path:ref>/verify", VerifyView.as_view(), name="staff-record-verify"),
     path("records/<path:ref>/images", ImagesView.as_view(), name="staff-record-images"),
     path("records/<path:ref>/boundaries", BoundariesView.as_view(), name="staff-record-boundaries"),

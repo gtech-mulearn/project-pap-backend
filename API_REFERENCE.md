@@ -30,6 +30,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
 - **New `GET /staff/v1/people` and `GET /staff/v1/people/{id}` (A1, A4, A5, A7, A8, A9, A17):** the Person page table, with every person, published or not, the completeness bar (7 items), the verification bar for the person and their records, and filters for a missing Malayalam name, completeness, published and values waiting for a checker. The detail answer adds every section, affidavits, official IDs, merges and the list of values still showing `?`.
+- **New `GET /staff/v1/records/{id}/history` (A37):** the change history of any record and the records attached to it: added, changed, cleared, withdrawn, restored, verified and merged. Values are shown with readable labels, and whoever made the change by role, never by name.
 - **Breaking, adding a person (A2):** `POST /staff/v1/kinds/person/records` now requires `name.ml` as well as `name.en` (`400` with `details.missing` otherwise). Editing a person added before the rule never fails only because the Malayalam name is empty; clearing a Malayalam name that exists answers `400`. The person form fields now come with `placeholder` and `help`.
 - **New tables for every kind (A19):** `GET /staff/v1/kinds/{kind}/records` now works without `q`, pages (`page`, `page_size`), sorts and filters (`withdrawn`, `unverified`, `current`, `merged`, `state`, any field). Each row carries readable labels, the verified state of each value and verification counts. **Breaking:** a `q` of one letter no longer answers `400`. The earlier `records` list is still returned.
 - **New `GET /staff/v1/options/{kind}` (A10):** drop-down choices with readable labels, live records only, with `for_election` and `for_post` to offer only what fits.
@@ -7866,6 +7867,122 @@ Cache-Control: no-store
 }
 ```
 
+### `GET /staff/v1/records/{id}/history`
+The change history of a record and of the records attached to it, newest first, for the History tab of every View and Edit page. For a person it covers the person and their profile links, office terms, candidacies, party positions, affidavits and photos. For an election it covers the election, its contests and its manifestos, and so on for every kind. Nothing new is stored: it reads the claims ledger, Verified clicks and person merges.
+
+| Query | Meaning |
+|---|---|
+| `include` | `sections` (default): the record and its attached records; `self`: the record only. |
+| `change` | `added`, `changed`, `cleared`, `withdrawn`, `restored`, `verified`, `merged` or `merge_reversed`. |
+| `kind`, `field`, `record` | Only changes to that kind, field or attached record. |
+| `from`, `to` | Dates (`YYYY-MM-DD`) of when the change was recorded. |
+| `page`, `page_size` | As in the tables (default 50 a page). |
+
+**Each entry:**
+- `at`: when the change was recorded.
+- `change`.
+- `record`, `record_label`, `kind`, `kind_label`: which record changed.
+- `field`, `field_label`: which field changed.
+- `before` and `after`: each a value, with a `label` for list values and linked records; null when there is none.
+- `valid_from`, `reason`.
+- `source`: its 12-character `id`, `title` and `kind`.
+- `claim_id`.
+- `recorded_by`: a service name (such as `importer`) or the roles of the staff member who made the change (such as `editor`). It is never a person's name.
+
+Merge entries carry `merge_id`. The answer also gives `records`, the number of records covered, and `total`.
+
+Request (test data):
+
+```http
+GET /staff/v1/records/pap-person%3A01a292cc-e925-735e-aea7-c5e15a375e9b/history?page_size=2
+```
+
+Response `200`:
+
+```http
+Allow: GET, HEAD, OPTIONS
+Cache-Control: no-store
+```
+
+```json
+{
+  "as_of": "2032-01-01",
+  "data": {
+    "entries": [
+      {
+        "after": {
+          "label": "Dr.",
+          "value": "Dr."
+        },
+        "at": "2026-12-20T09:33:51.336111+00:00",
+        "before": {
+          "label": "Smt.",
+          "value": "Smt."
+        },
+        "change": "changed",
+        "claim_id": "01a292cc-f0da-734c-ab0d-057d3f525975",
+        "field": "honorific",
+        "field_label": "Title",
+        "kind": "person",
+        "kind_label": "Person",
+        "reason": {
+          "en": "Spelling fixed from the official list."
+        },
+        "record": "pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b",
+        "record_label": "Test Candidate One",
+        "recorded_by": "admin",
+        "source": {
+          "id": "0a2e5d331c11",
+          "kind": "editorial",
+          "title": "Members of the Test Assembly"
+        },
+        "valid_from": "2031-05-10"
+      },
+      {
+        "after": {
+          "value": 0
+        },
+        "at": "2026-12-20T09:33:51.336111+00:00",
+        "before": null,
+        "change": "added",
+        "claim_id": "01a292cc-ead8-76a4-bf95-40c6f1e1f07f",
+        "field": "declared_case_count",
+        "field_label": "Pending cases declared",
+        "kind": "affidavit",
+        "kind_label": "Affidavit (Form 26)",
+        "reason": null,
+        "record": "pap-affidavit:eci/kl/2031-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77#pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b@2031-03-20",
+        "record_label": "Affidavit · Test Candidate One · Test Assembly 2031 · Testac (AC 77)",
+        "recorded_by": "importer",
+        "source": {
+          "id": "11f1b85aeee2",
+          "kind": "official_document",
+          "title": "Affidavit, Test Candidate One"
+        },
+        "valid_from": "2031-03-20"
+      }
+    ],
+    "id": "pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b",
+    "include": "sections",
+    "label": "Test Candidate One",
+    "page": 1,
+    "page_size": 2,
+    "records": 6,
+    "total": 30
+  },
+  "error": null,
+  "has_error": false,
+  "links": {
+    "self": "/staff/v1/records/pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b/history?page_size=2"
+  },
+  "meta": {
+    "lang": "en"
+  },
+  "schema_version": "1.0.0",
+  "status": 200
+}
+```
+
 ### `GET /staff/v1/records/{id}`
 Every field of a record: the value shown, its `claim_id`, source, date, verified flag and full history, plus whether the record is withdrawn. Use the `claim_id`s as `expected` in the edit form.
 
@@ -10122,6 +10239,7 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `GET` | `/staff/v1/records/{id}/sections` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/people` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/people/{id}` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/records/{id}/history` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/kinds/{kind}/records` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `POST` | `/staff/v1/kinds/{kind}/records` | editor | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/records/{ref}` | staff | [29](#29-records-find-read-add-correct-withdraw) |
