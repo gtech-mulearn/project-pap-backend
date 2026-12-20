@@ -58,6 +58,8 @@ services:
       # public (served read-only by the pap-media site); the archive is private.
       PAP_MEDIA_DIR: /data/media
       PAP_ARCHIVE_DIR: /data/archive
+      # Largest document upload in MB, a whole number from 1 to 10 (default 10).
+      PAP_MAX_DOCUMENT_MB: ${PAP_MAX_DOCUMENT_MB:-10}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
