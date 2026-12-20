@@ -7,6 +7,7 @@ from pap.staff.records import (
     BoundariesView,
     BulkVerifyView,
     CitedByView,
+    CoverageGridView,
     CoverageView,
     DocumentFileView,
     DocumentsView,
@@ -83,6 +84,7 @@ urlpatterns = [
     path("local-body-types", LocalBodyTypesView.as_view(), name="staff-local-body-types"),
     path("local-body-types/<str:code>", LocalBodyTypeView.as_view(), name="staff-local-body-type"),
     path("coverage", CoverageView.as_view(), name="staff-coverage"),
+    path("coverage/grid", CoverageGridView.as_view(), name="staff-coverage-grid"),
     path("reports", ReportsView.as_view(), name="staff-reports"),
     path("reports/<str:reference>", ReportView.as_view(), name="staff-report"),
     path(

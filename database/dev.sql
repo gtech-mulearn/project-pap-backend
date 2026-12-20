@@ -10229,6 +10229,12 @@ GRANT SELECT(place_id) ON TABLE public.coverage_entry TO pap_read;
 GRANT SELECT(dataset_code) ON TABLE public.coverage_entry TO pap_read;
 
 --
+-- Name: COLUMN coverage_entry.coverage_key; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(coverage_key) ON TABLE public.coverage_entry TO pap_read;
+
+--
 -- Name: COLUMN coverage_entry.coverage_state_code; Type: ACL; Schema: public; Owner: -
 --
 
@@ -10503,3 +10509,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0018', 'sta
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0019', 'external_id_retire', '0789b1cb79149af5a4851c6ba2c1c31596c36b0a8c58e59c8a50b9cf9e7391bd');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0020', 'staff_sign_in', '22f907615094b3debb48ec0f6b3780f5dad9f295566d44b91bb46df17a8957c4');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0021', 'party_role', '61ff491244a50ce484b0213bca64f9c33b1ee47531a9ba923dd02b9d94df754e');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0022', 'coverage_period_read', '62bea1366ab5b8e05a528f489d4419898c7dd6ab2ecb886b3eba80577f7e974a');

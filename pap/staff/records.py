@@ -534,19 +534,50 @@ class LocalBodyTypeView(_StaffView):
 
 
 class CoverageView(_StaffView):
+    """GET ?place=: one place's coverage, dataset by dataset, in readable words (A32).
+    PUT: set a state for one or many places, a period and optionally the places inside;
+    ?check=1 previews."""
+
     def get(self, request: Request) -> Response:
-        from pap.staff import reference
+        from pap.staff import coverage
 
         place = str(request.query_params.get("place", "")).strip()
         if not place:
             raise ApiError(400, "bad_request", "Name the place in `place`.")
-        return Response(self.run(request, lambda e: reference.coverage(e, place), write=False))
+        return Response(
+            self.run(request, lambda e: coverage.place(e, place, request.query_params), write=False)
+        )
 
     def put(self, request: Request) -> Response:
-        from pap.staff import reference
+        from pap.staff import coverage, reference
+
+        def work(editor: Any) -> Any:
+            allowed = {
+                "place_id",
+                "places",
+                "include_inside",
+                "dataset_code",
+                "state",
+                "period",
+                "rti_request_id",
+                "checked_on",
+                "source_id",
+                "source",
+            }
+            reason = reference._reason(request.data, allowed)
+            return coverage.set_coverage(editor, request.data, reason)
+
+        return Response(self.run(request, work, write=True))
+
+
+class CoverageGridView(_StaffView):
+    """GET: the coverage register's grid, places by datasets, with filters (A32)."""
+
+    def get(self, request: Request) -> Response:
+        from pap.staff import coverage
 
         return Response(
-            self.run(request, lambda e: reference.set_coverage(e, request.data), write=True)
+            self.run(request, lambda e: coverage.grid(e, request.query_params), write=False)
         )
 
 

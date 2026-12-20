@@ -46,6 +46,7 @@ MATRIX: dict[str, dict[str, tuple[str, ...]]] = {
     "staff-local-body-types": {"GET": R},
     "staff-local-body-type": {"PATCH": E},
     "staff-coverage": {"GET": R, "PUT": E},
+    "staff-coverage-grid": {"GET": R},
     "staff-reports": {"GET": R},
     "staff-report": {"GET": R},
     "staff-report-action": {"POST": E},

@@ -15,7 +15,7 @@ claims name them.
     DELETE /staff/v1/topics/{code}/organisations/{org id}    ?state=kl
     GET    /staff/v1/local-body-types
     PATCH  /staff/v1/local-body-types/{code}                 {label}
-    GET    /staff/v1/coverage?place={place id}
+    GET    /staff/v1/coverage?place={place id}               (pap/staff/coverage.py)
     PUT    /staff/v1/coverage                                {place_id, dataset_code, ...}
 
 Every write carries a `reason`, like any staff edit.
@@ -26,13 +26,12 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import date
 from typing import TYPE_CHECKING, Any
 
 from pap.shared.constants import LANGUAGES
 from pap.staff import checks
 from pap.staff import registry as r
-from pap.staff.edits import EditError, _today, bad, parse_request
+from pap.staff.edits import EditError, bad, parse_request
 
 if TYPE_CHECKING:
     from pap.staff.edits import Editor
@@ -40,10 +39,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _CODE = re.compile(r"[a-z][a-z0-9_]{1,59}")
-COVERAGE_STATES = ("missing", "requested", "partial", "available", "not_added_yet", "later_phase")
-COVERAGE_DATASETS = r.Field("dataset_code", r.CODE, "Dataset", list_name="coverage_dataset")
-# The coverage register's rows from the collection sheet; the console edits the same rows.
-COVERAGE_KEY = "collection"
 
 
 def _reason(body: Any, allowed: set[str]) -> str:
@@ -246,89 +241,4 @@ def edit_local_body_type(editor: Editor, code: str, body: Any) -> dict[str, Any]
     return {"code": code, "label": label, "changed": True}
 
 
-# ---------------------------------------------------------------- coverage register
-
-
-def coverage(editor: Editor, place_ref: str) -> dict[str, Any]:
-    place = editor.find_any(place_ref)
-    editor.ledger.cursor.execute(
-        "SELECT c.dataset_code, c.coverage_key, c.coverage_state_code, c.last_checked_at, "
-        "c.rti_request_id, s.public_id FROM coverage_entry c "
-        "LEFT JOIN entity s ON s.id = c.source_record_id "
-        "WHERE c.place_id = %s ORDER BY c.dataset_code, c.coverage_key",
-        (place[0],),
-    )
-    return {
-        "place": place[1],
-        "coverage": [
-            {
-                "dataset_code": dataset,
-                "coverage_key": key,
-                "state": state,
-                "last_checked_at": checked.isoformat() if checked else None,
-                "rti_request_id": str(rti) if rti else None,
-                "source_id": source,
-            }
-            for dataset, key, state, checked, rti, source in editor.ledger.cursor.fetchall()
-        ],
-    }
-
-
-def set_coverage(editor: Editor, body: Any) -> dict[str, Any]:
-    """What we hold for one dataset at one place: the row the collection sheet keeps (a later
-    sheet with the same place and dataset updates it again). "Requested" names the RTI
-    request; a check date is never moved back."""
-    allowed = {"place_id", "dataset_code", "state", "rti_request_id", "checked_on", "source_id"}
-    reason = _reason(body, allowed)
-    for key in ("place_id", "dataset_code", "state"):
-        if not body.get(key):
-            raise bad(f"`{key}` is required")
-    place = editor.find_any(str(body["place_id"]))
-    if place[2] not in ("state", "district", "constituency", "local_body", "ward"):
-        raise bad(f"{place[1]!r} is a {place[2]}, not a place")
-    dataset = body["dataset_code"]
-    if dataset not in checks.allowed_codes(COVERAGE_DATASETS):
-        raise bad("`dataset_code` is one of the template's coverage datasets")
-    state = body["state"]
-    if state not in COVERAGE_STATES:
-        raise bad(f"`state` is one of: {', '.join(COVERAGE_STATES)}")
-    rti = None
-    if body.get("rti_request_id"):
-        # An RTI request is a private working row (its UUID), not a public record.
-        wanted = str(body["rti_request_id"])
-        found = (
-            editor.ledger.fetchone("SELECT id FROM rti_request WHERE id::text = %s", (wanted,))
-            if re.fullmatch(r"[0-9a-f-]{36}", wanted)
-            else None
-        )
-        if found is None:
-            raise bad(f"no RTI request has the ID {wanted!r}")
-        rti = found[0]
-    if state == "requested" and rti is None:
-        raise bad("a dataset requested by RTI names the request in `rti_request_id`")
-    source = None
-    if body.get("source_id"):
-        found = editor.find_any(str(body["source_id"]))
-        if found[2] != "source_record":
-            raise bad(f"{found[1]!r} is a {found[2]}, not a source")
-        source = found[0]
-    checked = _today()
-    if body.get("checked_on") is not None:
-        value, problem = checks.check(r.Field("checked_on", r.DATE, "Checked"), body["checked_on"])
-        if problem:
-            raise bad(f"`checked_on` {problem}")
-        checked = date.fromisoformat(value)
-        if checked > _today():
-            raise bad("`checked_on` is in the future")
-    editor.ledger.cursor.execute(
-        "INSERT INTO coverage_entry (place_id, dataset_code, coverage_key, coverage_state_code, "
-        "rti_request_id, source_record_id, last_checked_at) VALUES (%s, %s, %s, %s, %s, %s, %s) "
-        "ON CONFLICT (place_id, dataset_code, coverage_key) DO UPDATE SET "
-        "coverage_state_code = EXCLUDED.coverage_state_code, "
-        "rti_request_id = EXCLUDED.rti_request_id, "
-        "source_record_id = coalesce(EXCLUDED.source_record_id, coverage_entry.source_record_id), "
-        "last_checked_at = GREATEST(coverage_entry.last_checked_at, EXCLUDED.last_checked_at)",
-        (place[0], dataset, COVERAGE_KEY, state, rti, source, checked),
-    )
-    _logged("coverage set", reason, place=place[1], dataset=dataset, state=state)
-    return {"place": place[1], "dataset_code": dataset, "state": state, "saved_row": True}
+# The coverage register moved to pap/staff/coverage.py (A32).

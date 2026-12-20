@@ -29,6 +29,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
+- **New coverage register page (A32, N49, D32):** new `GET /staff/v1/coverage/grid`, places down the side and datasets across the top, with each cell's state in words, whether it is inherited from a place that contains it (and which), the last check date and, where PAP can count it, what it holds; filters `level`, `within`, `state`, `q`, `dataset`, `coverage_state` and `period`, a summary per dataset and the list of periods. `GET /staff/v1/coverage?place=` now answers every dataset with readable labels, the source and RTI request as readable lines, and the inherited state; the earlier `coverage` list is kept. `PUT /staff/v1/coverage` adds `period` (`current`, a year or a term such as `2025-30`), `places` (many at once, up to 500), `include_inside` (the places inside, such as a local body's wards) and `source` (the Source box); the answer adds `changes` (before and after, per place), `warnings` and `?check=1`. A row the collection loader wrote reads as the current period. **Public API:** each item of a place's `coverage` adds `period`, and the current period's row is preferred. **Database:** alter `0022_coverage_period_read.sql` lets `pap_read` read the period column; apply it before deploying.
 - **New on the Staff accounts page (A27, N41):** `GET /staff/v1/users` now filters (`q` on username and display name, `role`, `state`, `active`, `locked`, `mfa`) and pages (`page`, `page_size` up to 200; answer adds `total`, `page`, `page_size`, `pages`, the `users` list is unchanged). New `GET /staff/v1/users/roles` lists the roles with labels, descriptions, whether 2FA is required and whether the grant may be national, and the states with readable names, for the role and state drop-downs. New `GET /staff/v1/users/{id}/history`: what happened to one account and which admin did it, newest first. Every account change (`POST /staff/v1/users`, `PATCH /staff/v1/users/{id}`, the account actions and role grants and revokes) now takes `?check=1`: it runs every guard, such as "the last admin", and saves nothing (`"check": true, "saved": false`).
 - **New party roles (A21, D17, D18):** a new kind `party_role`, a role inside a party such as "State Secretary", added once and shared by everyone who holds it (`POST /staff/v1/kinds/party_role/records` with `party_id`, `name.en`, `name.ml` and `level_code` = national, state, district, block or local). Its ID is `pap-partyrole:<party>#<role-slug>`, and the same role twice answers `409 exists`. Party roles are national records, like their party. A `party_position` now takes `party_role_id`, a role of the same party (another party's role answers `422 rule_broken` naming `party_role_id`); `role.en` is no longer required and is filled from the role's name. A position must name a role one way or the other. **Database:** alter `0021_party_role.sql` (new `party_role` table, new `party_position.party_role_id` column); apply it before deploying.
 - **New CSV export and import (A29):** `GET /staff/v1/kinds/{kind}/export` downloads a section's table as CSV (UTF-8 for Excel, readable columns, links as name plus ID); `POST /staff/v1/kinds/{kind}/import` adds and changes records from such a file, matching links by name only when exactly one record fits, all or nothing, with `?check=1` to preview and repeat imports adding nothing.
@@ -972,7 +973,7 @@ The page of one place. `{id}` is the place ID as it is, with its slashes.
 | `lok_sabha_seat`, `assembly_seats`, `local_body`, `local_body_type`, `district` | The places it relates to. |
 | `representatives` | Who represents it now. Each holding has `person`, `party` (a fact), `level`, `role`, `term`, `start_on`, `end_on`, `portfolio`, `is_current` and `for_place` (the place the office belongs to). |
 | `summary` | Counts and money: local bodies, wards, people in office, works, completed works, promises, moving promises, debt, and `money` (sanctioned, released and spent paise). All computed. |
-| `coverage` | What is loaded for this place by topic. Use it to show "Not added yet" or "Requested by RTI" instead of an empty section. |
+| `coverage` | What is loaded for this place by topic. Use it to show "Not added yet" or "Requested by RTI" instead of an empty section. Each item has `dataset`, `state`, `last_checked_at`, `recorded_for` (the place the state was recorded for) and `period` (`current`, a year or a term; added 20 December 2026). The current period's row is preferred. |
 | `ward_sabha_visits` | A ward's latest ward sabha visits (see [observations](#19-field-observations)). |
 | `check` | How many facts on the page are verified or not, and when they were last checked. |
 | `updated_at` | When anything on the page last changed. |
@@ -10047,51 +10048,160 @@ Cache-Control: no-store
 }
 ```
 
-### Coverage: `GET /staff/v1/coverage?place=`; `PUT /staff/v1/coverage`
-The coverage register: what we hold for each dataset at a place. It drives the "Not added yet" and "Requested by RTI" states on public pages. `PUT` takes `{place_id, dataset_code, ...}` and a `reason`. "Requested" names the RTI request; a check date is never moved back.
+### Coverage: `GET /staff/v1/coverage/grid`, `GET /staff/v1/coverage?place=`, `PUT /staff/v1/coverage`
+The coverage register: what PAP holds for each dataset at a place, period by period. It drives the "Not added yet" and "Requested by RTI" states on public pages. Rewritten on 20 December 2026 for the coverage page (note N49): no place ID is typed; everything comes back with readable labels.
+
+**Periods.** Each row has a period: `current`, a year (`2026`) or a term (`2025-30`). It is stored in the row's `coverage_key`. Rows the collection loader wrote before periods existed (key `collection`) read as `current`; the first staff set of the current period moves such a row instead of keeping two.
+
+**Inherited states.** A place without a row of its own takes the state recorded for a place that contains it: its local body, its Assembly and Lok Sabha seats, then its district, the nearest first. The public pages do the same.
+
+**States:**
+
+| Code | Label | Meaning |
+|---|---|---|
+| `available` | Available | We hold all of it. |
+| `partial` | Partly available | We hold some of it. |
+| `missing` | Missing | Nobody has published it, or we cannot find it. |
+| `requested` | Requested by RTI | We asked for it under the RTI Act. |
+| `not_added_yet` | Not added yet | It exists, but we have not entered it yet. |
+| `later_phase` | Later phase | Planned for a later phase. |
+| (none) | Not recorded | Nobody has recorded it yet. |
+
+#### `GET /staff/v1/coverage/grid`
+The page's overview: places down the side, datasets across the top. Any staff role.
+
+| Parameter | Meaning |
+|---|---|
+| `level` | `lok_sabha`, `assembly`, `district`, `local_body` or `ward`. |
+| `within` | A place: only the places inside it (a local body's wards, a Lok Sabha seat's Assembly seats, an Assembly seat's local bodies and wards, a district's local bodies). |
+| `state`, `q` | The state code; part of the name in English or Malayalam, or the place ID. |
+| `dataset` | One dataset only. |
+| `coverage_state` | Only places with at least one cell in this state (`not_recorded` for none). |
+| `period` | `current` (default), a year or a term. |
+| `page`, `page_size` | Paging, 1 to 200 a page, default 50. |
+
+Each cell has `state` (code, label, meaning), `inherited` and `inherited_from` (the place it comes from), `last_checked_on`, and `holds`: what PAP holds where it can be counted (a local body's wards, a district's local bodies), otherwise `null`. The answer also has `datasets`, `states`, `summary` (counts by state per dataset), `periods` (for the period drop-down) and paging.
+
+Response `200` (`data` only, test data, `?within=…mty:999001&dataset=wards`):
+
+```json
+{
+  "period": {"code": "current", "label": "Current"},
+  "periods": [{"code": "current", "label": "Current"}, {"code": "2025-30", "label": "2025-30"}],
+  "datasets": [{"code": "wards", "label": "Wards"}],
+  "states": [{"code": "available", "label": "Available", "meaning": "We hold all of it."}, …],
+  "summary": [{"dataset": {"code": "wards", "label": "Wards"}, "counts": {"partial": 1}}],
+  "total": 1, "page": 1, "page_size": 2, "pages": 1,
+  "places": [
+    {
+      "id": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3",
+      "label": "Ward 3 Test Ward, Testtown Municipality",
+      "level": {"code": "ward", "label": "Ward"},
+      "state_code": "kl",
+      "cells": {
+        "wards": {
+          "state": {"code": "partial", "label": "Partly available", "meaning": "We hold some of it."},
+          "inherited": true,
+          "inherited_from": {"id": "ocd-division/country:in/state:kl/mty:999001", "label": "Testtown Municipality"},
+          "last_checked_on": "2026-12-20",
+          "holds": null
+        }
+      }
+    }
+  ]
+}
+```
+
+#### `GET /staff/v1/coverage?place={place}&period=`
+One place, every dataset. Each dataset has `entries` (one per period recorded at the place: `period`, `state`, `last_checked_on`, `last_checked_at`, `source` as `{id, label, link}`, `rti_request` as `{id, label, reference, closed}`, for example "Test office, filed 01-12-2031, reply due 31-12-2031, filed") and `inherited` (the state from a containing place when the place has no row of its own for the period). The earlier `coverage` list (codes only) is kept.
+
+Response `200` (`data` only, test data, datasets without entries left out):
+
+```json
+{
+  "place": {"id": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3", "label": "Ward 3 Test Ward, Testtown Municipality"},
+  "period": {"code": "2025-30", "label": "2025-30"},
+  "datasets": [
+    {
+      "dataset": {"code": "ward_members_and_local_body_heads", "label": "Ward members and local body heads"},
+      "entries": [
+        {
+          "period": {"code": "2025-30", "label": "2025-30"},
+          "state": {"code": "not_added_yet", "label": "Not added yet", "meaning": "It exists, but we have not entered it yet."},
+          "last_checked_on": "2031-12-20",
+          "source": null,
+          "rti_request": null
+        }
+      ],
+      "inherited": null
+    }
+  ],
+  "coverage": [
+    {"dataset_code": "ward_members_and_local_body_heads", "coverage_key": "2025-30", "state": "not_added_yet", "last_checked_at": "…", "source_id": null, "rti_request_id": null}
+  ]
+}
+```
+
+#### `PUT /staff/v1/coverage`
+Sets one state for one dataset and period, at one or many places. Needs the editor role. `?check=1` previews and saves nothing.
+
+| Field | Meaning |
+|---|---|
+| `place_id` or `places` | One place, or a list of up to 500 (picked in the grid). |
+| `include_inside` | `true` also sets the places inside each one (see `within` above). |
+| `dataset_code`, `state` | **Required.** |
+| `period` | `current` (default), a year or a term. |
+| `rti_request_id` | **Required for `requested`:** the RTI request, picked from the RTI register. |
+| `source_id` or `source` | The source that shows the state: an existing one, or the Source box as on every write. |
+| `checked_on` | The date someone checked; never in the future, and a later check date is never moved back. |
+| `reason` | **Required.** |
+
+The answer has `changes` (per place: `place`, `label`, `before` and `after` states) and `warnings`: `many_places` (how many places a set with `include_inside` touches), `same_state` (a place already has this state) and `rti_closed` (the RTI request named for "Requested by RTI" is closed). The earlier keys `place`, `dataset_code`, `state` and `saved_row` are kept.
 
 Request (test data):
 
 ```http
-PUT /staff/v1/coverage
+PUT /staff/v1/coverage?check=1
 Content-Type: application/json
 
 {
-  "place_id": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3",
-  "dataset_code": "site_checks",
-  "reason": "Spelling fixed from the official list.",
-  "state": "partial"
+  "place_id": "ocd-division/country:in/state:kl/mty:999001",
+  "include_inside": true,
+  "dataset_code": "ward_members_and_local_body_heads",
+  "state": "not_added_yet",
+  "period": "2025-30",
+  "checked_on": "2031-12-20",
+  "reason": "Spelling fixed from the official list."
 }
 ```
 
-Response `200`:
-
-```http
-Allow: GET, PUT, HEAD, OPTIONS
-Cache-Control: no-store
-```
+Response `200` (`data` only):
 
 ```json
 {
-  "as_of": "2032-01-01",
-  "data": {
-    "check": false,
-    "dataset_code": "site_checks",
-    "place": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3",
-    "saved": true,
-    "saved_row": true,
-    "state": "partial"
-  },
-  "error": null,
-  "has_error": false,
-  "links": {
-    "self": "/staff/v1/coverage"
-  },
-  "meta": {
-    "lang": "en"
-  },
-  "schema_version": "1.0.0",
-  "status": 200
+  "check": true,
+  "saved": false,
+  "period": {"code": "2025-30", "label": "2025-30"},
+  "dataset": {"code": "ward_members_and_local_body_heads", "label": "Ward members and local body heads"},
+  "changes": [
+    {
+      "place": "ocd-division/country:in/state:kl/mty:999001",
+      "label": "Testtown Municipality",
+      "before": {"code": null, "label": "Not recorded", "meaning": "Nobody has recorded it yet."},
+      "after": {"code": "not_added_yet", "label": "Not added yet", "meaning": "It exists, but we have not entered it yet."}
+    },
+    {
+      "place": "ocd-division/country:in/state:kl/mty:999001/delimitation:2025/ward:3",
+      "label": "Ward 3 Test Ward, Testtown Municipality",
+      "before": {"code": null, "label": "Not recorded", "meaning": "Nobody has recorded it yet."},
+      "after": {"code": "not_added_yet", "label": "Not added yet", "meaning": "It exists, but we have not entered it yet."}
+    }
+  ],
+  "warnings": [{"code": "many_places", "field": "include_inside", "message": "This sets 2 places."}],
+  "place": "ocd-division/country:in/state:kl/mty:999001",
+  "dataset_code": "ward_members_and_local_body_heads",
+  "state": "not_added_yet",
+  "saved_row": true
 }
 ```
 
@@ -10892,6 +11002,7 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `POST` | `/staff/v1/merges/{pk}/reverse` | editor | [34](#34-person-merges) |
 | `GET` | `/staff/v1/coverage` | staff | [35](#35-reference-lists) |
 | `PUT` | `/staff/v1/coverage` | editor | [35](#35-reference-lists) |
+| `GET` | `/staff/v1/coverage/grid` | staff | [35](#35-reference-lists) |
 | `GET` | `/staff/v1/local-body-types` | staff | [35](#35-reference-lists) |
 | `PATCH` | `/staff/v1/local-body-types/{code}` | editor | [35](#35-reference-lists) |
 | `GET` | `/staff/v1/topics` | staff | [35](#35-reference-lists) |
