@@ -18,7 +18,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "person", "person_link", "post", "legislature_term", "office_term", "party_position",
     ),
     "Elections": ("election", "contest", "candidacy"),
-    "Parties and fronts": ("front", "party", "front_membership"),
+    "Parties and fronts": ("front", "party", "front_membership", "party_role"),
     "Places": (
         "constituency", "district", "local_body", "ward", "local_body_district",
         "place_overlap", "pin_code_ward", "boundary",
