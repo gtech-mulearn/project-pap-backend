@@ -1215,6 +1215,10 @@ class CollectionImporter:
         term = self.done.get(("House terms", str(row.get("legislature_term_ref"))))
         start = row.get("start_on")
         term_key = term.extra["term_key"] if term else str(start.year)
+        if START_KINDS.get(row.get("start_kind") or "") == "by_election":
+            # A by-election fills the seat for the rest of the House term: a second holder in
+            # the same House term, keyed by the year they took the seat (as load_workbook does).
+            term_key = str(start.year)
         name = row.get("name_en")
         post_key = (
             text.slugify(row.get("portfolio"))[:80]
@@ -1568,7 +1572,9 @@ class CollectionImporter:
             raise RowSkip(
                 "no result is recorded for this seat in this election: add it on Seat results"
             )
-        candidacy = self.resolve.candidacy_named(contest, row.get("name_in_declaration"))
+        candidacy = self.resolve.candidacy_declared(
+            contest, row.get("name_in_declaration"), row.get("age")
+        )
         if candidacy is None:
             raise RowSkip(
                 f"no single candidate named {row.get('name_in_declaration')!r} in this contest"
@@ -1896,8 +1902,29 @@ class CollectionImporter:
         recipient = self.place(row.get("recipient"))
         scheme = self.scheme(row)
         year, as_of = row.get("fy"), row.get("as_of")
+        if year is None:
+            # A figure for the whole tenure (the MPLADS portal gives no financial year) is
+            # filed under the financial year of "as of", as load_workbook files the mp fund
+            # sheet.
+            year = as_of.year if as_of.month >= 4 else as_of.year - 1  # April to March
         source = self.src(row)
         statement_key = f"collection/{source.hash12}"
+        earlier = self.ledger.fetchone(
+            "SELECT f.id, e.public_id, f.statement_key FROM fund_position f "
+            "JOIN entity e ON e.id = f.id WHERE f.scheme_id = %s AND f.recipient_id = %s "
+            "AND f.statement_as_of = %s AND f.statement_key <> %s ORDER BY f.created_at LIMIT 1",
+            (scheme.id, recipient.id, as_of, statement_key),
+        )
+        if earlier:
+            # The same snapshot (scheme, recipient, date) was stored from another statement,
+            # such as the mp fund sheet: one snapshot is one record, never a second copy.
+            self.found.add(
+                "info",
+                row.tab,
+                row.number,
+                f"this snapshot is already recorded (statement {earlier[2]}); not added again",
+            )
+            return Done(UUID(str(earlier[0])), str(earlier[1]))
         public_id = ids.fund_position(
             scheme.public_id, recipient.public_id, year, as_of.isoformat(), statement_key
         )
