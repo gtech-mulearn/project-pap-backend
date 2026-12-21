@@ -67,10 +67,12 @@ IDENTITY_COLUMNS: dict[str, tuple[str, ...]] = {
     "Liabilities": ("declaration_ref", "line_key", "owner", "amount"),
     "Criminal cases": ("declaration_ref", "case_number"),
     "Case status checks": ("case_ref", "checked_on", "current_status"),
-    "Works": ("title_en", "fund_scheme", "sanction_fy", "assembly_seat"),
+    # A work recommended but not sanctioned yet has no sanction year: it loads with a warning.
+    "Works": ("title_en", "fund_scheme", "assembly_seat"),
     "Work money": ("project_ref", "event_type", "event_on"),
     "Site checks": ("project_ref", "checked_on", "observation"),
-    "Fund totals": ("recipient", "fund_scheme", "fy", "as_of"),
+    # A tenure figure has no financial year: it is filed under the year of "as of".
+    "Fund totals": ("recipient", "fund_scheme", "as_of"),
     "Loans": ("local_body", "lender", "as_of"),
     "State debt": ("fy", "measure", "amount", "as_of"),
     "Manifestos": ("issuer_type", "issuer", "election"),

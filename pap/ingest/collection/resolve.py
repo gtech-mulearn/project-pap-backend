@@ -33,6 +33,31 @@ def name_key(value: Any) -> str:
     return text.normalise_key(str(value or ""))
 
 
+def name_words(value: Any) -> list[str]:
+    """The words of a person's name, lower case, without a courtesy title or punctuation."""
+    return [w for w in re.split(r"[^\w]+|_", text.person_name(str(value or "")).lower()) if w]
+
+
+def _words_fit(declared: list[str], candidate: list[str]) -> bool:
+    """Every declared word is a word of the candidate's name, or one is the other's initial."""
+    for word in declared:
+        if word in candidate:
+            continue
+        if len(word) == 1 and any(c.startswith(word) for c in candidate):
+            continue
+        if any(len(c) == 1 and word.startswith(c) for c in candidate):
+            continue
+        return False
+    return True
+
+
+def _same_age(stated: Any, declared: Any) -> bool:
+    try:
+        return abs(float(stated) - float(declared)) <= 1
+    except (TypeError, ValueError):
+        return False
+
+
 def election_key(value: Any) -> str:
     """'Kerala Assembly election 2026' and 'Kerala Assembly 2026' compare equal."""
     return " ".join(w for w in name_key(value).split() if w not in ELECTION_NOISE_WORDS)
@@ -340,4 +365,42 @@ class Resolver:
         if len(found) != 1:
             return None
         r = found[0]
+        return UUID(str(r[0])), r[1], UUID(str(r[2])), r[3]
+
+    def candidacy_declared(
+        self, contest_id: UUID, name: str, age: Any
+    ) -> tuple[UUID, str, UUID, str] | None:
+        """The candidacy an affidavit belongs to.
+
+        First by the name as written (candidacy_named). An affidavit often gives the name in
+        another form ('TONY' for 'Tony Chammany', 'Abdul Gafoor V.E' for 'V E Abdul Gafoor'),
+        so then: the one candidate whose ballot or person name holds every word of the
+        declared name (an initial stands for a word with that letter) and whose age on the
+        ballot is the declared age, give or take a year. Anything else matches nothing."""
+        found = self.candidacy_named(contest_id, name)
+        if found is not None or age is None:
+            return found
+        declared = name_words(name)
+        if not declared:
+            return None
+        rows = self._rows(
+            "SELECT cd.id, e.public_id, cd.person_id, pe.public_id, p.name->>'en', "
+            "(SELECT value #>> '{}' FROM claim WHERE entity_id = cd.id "
+            " AND field_key = 'name_on_ballot' ORDER BY chain_seq DESC LIMIT 1), "
+            "(SELECT value #>> '{}' FROM claim WHERE entity_id = cd.id "
+            " AND field_key = 'age_at_election' ORDER BY chain_seq DESC LIMIT 1) "
+            "FROM candidacy cd JOIN entity e ON e.id = cd.id JOIN entity pe ON pe.id = "
+            "cd.person_id "
+            "LEFT JOIN person_current p ON p.entity_id = cd.person_id WHERE cd.contest_id = %s",
+            (contest_id,),
+        )
+        matches = [
+            r
+            for r in rows
+            if _same_age(r[6], age)
+            and any(_words_fit(declared, name_words(n)) for n in (r[4], r[5]) if n)
+        ]
+        if len(matches) != 1:
+            return None
+        r = matches[0]
         return UUID(str(r[0])), r[1], UUID(str(r[2])), r[3]

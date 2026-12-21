@@ -149,11 +149,35 @@ class SourceRow:
     tightened_claims: int | None = None
 
 
+# Records whose values can change over time: a later valid_from is a newer value (a person
+# renamed, a seat's name changed). Every other record states one event or one snapshot (an
+# office term, a candidacy, a contest, a money step, a fund statement): a new value for it is
+# a correction of the same fact, so it keeps the latest valid_from already recorded for the
+# field and is the one shown (the display rule picks the latest valid_from; pap/staff/edits.py
+# keeps the date of a corrected claim the same way).
+TIME_VARYING_TYPES = frozenset(
+    {
+        "person",
+        "party",
+        "front",
+        "organisation",
+        "fund_scheme",
+        "constituency",
+        "local_body",
+        "ward",
+        "state",
+        "boundary",
+        "entity_image",
+    }
+)
+
+
 class Ledger:
     def __init__(self, cursor: CursorWrapper, raw_connection: Any) -> None:
         self.cursor = cursor
         self.raw = raw_connection
         self.entity_cache: dict[str, UUID] = {}
+        self.entity_types: dict[UUID, str] = {}
         self.stats: dict[str, int] = {}
         # When a list, every claim a write appends or finds unchanged is added to it (the
         # collection importer collects a row's claims to verify them).
@@ -208,7 +232,21 @@ class Ledger:
         if row[1] != entity_type or row[2] != state_code:
             raise RuntimeError(f"{public_id} is registered as {row[1]}/{row[2]}")
         self.entity_cache[public_id] = row[0]
+        self.entity_types[UUID(str(row[0]))] = str(row[1])
         return UUID(str(row[0]))
+
+    def entity_type(self, entity_id: UUID) -> str:
+        key = UUID(str(entity_id))
+        if key not in self.entity_types:
+            row = self.fetch_required(
+                "SELECT entity_type_code FROM entity WHERE id = %s", (entity_id,)
+            )
+            self.entity_types[key] = str(row[0])
+        return self.entity_types[key]
+
+    def keeps_date(self, entity_id: UUID) -> bool:
+        """Whether a new value for this record corrects the same fact (see TIME_VARYING_TYPES)."""
+        return self.entity_type(entity_id) not in TIME_VARYING_TYPES
 
     def identity(self, table: str, entity_id: UUID, values: dict[str, Any]) -> None:
         """Insert the identity row for entity_id if it is not there yet."""
@@ -422,6 +460,7 @@ class Ledger:
         """Append a claim unless the latest one for this field already holds this value.
 
         A claim cited to a link-only source is not publishable (it stays out of releases).
+        A new value for a fixed fact keeps the latest valid_from of its field, so it is shown.
 
         Returns the fact reference stored in the projection's fact_refs.
         """
@@ -438,11 +477,22 @@ class Ledger:
             self._seen(same[0])
             return {"claim": str(same[0]), "source": source.hash12}
         latest = self.fetchone(
-            "SELECT id, value, chain_seq, hash FROM claim "
-            "WHERE state_code = %s AND entity_id = %s AND field_key = %s "
+            "SELECT id, value, chain_seq, hash, "
+            "(SELECT max(valid_from) FROM claim m WHERE m.state_code = c.state_code "
+            " AND m.entity_id = c.entity_id AND m.field_key = c.field_key) "
+            "FROM claim c WHERE state_code = %s AND entity_id = %s AND field_key = %s "
             "ORDER BY chain_seq DESC LIMIT 1",
             (state_code, entity_id, field_key),
         )
+        if (
+            latest is not None
+            and latest[4]
+            and latest[4] > valid_from
+            and self.keeps_date(entity_id)
+        ):
+            # A correction of a fixed fact with an earlier date (a term start moved earlier)
+            # would never be shown: it keeps the date of the value it replaces.
+            valid_from = latest[4]
 
         claim_id = self._append(
             entity_id,
