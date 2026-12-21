@@ -33,7 +33,7 @@ def test_district_page_and_browse(client: Client, loaded: str) -> None:
     assert district["summary"]["ward_count"] >= 1
     assert district["summary"]["assembly_seat_count"] == 1
     children = pages.get(client, "places", parent=pages.DISTRICT)["data"]
-    assert [c["id"] for c in children] == [pages.BODY]
+    assert [c["id"] for c in children] == [pages.BODY]  # the seat names no district here
     inside = {p["id"] for p in pages.get(client, "places", within=pages.DISTRICT)["data"]}
     assert {pages.BODY, pages.WARD3, pages.AC77} <= inside
     assert pages.DISTRICT not in inside
@@ -66,3 +66,20 @@ def test_coverage_register(client: Client, loaded: str) -> None:
     # A ward in the seat inherits the seat's entry.
     assert _place(client, pages.WARD3)["coverage"][0]["state"] == "requested"
     assert _place(client, pages.DISTRICT)["coverage"] == []
+
+
+def test_district_lists_the_seats_recorded_in_it(
+    client: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A seat whose districts name the district is a child of it, even with no local body
+    loaded there, and its page names the district (22 Dec 2026)."""
+    pages.add_district()
+    data = pages.rows()
+    data["Seats"][0]["districts"] = "Testdistrict"
+    pages.load(tmp_path, data)
+    pages.read_after_load(monkeypatch)
+    children = {c["id"] for c in pages.get(client, "places", parent=pages.DISTRICT)["data"]}
+    assert {pages.BODY, pages.AC77} <= children
+    seat = _place(client, pages.AC77)
+    assert seat["district"]["id"] == pages.DISTRICT
+    assert [d["id"] for d in seat["districts"]] == [pages.DISTRICT]

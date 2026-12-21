@@ -570,8 +570,9 @@ class Projector:
         kept: dict[str, Any],
     ) -> None:
         """work_current: the claims give the title, fund, year, order number, office,
-        location, multi-seat flag and dates; a column never claimed (a department, a
-        proposer on record, a category) keeps the row's value. Status and money are not
+        location, multi-seat flag, dates and the proposer (a person public ID, set when a
+        document names who recommended the work); a column never claimed (a department, a
+        category) keeps the row's value. Status and money are not
         stored: they are worked out from the money events when asked."""
         row = {column: kept.get(column) for column in WORK_COLUMNS}
         for column in ("title", "implementing_office_name", "location_description"):
@@ -589,6 +590,10 @@ class Projector:
             scheme = value(claims, "scheme_id")
             row["scheme_id"] = self._entity_of(scheme) if scheme else None
         refs["scheme"] = ref(claims, "scheme_id")
+        if "proposed_by_person_id" in claims:
+            proposer = value(claims, "proposed_by_person_id")
+            row["proposed_by_person_id"] = self._entity_of(proposer) if proposer else None
+            refs["proposed_by"] = ref(claims, "proposed_by_person_id")
         if "sanction_financial_year_start" in claims:
             year = value(claims, "sanction_financial_year_start")
             row["sanction_financial_year_start"] = int(year) if year is not None else None

@@ -348,12 +348,16 @@ class Seed:
         sanctioned: int | None = None,
         released: int | None = None,
         spent: int | None = None,
+        days_ago: int = 30,
+        statement_key: str = "s1",
     ) -> Item:
         recipient = self.places[place]
+        suffix = "" if statement_key == "s1" else f"/{statement_key}"
         position = self.entity(
-            f"pap-fundposition:test/{scheme.public_id[-8:]}/{place}/{year}", "fund_position"
+            f"pap-fundposition:test/{scheme.public_id[-8:]}/{place}/{year}{suffix}",
+            "fund_position",
         )
-        statement = self.ago(30)
+        statement = self.ago(days_ago)
         self.ledger.identity(
             "fund_position",
             position.id,
@@ -363,7 +367,7 @@ class Seed:
                 "recipient_id": recipient.id,
                 "financial_year_start": year,
                 "statement_as_of": statement,
-                "statement_key": "s1",
+                "statement_key": statement_key,
             },
         )
         amounts = {

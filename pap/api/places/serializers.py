@@ -124,6 +124,7 @@ class PlaceDetailSerializer(PlaceCardSerializer):
     lok_sabha_seat = serializers.SerializerMethodField()
     assembly_seats = serializers.SerializerMethodField()
     district = serializers.SerializerMethodField()
+    districts = serializers.SerializerMethodField()
     summary = serializers.SerializerMethodField()
     representatives = serializers.SerializerMethodField()
     ward_sabha_visits = serializers.SerializerMethodField()
@@ -136,7 +137,12 @@ class PlaceDetailSerializer(PlaceCardSerializer):
         return place_ref(body, slug=body.slug) if body else None
 
     def get_district(self, obj: PlaceCurrent) -> dict[str, Any] | None:
+        """The one district of the place; None when a seat spans several (see districts)."""
         return place_ref(helpers.district_of(obj))
+
+    def get_districts(self, obj: PlaceCurrent) -> list[dict[str, Any] | None]:
+        """Every district the place lies in (a Lok Sabha seat often spans two)."""
+        return [place_ref(d) for d in helpers.districts_of(obj)]
 
     def get_ward_sabha_visits(self, obj: PlaceCurrent) -> Any:
         """The latest ward sabha visits in the place's wards, newest first."""

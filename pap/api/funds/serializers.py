@@ -34,6 +34,7 @@ class PositionSerializer(serializers.Serializer):  # type: ignore[type-arg]
     fund = serializers.ReadOnlyField(source="scheme")
     financial_year_start = serializers.ReadOnlyField(source="position.financial_year_start")
     as_of = serializers.ReadOnlyField(source="position.statement_as_of")
+    is_latest = serializers.ReadOnlyField()
     allocated_paise = serializers.SerializerMethodField()
     sanctioned_paise = serializers.SerializerMethodField()
     released_paise = serializers.SerializerMethodField()

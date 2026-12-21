@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from django.contrib.postgres.fields import ArrayField
 from django.db import models
 
 from .base import CurrentProjection, Entity, entity_key, ref
@@ -20,6 +21,9 @@ class PlaceCurrent(CurrentProjection):
     delimitation_year = models.SmallIntegerField(null=True)
     local_body = ref()
     parent_pc = ref()
+    # The districts a seat lies in (a seat may span several); a local body's district is
+    # the dated local_body_district link instead.
+    district_ids = ArrayField(models.UUIDField(), null=True)
 
     class Meta(CurrentProjection.Meta):
         db_table = "place_current"

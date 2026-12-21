@@ -1,7 +1,7 @@
 """Place endpoints (Django REST framework generic views and mixins).
 
 GET /places                          list, filter by type, parent (directly below), within
-                                     (anywhere inside), q
+                                     (anywhere inside), slug (exact), q
 GET /places/{id}                     the place page
 GET /places/{id}/representatives     who represents it (?level=all|mp,mla,...
                                      ?year= ?tenure= ?election_type=)
@@ -43,6 +43,8 @@ class PlaceListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
         rows = place_rows()
         if params.get("type"):
             rows = rows.filter(place_type_code=params["type"])
+        if params.get("slug"):
+            rows = rows.filter(slug=params["slug"])
         if params.get("parent"):
             rows = rows.filter(entity_id__in=child_ids(get_place(params["parent"])))
         if params.get("within"):

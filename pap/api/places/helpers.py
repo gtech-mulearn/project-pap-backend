@@ -8,8 +8,8 @@ so a local body in two Assembly segments has two Assembly ancestors, and a ward 
 its local body, that body's segments and their Lok Sabha seat.
 
 A district holds local bodies through local_body_district (local bodies hang under the
-state; the district is a dated relation). A district's scope is its bodies, their wards and
-the Assembly seats those bodies lie in.
+state; the district is a dated relation). A district's scope is its bodies, their wards,
+the Assembly seats those bodies lie in, and every seat whose recorded districts name it.
 """
 
 from __future__ import annotations
@@ -78,7 +78,12 @@ def assembly_seat_ids_of(place: PlaceCurrent) -> set[UUID]:
 
 
 def assembly_seats_of(place: PlaceCurrent) -> list[PlaceCurrent]:
-    """The Assembly segments a ward or local body lies in, by seat number."""
+    """The Assembly segments of a Lok Sabha seat, or those a ward or local body lies in, by
+    seat number."""
+    if place.seat_type_code == "pc":
+        return list(
+            PlaceCurrent.objects.filter(parent_pc_id=place.entity_id).order_by("eci_number")
+        )
     seat_ids = assembly_seat_ids_of(place)
     if not seat_ids:
         return []
@@ -123,8 +128,25 @@ def district_body_ids(district_id: UUID) -> set[UUID]:
     )
 
 
+def districts_of(place: PlaceCurrent) -> list[PlaceCurrent]:
+    """Every district a place lies in: a seat's recorded districts (a seat may span
+    several), or the district of a local body or ward. By name."""
+    if place.place_type_code == PLACE_DISTRICT:
+        return []
+    if place.seat_type_code in ("ac", "pc"):
+        ids = list(place.district_ids or [])
+        rows = PlaceCurrent.objects.filter(entity_id__in=ids, place_type_code=PLACE_DISTRICT)
+        return sorted(rows, key=lambda d: str((d.name or {}).get("en") or d.public_id))
+    one = district_of(place)
+    return [one] if one else []
+
+
 def district_of(place: PlaceCurrent) -> PlaceCurrent | None:
-    """The district of a local body or ward (None when no district is linked yet)."""
+    """The district of a local body or ward, or of a seat that lies in one district only
+    (None when no district is linked yet, or a seat spans several)."""
+    if place.seat_type_code in ("ac", "pc"):
+        found = districts_of(place)
+        return found[0] if len(found) == 1 else None
     body_id = body_id_of(place)
     if body_id is None:
         return None
@@ -132,9 +154,19 @@ def district_of(place: PlaceCurrent) -> PlaceCurrent | None:
     return PlaceCurrent.objects.filter(entity_id__in=district_ids).order_by("public_id").first()
 
 
+def district_seat_ids(district_id: UUID) -> set[UUID]:
+    """The Lok Sabha and Assembly seats recorded as lying (wholly or partly) in a district."""
+    return set(
+        PlaceCurrent.objects.filter(
+            seat_type_code__in=("ac", "pc"), district_ids__contains=[district_id]
+        ).values_list("entity_id", flat=True)
+    )
+
+
 def _district_descendants(scope: PlaceCurrent) -> set[UUID]:
     bodies = district_body_ids(scope.entity_id)
     seats = set(overlaps().filter(place_id__in=bodies).values_list("assembly_seat_id", flat=True))
+    seats |= district_seat_ids(scope.entity_id)
     wards = set(
         PlaceCurrent.objects.filter(local_body_id__in=bodies, place_type_code="ward").values_list(
             "entity_id", flat=True

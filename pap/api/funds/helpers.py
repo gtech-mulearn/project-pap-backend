@@ -49,11 +49,17 @@ class PositionRow:
 
     position: FundPositionCurrent
     scheme: dict[str, Any]
+    # False when a later statement gives the same scheme's figures for the same year: the
+    # older statement stays readable as history, but a page should show the latest one.
+    is_latest: bool = True
 
 
 def fund_positions(place: PlaceCurrent, year: int | None) -> list[PositionRow]:
     """What the seat or local body was allocated, sanctioned, released and spent, newest
-    financial year first, then by scheme name."""
+    financial year first, then by scheme name, then newest statement first.
+
+    A scheme can have more than one statement for the same year (eSAKSHI read on two dates).
+    Each stays a row; only the one with the latest statement date is marked `is_latest`."""
     scheme_name = Subquery(
         FundSchemeCurrent.objects.filter(entity_id=OuterRef("scheme_id"))
         .annotate(name_en=KeyTextTransform("en", "name"))
@@ -64,9 +70,19 @@ def fund_positions(place: PlaceCurrent, year: int | None) -> list[PositionRow]:
         rows = rows.filter(financial_year_start=year)
     positions = list(
         rows.annotate(scheme_name_en=scheme_name).order_by(
-            F("financial_year_start").desc(), "scheme_name_en", "public_id"
+            F("financial_year_start").desc(),
+            "scheme_name_en",
+            F("statement_as_of").desc(nulls_last=True),
+            "public_id",
         )
     )
+    newest: dict[tuple[Any, Any], Any] = {}
+    for p in positions:
+        key = (p.scheme_id, p.financial_year_start)
+        if p.statement_as_of is not None and (
+            newest.get(key) is None or p.statement_as_of > newest[key]
+        ):
+            newest[key] = p.statement_as_of
     schemes = {
         s.entity_id: s
         for s in FundSchemeCurrent.objects.filter(
@@ -75,6 +91,7 @@ def fund_positions(place: PlaceCurrent, year: int | None) -> list[PositionRow]:
     }
     out: list[PositionRow] = []
     for p in positions:
+        latest_on = newest.get((p.scheme_id, p.financial_year_start))
         scheme = schemes.get(p.scheme_id) if p.scheme_id else None
         out.append(
             PositionRow(
@@ -84,6 +101,7 @@ def fund_positions(place: PlaceCurrent, year: int | None) -> list[PositionRow]:
                     "name": scheme.name if scheme else None,
                     "group": scheme.fund_group_code if scheme else None,
                 },
+                is_latest=latest_on is None or latest_on == p.statement_as_of,
             )
         )
     return out
