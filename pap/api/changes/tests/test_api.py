@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -83,7 +83,8 @@ def test_oldest_first_and_limit(client: Client, seed: Seed) -> None:
 
 def test_since(client: Client, seed: Seed) -> None:
     seed.work("a")
-    today = date.today()
+    # ?since= is a UTC day: the local date is a day ahead from midnight to 05:30 in India.
+    today = datetime.now(UTC).date()
     assert call(client, since=today.isoformat()).json()["data"]
     assert call(client, since=f"{today.isoformat()}T10:00:00Z").json()["data"]
     assert call(client, since=(today + timedelta(days=2)).isoformat()).json()["data"] == []
