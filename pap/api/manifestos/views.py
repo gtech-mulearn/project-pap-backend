@@ -1,7 +1,9 @@
 """Manifesto endpoints.
 
-GET /manifestos         manifestos (?issuer= ?election= ?place=), issuers alphabetical,
-                        each with its promise count and counts per computed status
+GET /manifestos         manifestos (?issuer= ?election= ?place= ?person=), issuers alphabetical,
+                        each with its promise count and counts per computed status;
+                        ?person= keeps the manifestos that person stood on (their own,
+                        their party's or their front's: pap/api/people/manifestos.py)
 GET /manifestos/{id}    one manifesto: details, source, promises per topic
                         (its promises are listed by GET /promises?manifesto={id})
 
@@ -37,6 +39,10 @@ class ManifestoListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
             election=params.get("election"),
             place_ids=place_ids,
         )
+        if params.get("person"):
+            from pap.api.people.manifestos import manifesto_ids_for
+
+            rows = rows.filter(id_id__in=list(manifesto_ids_for(params["person"])))
         return helpers.manifesto_rows(list(rows))
 
 

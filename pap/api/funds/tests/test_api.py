@@ -61,6 +61,18 @@ def test_fund_positions_are_facts_newest_year_first(client: Client, seed: Seed) 
     assert get(client, "funds", place=place, fy="2030")["data"]["positions"] == []
 
 
+def test_a_later_statement_of_the_same_year_is_marked_latest(client: Client, seed: Seed) -> None:
+    mplads = seed.scheme("mplads", "MPLADS")
+    seed.position(mplads, "pc", 2026, allocated=147, days_ago=18)
+    seed.position(mplads, "pc", 2026, allocated=149, days_ago=10, statement_key="s2")
+    seed.position(mplads, "pc", 2025, allocated=100)
+    data = get(client, "funds", place=seed.places["pc"].public_id)["data"]
+    assert [
+        (p["financial_year_start"], p["allocated_paise"]["value"], p["is_latest"])
+        for p in data["positions"]
+    ] == [(2026, 149, True), (2026, 147, False), (2025, 100, True)]
+
+
 def test_funds_of_a_local_body_carry_its_loans(client: Client, seed: Seed) -> None:
     seed.loan("l1", "Zeta Bank", 100)
     data = get(client, "funds", place=seed.places["body"].public_id)["data"]

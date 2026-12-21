@@ -1661,6 +1661,9 @@ register(
             Field("implementing_office_name.en", TEXT, "Carried out by (office)"),
             Field("location_description.en", TEXT, "Where (as written)"),
             Field("proposed_by_name", PLAIN, "Proposed by (as written)"),
+            # The MP or MLA who recommended the work, only when a document names them
+            # (an MPLADS "Works Recommended" report lists the recommending MP).
+            Field("proposed_by_person_id", REF, "Proposed by (person)", targets=("person",)),
             Field("is_multi_seat", BOOL, "Spans several seats (left out of seat totals)"),
             Field("planned_start_on", DATE, "Planned start"),
             Field("due_on", DATE, "Due by"),

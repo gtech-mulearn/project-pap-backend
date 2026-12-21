@@ -27,6 +27,18 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### Unreleased (on `dev`, not on the dev server yet, 22 December 2026)
+
+- **New manifestos on the person page:** `GET /api/v1/people/{id}` adds `manifestos`, the manifestos the person stood on, newest election first. For each election the person contested, it lists the manifesto issued for that election by the party on the candidacy, or by a front that party belonged to on counting day. It also lists any manifesto the person issued. Each item is a manifesto card (as in `GET /api/v1/manifestos`) plus `via` (`own`, `party` or `front`), `through_party`, `through_front` (`{id, short_name, name}` or null) and `contests` (contest IDs). These are the party's or front's promises, not the person's own, so label them that way. Only published manifestos appear: a manifesto that cites a link-only source stays hidden. `coverage.promises` follows the same rule.
+- **New `?person=` filter** on `GET /api/v1/manifestos` and `GET /api/v1/promises`: only the manifestos that person stood on, or their promises (`404` for an unknown person).
+- **New fronts on party pages:** `GET /api/v1/parties` and `GET /api/v1/parties/{id}` add `kind` (`party` or `front`). The party page adds `fronts` for a party: each front it was or is in, with `from_on` and `to_on` (cited facts) and `is_current`. It adds `members` for a front: each party in it, in the same shape. Both lists are null on the other kind. It also adds `manifestos`, the published manifestos the party or front issued. A front's `seats` and `representatives` count the parties in it today. **Changed:** a party's `seats` are now summed over every Lok Sabha seat, matching `GET /api/v1/parties`; before, only the last seat counted.
+- **Changed place page:** `GET /api/v1/places/{id}` for a Lok Sabha seat now lists its Assembly seats in `assembly_seats` (before: `[]`). New `districts` lists every district a place lies in (a Lok Sabha seat often spans two). `district` is now filled for an Assembly seat in one district and for a Lok Sabha seat in one district; it stays null when a seat spans several.
+- **Changed district page:** `GET /api/v1/places/{district}` now counts the Assembly and Lok Sabha seats that lie in the district among its children, and `GET /api/v1/places?within={district}` lists them. Before, a district held only its local bodies.
+- **New `is_latest` on fund positions:** each row of `GET /api/v1/funds?place=` adds `is_latest`. It is false when a later statement gives the same scheme's figures for the same financial year (for example, eSAKSHI read on 4 Dec and again on 12 Dec). Show the row marked true and keep the others as history. Rows of the same scheme and year now come newest statement first.
+- **New person lookup by slug:** `GET /api/v1/people/{key}` also takes a person's slug. One person with that slug answers as that person (use its `id` from then on). Two or more answer `409` with `error.code` `shared_slug` and `error.details.people` (`[{id, name}]`), so the site can link each by ID. A site no longer needs to download the whole directory to check whether a slug exists.
+- **New `?slug=` filter** on `GET /api/v1/places`: exact slug match. Several places can share a slug (a Lok Sabha seat, an Assembly seat and a district can all be `ernakulam`), so combine it with `?type=`.
+- **New staff field:** a work's `proposed_by_person_id` (Proposed by, person) can be set through the staff edit API, only when a document names the person. The public work answer's `proposed_by` shows it.
+
 ### Unreleased (branch `feat/admin-console-api`, 20 December 2026)
 
 - **New automatic linking (A33, D33, N50):** new `POST /staff/v1/records/{id}/add/{kind}` adds a record on its parent's page with the parent filled in from the address (`400 wrong_parent` for another parent). Every add and correction answers `next`: follow-on records already filled in, such as the office term a won candidacy leads to, a contest for every seat of a new general election, or the wards of a new local body. New `POST /staff/v1/records/{id}/contests/all-seats` and `POST /staff/v1/records/{id}/wards/range` add those in one step, all or nothing, with `already_there` for records that exist and `?check=1` to preview.
@@ -378,6 +390,7 @@ Error text never contains stack traces, SQL or server names.
 | 403 | `forbidden` and others | You may not do this. The staff codes are in [section 27](#27-roles-and-permissions). |
 | 404 | `not_found` | No record with that ID, or no such address. |
 | 405 | `method_not_allowed` | Wrong method, such as `POST` to a read-only list. `details.allowed` lists the methods that work. |
+| 409 | `shared_slug` | `GET /people/{key}`: more than one person has this slug; `details.people` lists their IDs. |
 | 409 | various | Staff only: the change clashes with the current data ([section 29](#29-records-find-read-add-correct-withdraw)). |
 | 413 | `too_large` | Staff uploads: the file is too large. |
 | 415 | `unsupported_media_type` | Staff uploads: the file type is not accepted. |
@@ -3164,7 +3177,7 @@ etag: "46ae486e95d56e72d741898f07f56421"
 ```
 
 ### `GET /api/v1/parties/{id}`
-One party: its seats, and its current MPs, MLAs and local body heads in `representatives`.
+One party or front: its seats, its current MPs, MLAs and local body heads in `representatives`, its fronts (a party) or member parties (a front) with dates, and the manifestos it issued. `kind` says which it is. A front counts the seats and holders of the parties in it today (changed 22 December 2026).
 
 | Param | Meaning |
 |---|---|

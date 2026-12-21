@@ -41,6 +41,13 @@ def place_number(place: PlaceCurrent) -> int | None:
     return place.eci_number or place.ward_number
 
 
+def party_ref(party: PartyCurrent | None) -> dict[str, Any] | None:
+    """A party or front as a small reference."""
+    if party is None:
+        return None
+    return {"id": party.public_id, "short_name": party.short_name, "name": party.name}
+
+
 class HoldingSerializer(serializers.Serializer):  # type: ignore[type-arg]
     """One office term: the post, its term, the place, party and dates (each sourced)."""
 
@@ -178,6 +185,7 @@ class PersonDetailSerializer(serializers.Serializer):  # type: ignore[type-arg]
     gender = serializers.SerializerMethodField()
     offices = serializers.SerializerMethodField()
     elections = serializers.SerializerMethodField()
+    manifestos = serializers.SerializerMethodField()
     affidavits = serializers.SerializerMethodField()
     declaration = serializers.SerializerMethodField()
     links = serializers.SerializerMethodField()
@@ -206,6 +214,24 @@ class PersonDetailSerializer(serializers.Serializer):  # type: ignore[type-arg]
         return PersonElectionSerializer(
             helpers.elections_of(obj), many=True, context=self.context
         ).data
+
+    def get_manifestos(self, obj: PersonCurrent) -> list[dict[str, Any]]:
+        """The manifestos the person stood on, newest election first: the manifesto of the
+        party on each candidacy, or of the front that party was in on counting day, and any
+        the person issued. `via` says which; these are the party's or front's promises,
+        not the person's own."""
+        from pap.api.manifestos.serializers import ManifestoSerializer
+        from pap.api.people.manifestos import stood_on
+
+        out = []
+        for row in stood_on(obj):
+            card = dict(ManifestoSerializer(row.manifesto, context=self.context).data)
+            card["via"] = row.via
+            card["through_party"] = party_ref(row.party)
+            card["through_front"] = party_ref(row.front)
+            card["contests"] = row.contests
+            out.append(card)
+        return out
 
     def _declarations(self, obj: PersonCurrent) -> list[Any]:
         from pap.api.declarations.helpers import affidavits_of, declarations

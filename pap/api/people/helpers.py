@@ -34,28 +34,55 @@ from pap.db.models import (
     Candidacy,
     Claim,
     Entity,
-    Manifesto,
     OfficeTermCurrent,
     PersonCurrent,
     PersonLink,
+    PersonRedirect,
     PromiseCurrent,
     WorkCurrent,
 )
 from pap.shared.constants import INDEPENDENT
-from pap.util.response import not_found
+from pap.util.response import ApiError, not_found
+
+PERSON_PREFIX = "pap-person:"
+# A shared slug's error lists at most this many people.
+SHARED_SLUG_LIMIT = 20
 
 
 def get_person(public_id: str) -> PersonCurrent:
     """The person with this public ID. A retired ID (the person was merged into another)
-    answers with the kept person, whose own `id` the site redirects to."""
+    answers with the kept person, whose own `id` the site redirects to.
+
+    A key that is not a person ID is read as a slug: one person with that slug answers as
+    that person; two or more answer 409 `shared_slug` with their IDs, so a site can link
+    each by ID instead of fetching the whole directory to find out."""
     person = PersonCurrent.objects.filter(public_id=public_id).first()
-    if person is None:
+    if person is None and public_id.startswith(PERSON_PREFIX):
         retired = Entity.objects.filter(public_id=public_id, entity_type_code="person").first()
         kept = kept_id(retired.id) if retired else None
         person = PersonCurrent.objects.filter(entity_id=kept).first() if kept else None
+    elif person is None:
+        person = _person_by_slug(public_id)
     if person is None:
         raise not_found("person")
     return person
+
+
+def _person_by_slug(slug: str) -> PersonCurrent | None:
+    retired = PersonRedirect.objects.values("retired_person_id")
+    rows = list(
+        PersonCurrent.objects.filter(slug=slug)
+        .exclude(entity_id__in=retired)
+        .order_by("public_id")[:SHARED_SLUG_LIMIT]
+    )
+    if len(rows) > 1:
+        raise ApiError(
+            409,
+            "shared_slug",
+            "More than one person has this slug. Use one of their IDs.",
+            {"people": [{"id": r.public_id, "name": r.name} for r in rows]},
+        )
+    return rows[0] if rows else None
 
 
 def roles_of(levels: tuple[str, ...]) -> list[str]:
@@ -123,15 +150,18 @@ class PersonElection:
 def person_coverage(person: PersonCurrent) -> dict[str, str]:
     """Which kinds of record exist for the person yet, read from the tables when asked.
 
-    Works are those the person proposed; promises are those in a manifesto the person issued.
-    Affidavits are those filed for any of the person's candidacies.
+    Works are those the person proposed; promises are those in a manifesto the person stood
+    on (pap/api/people/manifestos.py: their own, their party's or their front's) that is
+    published. Affidavits are those filed for any of the person's candidacies.
     """
+    from pap.api.people.manifestos import stood_on_ids
+
     ids = merged_ids(person.entity_id)
     has_works = WorkCurrent.objects.filter(proposed_by_person_id__in=ids).exists()
-    has_promises = PromiseCurrent.objects.filter(
-        # A withdrawn manifesto goes with its promises, so their rows are already gone.
-        manifesto_id__in=Manifesto.objects.filter(issuer_id__in=ids).values("id")
-    ).exists()
+    linked = stood_on_ids(person)
+    shown = set(published_facts(linked)) if linked else set()
+    # A withdrawn manifesto goes with its promises, so their rows are already gone.
+    has_promises = bool(shown) and PromiseCurrent.objects.filter(manifesto_id__in=shown).exists()
     has_affidavits = AffidavitCurrent.objects.filter(
         candidacy_id__in=Candidacy.objects.filter(person_id__in=ids).values("id")
     ).exists()
