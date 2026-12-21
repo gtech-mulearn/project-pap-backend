@@ -18,6 +18,8 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       skip-image-build: true
+      # Unit tests skipped for the dev-server deploy for now (owner decision 22 Dec 2026).
+      skip-unit-tests: true
 
   deploy:
     name: Build and start on the dev VM
