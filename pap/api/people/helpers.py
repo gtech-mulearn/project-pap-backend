@@ -28,6 +28,7 @@ from pap.api.people.holdings import (
     holdings,
     level_rank,
 )
+from pap.api.people.manifestos import stood_on_ids
 from pap.api.places.helpers import descendant_ids_of_all
 from pap.db.models import (
     AffidavitCurrent,
@@ -154,8 +155,6 @@ def person_coverage(person: PersonCurrent) -> dict[str, str]:
     on (pap/api/people/manifestos.py: their own, their party's or their front's) that is
     published. Affidavits are those filed for any of the person's candidacies.
     """
-    from pap.api.people.manifestos import stood_on_ids
-
     ids = merged_ids(person.entity_id)
     has_works = WorkCurrent.objects.filter(proposed_by_person_id__in=ids).exists()
     linked = stood_on_ids(person)

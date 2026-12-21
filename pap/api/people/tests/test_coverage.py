@@ -29,7 +29,9 @@ def _stub(
 ) -> None:
     monkeypatch.setattr(helpers, "WorkCurrent", SimpleNamespace(objects=_Rows(works)))
     monkeypatch.setattr(helpers, "PromiseCurrent", SimpleNamespace(objects=_Rows(promises)))
-    monkeypatch.setattr(helpers, "Manifesto", SimpleNamespace(objects=_Rows(promises)))
+    # The manifestos the person stood on (own, party's or front's), here one or none.
+    monkeypatch.setattr(helpers, "stood_on_ids", lambda person: {"m1"} if promises else set())
+    monkeypatch.setattr(helpers, "published_facts", lambda ids: list(ids))
     monkeypatch.setattr(helpers, "Candidacy", SimpleNamespace(objects=_Rows(affidavits)))
     monkeypatch.setattr(helpers, "AffidavitCurrent", SimpleNamespace(objects=_Rows(affidavits)))
     # No merges: the person's records carry only their own ID.
