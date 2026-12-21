@@ -9,6 +9,9 @@ on:
       skip-image-build:
         type: boolean
         default: false
+      skip-unit-tests:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -131,6 +134,9 @@ jobs:
             -d pap_from_alters -f database/seeds/bootstrap.sql
 
       - name: Unit tests
+        # The dev-server deploy skips them for now (owner decision 22 Dec 2026); every
+        # push to dev, pull request and promotion still runs them.
+        if: ${{ !inputs.skip-unit-tests }}
         run: uv run pytest
 
       - name: Every rollback works, in reverse, back to an empty DB
