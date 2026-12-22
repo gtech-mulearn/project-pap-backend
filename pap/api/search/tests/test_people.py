@@ -14,7 +14,9 @@ from django.core.management import call_command
 from django.db import connection
 from django.test import Client
 
+from pap.ingest.ledger import Ledger
 from pap.ingest.tests import factories
+from pap.util import names
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
 
@@ -103,3 +105,19 @@ def test_reload_adds_nothing(loaded: None, tmp_path: Path) -> None:
     call_command("load_workbook", str(officials), str(field))
     after = (_count("claim"), _count("entity"), _count("post"), _count("office_term"))
     assert after == before
+
+
+def test_equal_matches_come_by_current_office_not_alphabet(loaded: None, client: Client) -> None:
+    """Seven people called Satheesan: the one in a state office is not lost at the end."""
+    with connection.cursor() as cursor:
+        ledger = Ledger(cursor, connection.connection)
+        ledger.act_as("importer")
+        for name in ("Indhira Satheesan", "K. B. Satheesan", "Rekha Satheesan"):
+            public_id = f"pap-person:test-{name[0]}"
+            entity_id = ledger.entity(public_id, "person", "kl")
+            columns = {"name": {"en": name}, "search_key": names.search_key(name)}
+            ledger.upsert_current("person_current", entity_id, public_id, "kl", columns, {})
+    found = [r["name"]["en"] for r in people(client, "satheesan")]
+    assert found == ["V. D. Satheesan", "Indhira Satheesan", "K. B. Satheesan", "Rekha Satheesan"]
+    first = client.get("/api/v1/search?q=satheesan&type=person&limit=1")
+    assert [r["name"]["en"] for r in first.json()["data"]] == ["V. D. Satheesan"]

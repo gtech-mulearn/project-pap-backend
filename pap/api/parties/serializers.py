@@ -15,7 +15,7 @@ from pap.db.models import PartyCurrent
 
 
 class PartyListSerializer(serializers.Serializer):  # type: ignore[type-arg]
-    """A party card with its seats per level; independents come last, without a name."""
+    """A party card with its seats per level."""
 
     id = serializers.ReadOnlyField(source="public_id")
     kind = serializers.ReadOnlyField()
@@ -23,11 +23,6 @@ class PartyListSerializer(serializers.Serializer):  # type: ignore[type-arg]
     short_name = serializers.ReadOnlyField()
     slug = serializers.ReadOnlyField()
     seats = serializers.ReadOnlyField()
-
-    def to_representation(self, instance: Any) -> Any:
-        if instance["public_id"] is None:
-            return {"id": None, "independent": True, "seats": instance["seats"]}
-        return super().to_representation(instance)
 
 
 class PartyDetailSerializer(serializers.Serializer):  # type: ignore[type-arg]

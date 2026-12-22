@@ -96,3 +96,25 @@ def test_bad_parameters(client: Client, seed: Seed) -> None:
     assert call(client, limit=0).status_code == 400
     assert call(client, limit=101).status_code == 400
     assert call(client, lang="fr").status_code == 400
+
+
+def test_the_next_link_walks_the_whole_log_once(client: Client, seed: Seed) -> None:
+    """Claims of one load share one time, so paging goes by claim, not by time."""
+    for number in range(5):
+        seed.work(f"w{number}")
+    total = call(client).json()["meta"]["total"]
+    assert total == 5
+    seen: list[str] = []
+    link: str | None = f"/api/v1/changes?limit=2&since={datetime.now(UTC).date().isoformat()}"
+    while link:
+        body = client.get(link).json()
+        assert body["meta"]["total"] == total and body["meta"]["limit"] == 2
+        seen += [r["claim_id"] for r in body["data"]]
+        link = body["links"].get("next")
+    assert len(seen) == len(set(seen)) == total
+
+
+def test_after_must_name_a_public_change(client: Client, seed: Seed) -> None:
+    refs = seed.claims(seed.work("w1"), {"title.ml": "x"}, source=seed.hidden_source)
+    for wrong in ("nonsense", "00000000-0000-0000-0000-000000000000", refs["title.ml"]["claim"]):
+        assert call(client, after=wrong).status_code == 400

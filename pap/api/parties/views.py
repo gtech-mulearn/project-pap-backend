@@ -1,6 +1,7 @@
 """Party endpoints (Django REST framework generic views and mixins).
 
-GET /parties          every party (alphabetical) with its seats (?place= narrows the scope)
+GET /parties          every party (alphabetical) with its seats (?place= narrows the scope);
+                      independents and members whose party is not on record are in `meta`
 GET /parties/{id}     one party or front: seats, current MPs, MLAs and local body heads,
                       its fronts (a party) or member parties (a front) with dates, and the
                       manifestos it issued. A front counts the seats and holders of the
@@ -13,35 +14,45 @@ from __future__ import annotations
 from typing import Any
 
 from rest_framework import generics
+from rest_framework.request import Request
+from rest_framework.response import Response
 
 from pap.api.common.mixins import ApiViewMixin
 from pap.api.parties import helpers
 from pap.api.parties.serializers import PartyDetailSerializer, PartyListSerializer
+from pap.api.people.holdings import NOT_ON_RECORD
 from pap.api.places.helpers import get_place
 from pap.db.models import PartyCurrent
+from pap.shared.constants import INDEPENDENT
+from pap.util.response import ok
 
 
 class PartyListView(ApiViewMixin, generics.ListAPIView):
     serializer_class = PartyListSerializer
     pagination_class = None
 
-    def get_queryset(self) -> list[dict[str, Any]]:
-        scope = self.request.query_params.get("place")
+    def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        """Every row is a party you can fetch; seats with no party to show sit in `meta`."""
+        scope = request.query_params.get("place")
         counts = helpers.seat_counts(get_place(scope) if scope else None)
-        rows: list[dict[str, Any]] = [
+        rows = [
             {
                 "public_id": p.public_id,
                 "kind": helpers.kind_of(p),
                 "name": p.name,
                 "short_name": p.short_name,
                 "slug": p.slug,
-                "seats": counts.get(p.public_id, {}),
+                "seats": counts.get(p.entity_id, {}),
             }
             for p in helpers.party_rows()
         ]
-        if None in counts:
-            rows.append({"public_id": None, "seats": counts[None]})
-        return rows
+        return ok(
+            self.get_serializer(rows, many=True).data,
+            meta={
+                "independents": {"seats": counts.get(INDEPENDENT, {})},
+                NOT_ON_RECORD: {"seats": counts.get(NOT_ON_RECORD, {})},
+            },
+        )
 
 
 class PartyDetailView(ApiViewMixin, generics.RetrieveAPIView):

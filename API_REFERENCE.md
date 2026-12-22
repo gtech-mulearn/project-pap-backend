@@ -35,6 +35,16 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 - **Fixed: `coverage.funds` on the overview (issue #40).** `GET /api/v1/overview?place=` now gives the same `coverage.funds` as `GET /api/v1/funds?place=`. Before, it always said `not_added_yet`.
 - **Changed: money totals (issue #37).** `meta.totals.sanctioned_paise` on `GET /api/v1/works` now leaves out multi-seat works, as the place page already did. The money of a work in a place split between Assembly seats is shared by the electors in each part, there and in `summary.money` on `GET /api/v1/places/{id}`. When those electors are not on record, the work's money is left out of the seat's total. **New `works_left_out`** in both: how many works have an amount that the total does not include. Show it beside the total when it is not 0. The works stay in the list and in the counts.
 - **Changed: status rules (issue #41).** An overdue work with no money event is now `no_record`, not `stalled`. A work is `stalled` for being quiet only when every event has a date and the last one is over 12 months old. Promises now check `stalled` before `modified`, as works do.
+- **Breaking: independents on the party list (issues #48, #54).** `GET /api/v1/parties` no longer ends with a row whose `id` is null: every row is a party you can fetch. The counts are in `meta.independents.seats` and `meta.party_not_on_record.seats`.
+- **Changed: "independent" needs a source (issue #48).** Wherever a party is shown, `{"id": null, "independent": true}` now means the source says independent, and `{"id": null, "independent": false}` means the party is not on record: show "Party not on record". **Check `independent`, not only `id === null`.** `?party=independent` on `/people` lists declared independents only.
+- **Fixed: front seats on the party list (issue #45).** A front now has the same `seats` in `GET /api/v1/parties` as on its own page; before, `{}`.
+- **Fixed: search (issue #39).** Both spellings of Malayalam chillu letters find the same records. Equal matches put whole-word matches first, then people by the office they hold now. Promise text matches from the start of a word.
+- **Fixed: paging the change log (issue #43).** `GET /api/v1/changes` answers the real `meta.total` and a `links.next`. New `after` parameter.
+- **Fixed: the public API sends `Access-Control-Allow-Origin: *` (issue #44)**, on every `/api/v1/` answer, errors included, for reading (`GET`, `HEAD`).
+- **Fixed: election symbols (issue #63)** are plain text (`Hand`), without quote characters inside the value.
+
+### 21 December 2026 (dev server, commit `17c35f9`)
+
 - **New manifestos on the person page:** `GET /api/v1/people/{id}` adds `manifestos`, the manifestos the person stood on, newest election first. For each election the person contested, it lists the manifesto issued for that election by the party on the candidacy, or by a front that party belonged to on counting day. It also lists any manifesto the person issued. Each item is a manifesto card (as in `GET /api/v1/manifestos`) plus `via` (`own`, `party` or `front`), `through_party`, `through_front` (`{id, short_name, name}` or null) and `contests` (contest IDs). These are the party's or front's promises, not the person's own, so label them that way. Only published manifestos appear: a manifesto that cites a link-only source stays hidden. `coverage.promises` follows the same rule.
 - **New `?person=` filter** on `GET /api/v1/manifestos` and `GET /api/v1/promises`: only the manifestos that person stood on, or their promises (`404` for an unknown person).
 - **New fronts on party pages:** `GET /api/v1/parties` and `GET /api/v1/parties/{id}` add `kind` (`party` or `front`). The party page adds `fronts` for a party: each front it was or is in, with `from_on` and `to_on` (cited facts) and `is_current`. It adds `members` for a front: each party in it, in the same shape. Both lists are null on the other kind. It also adds `manifestos`, the published manifestos the party or front issued. A front's `seats` and `representatives` count the parties in it today. **Changed:** a party's `seats` are now summed over every Lok Sabha seat, matching `GET /api/v1/parties`; before, only the last seat counted.
@@ -1430,7 +1440,7 @@ etag: "dc84c8a142c02de8b6f52d0e60a978ab"
 ```
 
 ### `GET /api/v1/places/{id}/composition`
-Seats per party in a local body's current council, counted from its ward members. `party.id` is `null` with `independent: true` for independents. `majority_needed` is half the seats plus one. Before any council is loaded, every key is `null` and `parties` is empty.
+Seats per party in a local body's current council, counted from its ward members. `party.id` is `null` with `independent: true` for independents, and with `independent: false` for members whose party is not on record. `majority_needed` is half the seats plus one. Before any council is loaded, every key is `null` and `parties` is empty.
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/places/ocd-division/country:in/state:kl/mty:252224/composition"
@@ -1676,7 +1686,7 @@ etag: "8ad4f151fbf4d79d1b9a539a6d187976"
             "claim_id": "01a241c1-c4e9-73ee-997d-3191f7f4de82",
             "source": "392c817257bf",
             "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
-            "value": "\"Ladder\"",
+            "value": "Ladder",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -1753,7 +1763,7 @@ etag: "8ad4f151fbf4d79d1b9a539a6d187976"
             "claim_id": "01a241c1-c4f2-798f-a261-af4a5299312b",
             "source": "392c817257bf",
             "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
-            "value": "\"Hammer, Sickle and Star\"",
+            "value": "Hammer, Sickle and Star",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -1909,7 +1919,7 @@ etag: "8ad4f151fbf4d79d1b9a539a6d187976"
             "claim_id": "01a27da8-a52d-79ce-998a-50dffa74c059",
             "source": "deef23efef21",
             "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
-            "value": "\"Hammer, Sickle and Star\"",
+            "value": "Hammer, Sickle and Star",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -1986,7 +1996,7 @@ etag: "8ad4f151fbf4d79d1b9a539a6d187976"
             "claim_id": "01a27da8-a542-7ec2-9947-feab239e0755",
             "source": "deef23efef21",
             "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
-            "value": "\"Ladder\"",
+            "value": "Ladder",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -2095,7 +2105,7 @@ The directory of people in office: one row per **holding** (a person in one offi
 | Param | Meaning |
 |---|---|
 | `level` | One [level](#7-code-lists): `mp`, `mla`, `local_body_head` or `ward_member`. |
-| `party` | A party ID, or `independent` for people with no party. |
+| `party` | A party ID, or `independent` for people a source calls independent. |
 | `place`, `year`, `tenure`, `election_type` | The shared [people filters](#people-filters-placeyeartenureelection_type). |
 | `limit`, `offset` | Paging. |
 
@@ -3124,7 +3134,7 @@ etag: "b41c8f07ca36b54d9e6d0eb8c5927e46"
 Parties are always listed in **alphabetical order** of their short name. They are never ranked, scored or coloured differently.
 
 ### `GET /api/v1/parties`
-Every party with its seat counts. An extra row with `id: null` counts independents. **Not paged.**
+Every party with its seat counts. A front counts the seats of the parties in it today. **Not paged.** `meta.independents.seats` counts members a source calls independent, and `meta.party_not_on_record.seats` those whose party has no source yet: never add the two together.
 
 | Param | Meaning |
 |---|---|
@@ -3575,7 +3585,7 @@ etag: "1264f989df96738311eba65af43eb6fd"
             "claim_id": "01a241c1-c4e9-73ee-997d-3191f7f4de82",
             "source": "392c817257bf",
             "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
-            "value": "\"Ladder\"",
+            "value": "Ladder",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -3652,7 +3662,7 @@ etag: "1264f989df96738311eba65af43eb6fd"
             "claim_id": "01a241c1-c4f2-798f-a261-af4a5299312b",
             "source": "392c817257bf",
             "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
-            "value": "\"Hammer, Sickle and Star\"",
+            "value": "Hammer, Sickle and Star",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -3808,7 +3818,7 @@ etag: "1264f989df96738311eba65af43eb6fd"
             "claim_id": "01a27da8-a52d-79ce-998a-50dffa74c059",
             "source": "deef23efef21",
             "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
-            "value": "\"Hammer, Sickle and Star\"",
+            "value": "Hammer, Sickle and Star",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -3885,7 +3895,7 @@ etag: "1264f989df96738311eba65af43eb6fd"
             "claim_id": "01a27da8-a542-7ec2-9947-feab239e0755",
             "source": "deef23efef21",
             "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
-            "value": "\"Ladder\"",
+            "value": "Ladder",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -4081,7 +4091,7 @@ etag: "518bf864c6a95ad3c28aef33c7e45b52"
           "claim_id": "01a241c1-c4e9-73ee-997d-3191f7f4de82",
           "source": "392c817257bf",
           "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
-          "value": "\"Ladder\"",
+          "value": "Ladder",
           "verified": true,
           "verified_by": "research-team-offline-check"
         },
@@ -4158,7 +4168,7 @@ etag: "518bf864c6a95ad3c28aef33c7e45b52"
           "claim_id": "01a241c1-c4f2-798f-a261-af4a5299312b",
           "source": "392c817257bf",
           "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
-          "value": "\"Hammer, Sickle and Star\"",
+          "value": "Hammer, Sickle and Star",
           "verified": true,
           "verified_by": "research-team-offline-check"
         },
@@ -5493,7 +5503,7 @@ Finds places, people, promises, works, parties, elections and sources by name. A
 | `type` | Only one [search type](#7-code-lists). |
 | `limit` | 1 to 100, default 50. |
 
-Each result has `type`, `subtype` (for example the place type), `id`, `name`, `slug`, `photo` (people), `roles` (people's current roles) and `score`. `score` only says how close the name is to `q`: it is not a ranking of the record.
+Each result has `type`, `subtype` (for example the place type), `id`, `name`, `slug`, `photo` (people), `roles` (people's current roles) and `score`. `score` only says how close the name is to `q`: it is not a ranking of the record. Equal scores put names that hold `q` as a whole word first, then people by the office they hold now (Chief Minister to ward member), then the English name; never by party. A promise's text matches from the start of a word. Malayalam chillu letters match in either spelling.
 
 > **Note:** search result pages must not be indexed by search engines (`noindex`).
 
@@ -5564,8 +5574,11 @@ Every published value recorded on or after a date, **oldest first**. Use it to b
 
 | Param | Meaning |
 |---|---|
-| `since` | A date (`2026-12-01`) or timestamp; read as midnight UTC of that day. |
+| `since` | A date (`2026-12-01`) or timestamp; read as midnight UTC of that day, that day included. |
+| `after` | A `claim_id` from this log: only the changes recorded after it. `links.next` sets it for you. |
 | `limit` | 1 to 100, default 50. |
+
+`meta.total` counts every change since the date, on all pages. Follow `links.next` until it is missing to read them all, each once. **To keep a mirror up to date,** ask again with `since` set to the day before your last read and skip the `claim_id`s you have: a long data load is dated when it starts, so its changes can appear behind newer ones.
 
 Each item: the record `id` and `type`, the `field`, `old_value` and `new_value`, the `claim_id`, the correction `reason` (or `null`), `valid_from`, `changed_at`, and the `source`. A corrected value shows its old value only if the old value was public too.
 

@@ -14,7 +14,6 @@ The plain calculations come first so they can be tested without a database.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal, localcontext
@@ -28,6 +27,7 @@ from pap.api.common.facts import live, published_facts
 from pap.api.common.filters import PeopleFilters
 from pap.api.common.merged import kept_ids
 from pap.api.elections.constants import CENT
+from pap.api.people.holdings import no_party
 from pap.db.models import (
     Candidacy,
     Contest,
@@ -190,16 +190,11 @@ def contest_rows() -> QuerySet[Contest]:
     ).select_related("id", "election__election_current", "seat__place_current")
 
 
-def _json_text(value: Any) -> str | None:
-    """A claim value as JSON text. The old view returned `facts -> 'symbol.en'` (jsonb) as
-    text, so a symbol reads '"Ladder"' with its quotes; kept so answers stay identical."""
-    return None if value is None else json.dumps(value, ensure_ascii=False)
-
-
-def _party_value(public_id: str | None, short_name: Any) -> dict[str, Any]:
-    if public_id:
-        return {"id": public_id, "short_name": short_name}
-    return {"id": None, "independent": True}
+def _party_value(party_id: Any, short_name: Any) -> dict[str, Any]:
+    """The party of a candidacy from its claim: independent only when the source says so."""
+    if party_id is None or party_id == INDEPENDENT:
+        return no_party(party_id == INDEPENDENT)
+    return {"id": str(party_id), "short_name": short_name}
 
 
 def contest_results(contests: Sequence[Contest], with_candidates: bool) -> list[ContestRow]:
@@ -271,17 +266,16 @@ def contest_results(contests: Sequence[Contest], with_candidates: bool) -> list[
                 item = found[cd.id_id]
                 f = item.facts
                 party_id = f.get("party_id")
-                party_public = None if party_id in (None, INDEPENDENT) else str(party_id)
                 party = parties.get(str(party_id)) if party_id is not None else None
-                name = f.get("name_on_ballot")
+                name, symbol = f.get("name_on_ballot"), f.get("symbol.en")
                 row.candidates.append(
                     CandidateRow(
                         candidacy_id=cd.id.public_id,
                         person=persons.get(kept.get(cd.person_id, cd.person_id)),
                         person_id=kept.get(cd.person_id, cd.person_id),
                         name_on_ballot=None if name is None else str(name),
-                        party=_party_value(party_public, party.short_name if party else None),
-                        symbol=_json_text(f.get("symbol.en")),
+                        party=_party_value(party_id, party.short_name if party else None),
+                        symbol=None if symbol is None else str(symbol),
                         age_at_election=as_int(f.get("age_at_election")),
                         evm_votes=as_int(f.get("votes_evm")),
                         postal_votes=as_int(f.get("votes_postal")),

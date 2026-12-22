@@ -1,6 +1,7 @@
 """Change log endpoint (Django REST framework generic view).
 
-GET /changes?since=&limit=   published claims recorded on or after the date, oldest first
+GET /changes?since=&after=&limit=   published claims recorded on or after the date, oldest
+                                    first; links.next (?after=<claim_id>) is the next page
 """
 
 from __future__ import annotations
@@ -24,5 +25,15 @@ class ChangeListView(ApiViewMixin, generics.ListAPIView):
 
     def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         limit, _ = read_paging(request)
-        found = helpers.changes(request.query_params.get("since"), limit)
-        return ok(self.get_serializer(found, many=True).data, meta={"limit": limit})
+        query = request.query_params
+        page = helpers.changes(query.get("since"), query.get("after"), limit)
+        links = {}
+        if page.next_after:
+            following = query.copy()
+            following["after"] = page.next_after
+            links["next"] = f"{request.path}?{following.urlencode()}"
+        return ok(
+            self.get_serializer(page.changes, many=True).data,
+            meta={"limit": limit, "total": page.total},
+            links=links,
+        )

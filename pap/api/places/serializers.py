@@ -98,7 +98,7 @@ class PlaceListSerializer(PlaceCardSerializer):
         return {
             "person": person_ref(holding.person),
             "role": holding.role_code,
-            "party": party_value(holding.party),
+            "party": party_value(holding),
         }
 
     def _counts(self, obj: PlaceCurrent) -> dict[str, Any]:
@@ -226,7 +226,7 @@ class WardSerializer(serializers.Serializer):  # type: ignore[type-arg]
 
     def get_party(self, obj: Any) -> dict[str, Any] | None:
         holding = obj.holding
-        return None if holding is None else party_value(holding.party)
+        return None if holding is None else party_value(holding)
 
 
 class CompositionPartySerializer(serializers.Serializer):  # type: ignore[type-arg]
@@ -257,7 +257,7 @@ class TermSerializer(serializers.Serializer):  # type: ignore[type-arg]
         return {"id": obj.person.public_id, "name": obj.person.name, "slug": obj.person.slug}
 
     def get_party(self, obj: Any) -> Any:
-        return self.context["facts"](party_value(obj.party), obj.fact_refs.get("party"))
+        return self.context["facts"](party_value(obj), obj.fact_refs.get("party"))
 
     def get_start_on(self, obj: Any) -> Any:
         return self.context["facts"](obj.start_on, obj.fact_refs.get("start_on"))

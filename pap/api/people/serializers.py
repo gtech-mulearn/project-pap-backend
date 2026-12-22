@@ -10,7 +10,7 @@ from rest_framework import serializers
 
 from pap.api.common.record import check_summary, last_changed_at
 from pap.api.people import helpers
-from pap.api.people.holdings import Holding
+from pap.api.people.holdings import Holding, no_party
 from pap.db.models import PartyCurrent, PersonCurrent, PlaceCurrent
 
 
@@ -30,10 +30,12 @@ def photo_url(person: PersonCurrent) -> str | None:
     return f"{settings.MEDIA_BASE_URL}/{person.photo_file}"
 
 
-def party_value(party: PartyCurrent | None) -> dict[str, Any]:
-    """A party as the API shows it; no party is shown as independent (never as 'none')."""
+def party_value(holding: Holding) -> dict[str, Any]:
+    """The party of an office holder. Without one: `independent` true when a source says so,
+    false when the party is not on record (never a guess about the person)."""
+    party = holding.party
     if party is None:
-        return {"id": None, "independent": True}
+        return no_party(holding.is_independent)
     return {"id": party.public_id, "short_name": party.short_name}
 
 
@@ -71,7 +73,7 @@ class HoldingSerializer(serializers.Serializer):  # type: ignore[type-arg]
         }
 
     def get_party(self, obj: Holding) -> Any:
-        return self.context["facts"](party_value(obj.party), obj.fact_refs.get("party"))
+        return self.context["facts"](party_value(obj), obj.fact_refs.get("party"))
 
     def get_start_on(self, obj: Holding) -> Any:
         return self.context["facts"](obj.start_on, obj.fact_refs.get("start_on"))
@@ -98,7 +100,7 @@ class RepresentativeSerializer(serializers.Serializer):  # type: ignore[type-arg
         return person_ref(obj.person)
 
     def get_party(self, obj: Holding) -> Any:
-        return self.context["facts"](party_value(obj.party), obj.fact_refs.get("party"))
+        return self.context["facts"](party_value(obj), obj.fact_refs.get("party"))
 
     def get_for_place(self, obj: Holding) -> dict[str, Any]:
         return {
