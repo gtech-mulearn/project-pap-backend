@@ -7,6 +7,7 @@ from __future__ import annotations
 import io
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -83,15 +84,18 @@ def test_a_person_renamed_later_keeps_the_newest_name(tmp_path: Path) -> None:
 def test_the_repair_restates_a_hidden_correction_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The sample sheet is set in 2031, and the ledger never dates a claim after today.
+    clock = SimpleNamespace(localdate=lambda: date(2031, 6, 1))
+    monkeypatch.setattr("pap.ingest.ledger.timezone", clock)
     data = factory.rows()
     data["Representatives"][0]["start_on"] = date(2031, 5, 21)
     _load(factory.write(tmp_path / "a.xlsx", data))
     # The behaviour before the fix: the correction keeps its own, earlier date.
-    monkeypatch.setattr(Ledger, "keeps_date", lambda self, entity_id: False)
-    data["Representatives"][0]["start_on"] = date(2031, 5, 10)
-    _load(factory.write(tmp_path / "b.xlsx", data))
+    with monkeypatch.context() as before_the_fix:
+        before_the_fix.setattr(Ledger, "keeps_date", lambda self, entity_id: False)
+        data["Representatives"][0]["start_on"] = date(2031, 5, 10)
+        _load(factory.write(tmp_path / "b.xlsx", data))
     assert [r[0] for r in _rows(MLA_STARTS)] == [date(2031, 5, 21)]  # hidden
-    monkeypatch.undo()
 
     out = io.StringIO()
     call_command("repair_hidden_corrections", "--check", stdout=out)

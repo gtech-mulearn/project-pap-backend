@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
 from django.db import IntegrityError, connection, transaction
 from django.test import Client
+from django.utils import timezone
 
 from pap.api.works.tests.seed import Item, Seed
 from pap.ingest.ledger import verify_chain
@@ -74,3 +75,16 @@ def test_the_value_shown_can_be_verified_even_if_marked_superseded() -> None:
         )
     assert seed.ledger.verify("kl", [UUID(newer)], REASON) == 1
     assert waiting_ids(editor, "person", 10)[0] == []
+
+
+def test_a_value_is_never_dated_after_the_day_it_is_recorded() -> None:
+    """A future date in a sheet must not hide the values recorded until that day."""
+    seed = Seed()
+    today = timezone.localdate()
+    person = seed.entity("pap-person:test-uma", "person")
+    _name(seed, person, "Uma Tomas", today + timedelta(days=400))
+    assert shown_claims(seed.ledger, person.id, "kl")["name.en"].valid_from == today
+    corrected = _name(seed, person, "Uma Thomas", today)
+    shown = shown_claims(seed.ledger, person.id, "kl")["name.en"]
+    assert str(shown.claim_id) == corrected
+    assert verify_chain(seed.cursor) == []

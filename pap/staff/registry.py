@@ -458,7 +458,7 @@ def votes_within_electors(values: dict[str, Any]) -> list[tuple[str, str]]:
             ("total_votes_polled", f"{polled} votes polled is more than {electors} electors")
         )
     if isinstance(polled, int):
-        for key in ("nota_votes", "rejected_votes", "tendered_votes"):
+        for key in ("valid_votes", "nota_votes", "rejected_votes", "tendered_votes"):
             figure = values.get(key)
             if isinstance(figure, int) and figure > polled:
                 problems.append((key, f"{figure} is more than the {polled} votes polled"))
@@ -610,6 +610,8 @@ register(
             Field("nota_votes", WHOLE, "NOTA votes"),
             Field("rejected_votes", WHOLE, "Rejected votes"),
             Field("tendered_votes", WHOLE, "Tendered votes"),
+            # Printed in the official report; the API computes its own total beside it.
+            Field("valid_votes", WHOLE, "Valid votes, without NOTA (as stated)"),
         ),
         rules=(votes_within_electors,),
         dependents=(

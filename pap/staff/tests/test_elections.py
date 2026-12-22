@@ -204,6 +204,8 @@ def test_correct_contest_figures(client: Client, loaded: None) -> None:
     assert "total_votes_polled" in problems(more_than_electors)
     nota = edit(client, CONTEST, {"nota_votes": 700})
     assert nota.status_code == 422 and "nota_votes" in problems(nota)
+    valid = edit(client, CONTEST, {"valid_votes": 10_000_000})
+    assert valid.status_code == 422 and "valid_votes" in problems(valid)
     for wrong in ("35 lakh", -1, 12.5, True):
         assert edit(client, CONTEST, {"electors": wrong}).status_code == 400, wrong
 
