@@ -27,7 +27,7 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
-### Unreleased (on `dev`, not on the dev server yet, 22 December 2026)
+### 22 December 2026 (dev server, commit `4476dee`)
 
 - **Fixed: values from link-only sources are no longer published (issues #30, #31).** Before, `/places`, `/people`, `/parties`, `/promises`, `/works`, `/funds` and `/search` served values whose source `GET /api/v1/records/{id}` refuses to show. Now a value is served only when its source may be shown, so every `source` in a fact opens at `/records/{id}`. When the newest value cites a link-only source, the answer shows the newest value that may be shown, or `null`; a promise or fund statement known only from such a source is left out. No field was added or removed.
 - **Fixed: `sources` on a work (issue #56):** `GET /api/v1/works/{id}` now lists in `sources` every document the answer cites, once each: the work's own record, its paper trail, the promises it is linked to and its site checks. Before, the documents of linked promises and site checks were missing.
