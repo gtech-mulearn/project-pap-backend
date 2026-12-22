@@ -7,6 +7,7 @@ GET /works/{id}    one work with its paper trail and places
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 from django.db.models import Q, QuerySet
 from django.db.models.fields.json import KeyTextTransform
@@ -19,17 +20,20 @@ from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
 from pap.api.common.pagination import read_paging
 from pap.api.places.helpers import descendant_ids, get_place
 from pap.api.works import serializers as s
-from pap.api.works.helpers import WorkRow, sum_known, work_rows, works_in
+from pap.api.works.helpers import WorkRow, money_totals, work_rows, works_in
 from pap.db.models import FundSchemeCurrent, WorkCurrent
 from pap.util.response import bad_request, not_found
 
 
-def work_queryset(params: Any) -> QuerySet[WorkCurrent]:
-    """Works matching the filters that the database can apply (the status is worked out later)."""
-    rows = WorkCurrent.objects.all()
+def work_scope(params: Any) -> set[UUID] | None:
+    """The places the request asks about (None: no place filter)."""
     place = params.get("place") or params.get("local_body")
-    if place:
-        rows = works_in(descendant_ids(get_place(place)))
+    return descendant_ids(get_place(place)) if place else None
+
+
+def work_queryset(params: Any, scope: set[UUID] | None) -> QuerySet[WorkCurrent]:
+    """Works matching the filters that the database can apply (the status is worked out later)."""
+    rows = WorkCurrent.objects.all() if scope is None else works_in(scope)
     if params.get("status") and params["status"] not in STATUS_CODES:
         raise bad_request(f"status must be one of {', '.join(STATUS_CODES)}")
     if params.get("fund"):
@@ -58,10 +62,12 @@ class WorkListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
 
     def get_queryset(self) -> list[WorkRow]:
         params = self.request.query_params
-        rows = work_rows(list(work_queryset(params)))
+        scope = work_scope(params)
+        rows = work_rows(list(work_queryset(params, scope)))
         if params.get("status"):
             rows = [r for r in rows if r.status == params["status"]]
-        self.totals = {"sanctioned_paise": sum_known(r.sanctioned_paise for r in rows)}
+        money = money_totals(rows, scope)
+        self.totals = {key: money[key] for key in ("sanctioned_paise", "works_left_out")}
         return rows
 
     def get_paginated_response(self, data: Any) -> Response:

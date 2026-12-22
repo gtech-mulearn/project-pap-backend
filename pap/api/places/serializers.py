@@ -191,6 +191,7 @@ class PlaceDetailSerializer(PlaceCardSerializer):
                 "sanctioned_paise": works["sanctioned_paise"],
                 "released_paise": works["released_paise"],
                 "spent_paise": works["spent_paise"],
+                "works_left_out": works["works_left_out"],
             },
             "promise_count": promises["promise_count"],
             "moving_promise_count": promises["moving_promise_count"],

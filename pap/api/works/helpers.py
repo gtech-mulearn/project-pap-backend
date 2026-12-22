@@ -6,11 +6,15 @@ records. Rules (the old work_status and work_finance views):
 Status, first match wins:
     dropped      a cancellation order;
     completed    a completion or utilisation certificate;
-    stalled      a stop order, or a due date more than 12 months ago with no money event
-                 in the last 12 months;
+    stalled      a stop order, or a due date more than 12 months ago with the last money
+                 event more than 12 months ago. This needs evidence: at least one event, and
+                 a date on every event (an undated one may be recent, so it proves nothing);
     modified     a revised order;
     in_progress  any other money event (sanction, work order, release, bill, payment);
-    no_record    nothing yet ("No official record yet", never "Not started").
+    no_record    nothing yet ("No official record yet", never "Not started"), even when the
+                 due date is long past.
+
+Promises use the same order (pap/api/promises/helpers.py).
 
 Money:
     sanctioned   the amount of the latest sanction or revised order;
@@ -18,7 +22,9 @@ Money:
     spent        the latest cumulative bill or payment if there is one, else their sum.
 
 The plain rules come first so they can be tested without a database. Works located in
-several seats (statewide KIIFB projects) are left out of every per-place total.
+several seats (statewide KIIFB projects) are left out of every money total, and the money of
+a work in a place split between Assembly seats is shared between them (see shares.py). A work
+whose `is_multi_seat` flag is not set counts as lying in one seat.
 """
 
 from __future__ import annotations
@@ -54,6 +60,7 @@ from pap.api.works.constants import (
     STALL_MONTHS,
     TENTH,
 )
+from pap.api.works.shares import split_shares, work_share
 from pap.db.models import (
     FundSchemeCurrent,
     MoneyEvent,
@@ -106,8 +113,7 @@ def work_status(due_on: date | None, events: Sequence[EventRow], today: date) ->
     if kinds & set(COMPLETION_EVENTS):
         return STATUS_COMPLETED
     cutoff = months_before(today, STALL_MONTHS)
-    dated = [e.event_on for e in events if e.event_on is not None]
-    quiet = not dated or max(dated) < cutoff
+    quiet = bool(events) and all(e.event_on is not None and e.event_on < cutoff for e in events)
     if "stop_order" in kinds or (due_on is not None and due_on < cutoff and quiet):
         return STATUS_STALLED
     if "revised_order" in kinds:
@@ -334,16 +340,43 @@ def scope_work_summary(place_ids: Iterable[UUID]) -> dict[str, Any]:
     """Counts and money of the works located in any of the places, for place headers.
 
     Multi-seat works (for example statewide KIIFB projects) are left out so a total never
-    counts one work twice. Returns work_count, completed_work_count, sanctioned_paise,
-    released_paise and spent_paise (the money is None when there is no work).
+    counts one work twice. Returns work_count, completed_work_count and the money of
+    money_totals().
     """
-    rows = work_rows(list(works_in(place_ids).exclude(is_multi_seat=True)))
+    ids = set(place_ids)
+    rows = work_rows(list(works_in(ids)))
+    counted = [r for r in rows if not r.is_multi_seat]
     return {
-        "work_count": len(rows),
-        "completed_work_count": sum(1 for r in rows if r.status == STATUS_COMPLETED),
-        "sanctioned_paise": sum_known(r.sanctioned_paise for r in rows),
-        "released_paise": sum_known(r.released_paise for r in rows),
-        "spent_paise": sum_known(r.spent_paise for r in rows),
+        "work_count": len(counted),
+        "completed_work_count": sum(1 for r in counted if r.status == STATUS_COMPLETED),
+        **money_totals(rows, ids),
+    }
+
+
+MONEY_FIELDS = ("sanctioned_paise", "released_paise", "spent_paise")
+
+
+def money_totals(rows: Sequence[WorkRow], place_ids: set[UUID] | None) -> dict[str, int | None]:
+    """The works' money summed for a scope (None: no place filter), None when none is known.
+
+    Left out, and counted in `works_left_out` when they have an amount: multi-seat works, and
+    works in a place split between seats whose share is not on record. Guessing a share, or
+    counting the full amount in both seats, would state a figure no document supports.
+    """
+    shares = split_shares(place_ids) if place_ids is not None else {}
+    amounts: dict[str, list[int | None]] = {name: [] for name in MONEY_FIELDS}
+    left_out = 0
+    for row in rows:
+        known = any(getattr(row, name) is not None for name in MONEY_FIELDS)
+        share = None if row.is_multi_seat else work_share(row.place_ids, place_ids, shares)
+        if share is None:
+            left_out += known
+            continue
+        for name in MONEY_FIELDS:
+            amount = getattr(row, name)
+            amounts[name].append(None if amount is None else round(amount * share))
+    return {name: sum_known(found) for name, found in amounts.items()} | {
+        "works_left_out": left_out
     }
 
 

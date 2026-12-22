@@ -2,7 +2,8 @@
 
 The status of a promise comes from the documents and works linked to it (a link is made
 only when a document or the proposer names the promise; it is never inferred). Rules (the
-old promise_status view), first match wins:
+old promise_status view), first match wins, in the same order as works
+(pap/api/works/helpers.py):
 
     Only public links count: a link whose cited source is not publishable is ignored, as if it
     did not exist. A link counts as progress only if it carries an official evidence kind or
@@ -10,8 +11,8 @@ old promise_status view), first match wins:
 
     dropped      an official cancellation is linked;
     completed    an official completion report is linked, or every linked work is completed;
-    modified     a linked work is modified, or a revised order is linked;
     stalled      a linked work is stalled;
+    modified     a linked work is modified, or a revised order is linked;
     in_progress  anything else official is linked;
     no_record    nothing is linked yet ("No official record yet").
 
@@ -47,7 +48,7 @@ from pap.api.common.constants import (
     STATUS_NO_RECORD,
     STATUS_STALLED,
 )
-from pap.api.common.facts import EntityFacts, live, published_facts
+from pap.api.common.facts import EntityFacts, live, published, published_facts
 from pap.api.common.merged import kept_ids
 from pap.api.promises.constants import MOVING
 from pap.api.works.helpers import work_statuses
@@ -112,10 +113,10 @@ def _status_from_links(evidence: Sequence[Evidence]) -> str:
         work_states and all(state == STATUS_COMPLETED for state in work_states)
     ):
         return STATUS_COMPLETED
-    if STATUS_MODIFIED in work_states or "revised_order" in kinds:
-        return STATUS_MODIFIED
     if STATUS_STALLED in work_states:
         return STATUS_STALLED
+    if STATUS_MODIFIED in work_states or "revised_order" in kinds:
+        return STATUS_MODIFIED
     if any(e.kind is not None or e.work_status not in (None, STATUS_NO_RECORD) for e in evidence):
         return STATUS_IN_PROGRESS
     return STATUS_NO_RECORD
@@ -147,9 +148,15 @@ class PromiseRow:
 
 
 def promise_queryset() -> QuerySet[PromiseCurrent]:
-    """Published promises, in manifesto order."""
+    """Published promises, in manifesto order.
+
+    A promise is shown only when its manifesto is: the same rule as GET /manifestos, so a
+    promise never links to a manifesto page that answers 404."""
     return (
-        PromiseCurrent.objects.filter(Exists(Promise.objects.filter(id_id=OuterRef("entity_id"))))
+        PromiseCurrent.objects.filter(
+            Exists(Promise.objects.filter(id_id=OuterRef("entity_id"))),
+            manifesto_id__in=published(Manifesto.objects.all()).values("id_id"),
+        )
         .annotate(
             sequence_no=Subquery(
                 Promise.objects.filter(id_id=OuterRef("entity_id")).values("sequence_no")[:1]

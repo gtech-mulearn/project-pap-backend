@@ -31,6 +31,10 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 - **Fixed: values from link-only sources are no longer published (issues #30, #31).** Before, `/places`, `/people`, `/parties`, `/promises`, `/works`, `/funds` and `/search` served values whose source `GET /api/v1/records/{id}` refuses to show. Now a value is served only when its source may be shown, so every `source` in a fact opens at `/records/{id}`. When the newest value cites a link-only source, the answer shows the newest value that may be shown, or `null`; a promise or fund statement known only from such a source is left out. No field was added or removed.
 - **Fixed: `sources` on a work (issue #56):** `GET /api/v1/works/{id}` now lists in `sources` every document the answer cites, once each: the work's own record, its paper trail, the promises it is linked to and its site checks. Before, the documents of linked promises and site checks were missing.
+- **Fixed: promises follow their manifesto (issue #57).** A promise is served only when its manifesto is published, so `/promises`, `/manifestos` and a person's `manifestos` agree and `manifesto_id` always opens.
+- **Fixed: `coverage.funds` on the overview (issue #40).** `GET /api/v1/overview?place=` now gives the same `coverage.funds` as `GET /api/v1/funds?place=`. Before, it always said `not_added_yet`.
+- **Changed: money totals (issue #37).** `meta.totals.sanctioned_paise` on `GET /api/v1/works` now leaves out multi-seat works, as the place page already did. The money of a work in a place split between Assembly seats is shared by the electors in each part, there and in `summary.money` on `GET /api/v1/places/{id}`. When those electors are not on record, the work's money is left out of the seat's total. **New `works_left_out`** in both: how many works have an amount that the total does not include. Show it beside the total when it is not 0. The works stay in the list and in the counts.
+- **Changed: status rules (issue #41).** An overdue work with no money event is now `no_record`, not `stalled`. A work is `stalled` for being quiet only when every event has a date and the last one is over 12 months old. Promises now check `stalled` before `modified`, as works do.
 - **New manifestos on the person page:** `GET /api/v1/people/{id}` adds `manifestos`, the manifestos the person stood on, newest election first. For each election the person contested, it lists the manifesto issued for that election by the party on the candidacy, or by a front that party belonged to on counting day. It also lists any manifesto the person issued. Each item is a manifesto card (as in `GET /api/v1/manifestos`) plus `via` (`own`, `party` or `front`), `through_party`, `through_front` (`{id, short_name, name}` or null) and `contests` (contest IDs). These are the party's or front's promises, not the person's own, so label them that way. Only published manifestos appear: a manifesto that cites a link-only source stays hidden. `coverage.promises` follows the same rule.
 - **New `?person=` filter** on `GET /api/v1/manifestos` and `GET /api/v1/promises`: only the manifestos that person stood on, or their promises (`404` for an unknown person).
 - **New fronts on party pages:** `GET /api/v1/parties` and `GET /api/v1/parties/{id}` add `kind` (`party` or `front`). The party page adds `fronts` for a party: each front it was or is in, with `from_on` and `to_on` (cited facts) and `is_current`. It adds `members` for a front: each party in it, in the same shape. Both lists are null on the other kind. It also adds `manifestos`, the published manifestos the party or front issued. A front's `seats` and `representatives` count the parties in it today. **Changed:** a party's `seats` are now summed over every Lok Sabha seat, matching `GET /api/v1/parties`; before, only the last seat counted.
@@ -554,7 +558,7 @@ These are the fixed codes the API sends and accepts. Always show a label for a c
 |---|---|---|
 | `no_record` | No official record yet | The default. Never "Not started". |
 | `in_progress` | In progress | A sanction, order or progress report is linked, with no completion yet. |
-| `stalled` | Stalled | No money event for 12 months after the due date, or a stop order. |
+| `stalled` | Stalled | A stop order; or the due date passed over 12 months ago and the last money event is over 12 months old (every event must have a date). Never without any event. For a promise: a linked work is stalled. |
 | `modified` | Modified | A revised official order changed the scope or amount. |
 | `completed` | Completed | A completion or utilisation certificate. For a promise: every linked work is completed, or there is an official completion report. |
 | `dropped` | Dropped | An official cancellation. |
@@ -1176,7 +1180,8 @@ etag: "9783543009b351f3e6b4b24412ec4dc5"
       "money": {
         "released_paise": null,
         "sanctioned_paise": null,
-        "spent_paise": null
+        "spent_paise": null,
+        "works_left_out": 0
       },
       "moving_promise_count": 0,
       "people_in_office": 168,
@@ -4829,7 +4834,7 @@ Works with their money and computed status. **Paged.**
 | `category` | A work category code. |
 | `limit`, `offset` | Paging. |
 
-`meta.totals.sanctioned_paise` is the sum of sanctioned amounts of every matching work (not just this page). It is `null` when any amount is unknown.
+`meta.totals.sanctioned_paise` is the sum of the known sanctioned amounts of every matching work (not just this page). It is `null` when no amount is known. Multi-seat works are left out, and a work in a place split between Assembly seats counts by the seat's share of the electors. `meta.totals.works_left_out` is the number of works with an amount that is not in the total: multi-seat works, and works in a split place whose electors are not on record. A work whose `is_multi_seat` is `null` counts as lying in one seat.
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/works?limit=2"
@@ -4928,7 +4933,8 @@ etag: "f7fd7c9e9e11bc29fcd4f7c4bd78cbe1"
     "offset": 0,
     "total": 346,
     "totals": {
-      "sanctioned_paise": null
+      "sanctioned_paise": null,
+      "works_left_out": 0
     }
   },
   "schema_version": "1.0.0",

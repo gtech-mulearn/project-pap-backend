@@ -46,7 +46,9 @@ def test_modified_and_stalled() -> None:
     assert promise_status([Evidence("modified")]) == "modified"
     assert promise_status([Evidence(None, "revised_order")]) == "modified"
     assert promise_status([Evidence("stalled")]) == "stalled"
-    assert promise_status([Evidence("stalled"), Evidence("modified")]) == "modified"
+    # The same order as works: stalled is checked before modified.
+    assert promise_status([Evidence("stalled"), Evidence("modified")]) == "stalled"
+    assert promise_status([Evidence("stalled", "revised_order")]) == "stalled"
 
 
 def test_cancellation_beats_everything() -> None:

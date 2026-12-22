@@ -83,8 +83,16 @@ def test_overdue_by_less_than_twelve_months_is_not_stalled() -> None:
     )
 
 
-def test_overdue_with_no_events_at_all_is_stalled() -> None:
-    assert work_status(date(2024, 1, 1), [], TODAY) == "stalled"
+def test_overdue_with_no_events_at_all_has_no_record() -> None:
+    assert work_status(date(2024, 1, 1), [], TODAY) == "no_record"
+
+
+def test_an_undated_event_never_makes_a_work_look_quiet() -> None:
+    due, old = date(2024, 1, 1), event("administrative_sanction", date(2023, 1, 1))
+    assert work_status(due, [old], TODAY) == "stalled"
+    assert work_status(due, [event("release")], TODAY) == "in_progress"
+    assert work_status(due, [old, event("release")], TODAY) == "in_progress"
+    assert work_status(due, [old, event("stop_order")], TODAY) == "stalled"
 
 
 def test_certificate_beats_stalled_and_stalled_beats_modified() -> None:

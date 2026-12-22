@@ -134,6 +134,7 @@ class Seed:
                 "mapping_key": "delimitation-2008",
             },
         )
+        self.body_overlap = overlap
         places = {"pc": pc, "ac": ac, "other_ac": other_ac, "body": body}
         for number in (1, 2):
             ward = self.entity(f"{body.public_id}/delimitation:2025/ward:{number}", "ward")
@@ -161,6 +162,24 @@ class Seed:
             )
             places[f"ward{number}"] = ward
         return places
+
+    def overlap(self, place: str, seat: str, electors: int | None = None) -> Item:
+        """Map a body or ward to one more Assembly seat, with the electors of that part."""
+        a, b = self.places[place], self.places[seat]
+        overlap = self.entity(f"pap-overlap:{a.public_id}@{b.public_id}", "place_overlap")
+        self.ledger.identity(
+            "place_overlap",
+            overlap.id,
+            {
+                "state_code": STATE,
+                "place_id": a.id,
+                "assembly_seat_id": b.id,
+                "mapping_key": "split",
+            },
+        )
+        if electors is not None:
+            self.claims(overlap, {"electors_in_part": electors})
+        return overlap
 
     # ------------------------------------------------------------ works
 
@@ -240,7 +259,7 @@ class Seed:
             (code, f'{{"en": "{label}"}}'),
         )
 
-    def manifesto(self, key: str = "m1") -> Item:
+    def manifesto(self, key: str = "m1", source: SourceRow | None = None) -> Item:
         party = self.entity("pap-party:in/aaa", "party", "in")
         self.ledger.identity("party", party.id, {"state_code": "in"})
         # A party is a national record: its projection carries the registry's state_code "in".
@@ -264,6 +283,7 @@ class Seed:
                 "manifesto_key": key,
             },
         )
+        self.claims(manifesto, {"title.en": f"Manifesto {key}"}, source)
         return manifesto
 
     def promise(
