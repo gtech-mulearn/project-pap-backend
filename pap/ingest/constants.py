@@ -128,4 +128,6 @@ BODY_POSTS = {
     "Mayor": "mayor",
     "Deputy Mayor": "deputy_mayor",
 }
-NOT_A_PARTY = {"IND", "Independent", "NOTA"}
+# What the sheets write for a candidate or member who stood for no party (compared without
+# case). A blank cell is not one of them: it means the party is not on record.
+INDEPENDENT_LABELS = {"ind", "independent"}

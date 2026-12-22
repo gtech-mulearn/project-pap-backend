@@ -40,6 +40,22 @@ X_FRAME_OPTIONS = "DENY"
 # The sign-in refresh cookie never travels over plain HTTP, whatever the environment says.
 AUTH_COOKIE_SECURE = True
 
+# Error alerts (optional): nothing is sent unless SENTRY_DSN is set. Sentry is an outside
+# company, so a report carries the error and the code line only: no request body, cookies,
+# local variables or user, which could hold a reporter's or a staff member's details.
+if SENTRY_DSN := env("SENTRY_DSN", ""):
+    import sentry_sdk
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        environment=env("SENTRY_ENVIRONMENT", "dev-server"),
+        send_default_pii=False,
+        include_local_variables=False,
+        max_request_body_size="never",
+        max_breadcrumbs=0,
+        traces_sample_rate=0.0,
+    )
+
 # Rate-limit counts (sign-in, reports) are shared by every gunicorn worker in the container
 # through a small file cache, so a limit means the same with three workers as with one and
 # survives a worker restart. The web container is kept off the Redis (queue) network.

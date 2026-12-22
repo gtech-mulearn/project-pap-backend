@@ -27,6 +27,7 @@ from pap.ingest import text
 from pap.ingest.constants import (
     ASSEMBLY_SEATS,
     BODY_POSTS,
+    INDEPENDENT_LABELS,
     LOK_SABHA_SEATS,
     MAX_WORKBOOK_BYTES,
     MP_FUND_COUNT_COLUMNS,
@@ -35,7 +36,6 @@ from pap.ingest.constants import (
     MPLADS_PUBLISHER,
     MPLADS_SOURCE_KEY,
     MPLADS_SOURCE_URL,
-    NOT_A_PARTY,
     PENDING_SHEETS,
     REFERENCE_DIR,
     SHEET_ELECTIONS,
@@ -44,7 +44,7 @@ from pap.ingest.constants import (
     SITTING_SHEET_NAMES,
     WARD_POSTS,
 )
-from pap.shared.constants import SOURCE_KIND_OFFICIAL_DOCUMENT
+from pap.shared.constants import INDEPENDENT, SOURCE_KIND_OFFICIAL_DOCUMENT
 
 # ---------------------------------------------------------------- reference lists
 
@@ -558,8 +558,8 @@ def _read_candidates(batch: Batch, rows: list[tuple[int, list[Any]]]) -> None:
         result = _get(cells, header, "Result")
         if result not in (None, "Won"):
             batch.error(sheet, number, f"Result must be Won or empty, got {result!r}")
-        party = _get(cells, header, "Party")
         is_nota = name == "NOTA"
+        party = None if is_nota else _party(batch, sheet, number, cells, header)
         if result == "Won":
             won_per_contest[(key, seat)] += 1
         batch.candidates.append(
@@ -567,8 +567,8 @@ def _read_candidates(batch: Batch, rows: list[tuple[int, list[Any]]]) -> None:
                 key,
                 seat,
                 name,
-                name_ml,
-                None if party in NOT_A_PARTY else party,
+                text.tidy_name(name_ml) if name_ml else None,
+                party,
                 _get(cells, header, "Symbol"),
                 _get(cells, header, "Gender"),
                 age,
@@ -651,16 +651,16 @@ def _read_sitting(batch: Batch, rows: list[tuple[int, list[Any]]]) -> None:
         url = _get(cells, header, "Source URL") or ""
         source_key = "sansad-ls-members" if "sansad.in" in url else "niyamasabha-members"
         portfolio = _get(cells, header, "Role / Portfolio")
-        party = _get(cells, header, "Party")
+        party = _party(batch, sheet, number, cells, header)
         batch.sitting.append(
             SittingMember(
                 key,
                 match.group(1).lower(),
                 int(match.group(2)),
                 text.person_name(str(name)),
-                name_ml,
+                text.tidy_name(name_ml) if name_ml else None,
                 str(_get(cells, header, "Name in election result") or name),
-                None if party in NOT_A_PARTY else party,
+                party,
                 _get(cells, header, "Gender"),
                 portfolio if portfolio and portfolio not in ("MLA",) else None,
                 term_start,
@@ -842,6 +842,18 @@ def _read_mp_fund(batch: Batch, rows: list[tuple[int, list[Any]]]) -> None:
 # ---------------------------------------------------------------- field workbook
 
 
+def _party(
+    batch: Batch, sheet: str, number: int, cells: list[Any], header: dict[str, int]
+) -> str | None:
+    """The party abbreviation, INDEPENDENT when the sheet says so, or None for a blank cell
+    (not on record, which is not the same as independent)."""
+    label = _get(cells, header, "Party")
+    if label is None:
+        batch.notes.append(f"{sheet} row {number}: party is blank, kept as not on record")
+        return None
+    return INDEPENDENT if str(label).lower() in INDEPENDENT_LABELS else str(label)
+
+
 def _example(cells: list[Any]) -> bool:
     return isinstance(cells[0], str) and cells[0].startswith("Example")
 
@@ -913,15 +925,15 @@ def _read_field(batch: Batch, sheets: dict[str, list[tuple[int, list[Any]]]]) ->
             str(document),
             "sec_member_record",
         )
-        party = _get(cells, header, "Party")
+        party = _party(batch, sheet, number, cells, header)
         batch.ward_members.append(
             WardMember(
                 body,
                 ward_number,
                 post,
                 text.person_name(str(name)),
-                str(name_ml),
-                None if party in NOT_A_PARTY else party,
+                text.tidy_name(str(name_ml)),
+                party,
                 age,
                 match.group(1),
                 Cite(key, {"url": document}),

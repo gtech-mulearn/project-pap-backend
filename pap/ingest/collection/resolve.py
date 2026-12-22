@@ -15,6 +15,7 @@ from uuid import UUID
 from pap.ingest import ids, text
 from pap.ingest.collection.constants import ELECTION_NOISE_WORDS
 from pap.ingest.ledger import Ledger
+from pap.util.names import local_name_key
 
 _SEAT_LABEL = re.compile(r"^\s*(?:(?:AC|PC)\s*)?(\d+)\s*[-\u2013\u2014.:]?\s*(.*)$", re.IGNORECASE)
 _BODY_CODE = re.compile(r"^(?:[a-z]{2}/)?([a-z]+):([0-9A-Za-z]+)$")
@@ -343,6 +344,18 @@ class Resolver:
         return [
             (UUID(str(r[0])), r[1]) for r in rows if name_key(text.person_name(r[2] or "")) == key
         ]
+
+    def people_named_locally(self, name: str | None, lang: str) -> list[tuple[UUID, str]]:
+        """Every person of this state with the same name in the local script. It catches one
+        person under two English spellings ("P Rajeev", "P Rajeeve")."""
+        key = local_name_key(name)
+        if not key:
+            return []
+        rows = self._rows(
+            "SELECT entity_id, public_id, name->>%s FROM person_current WHERE state_code = %s",
+            (lang, self.state),
+        )
+        return [(UUID(str(r[0])), r[1]) for r in rows if local_name_key(r[2]) == key]
 
     def candidacy_named(self, contest_id: UUID, name: str) -> tuple[UUID, str, UUID, str] | None:
         """The candidacy in a contest whose ballot name or person name is this name."""

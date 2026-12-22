@@ -1056,10 +1056,10 @@ register(
 def _place_search(entity_type: str) -> str:
     """Places of one kind by the name their page shows, or by ID (a withdrawn one by ID).
     Takes (pattern, pattern, limit)."""
-    if entity_type not in ("constituency", "local_body", "ward", "district"):
+    if entity_type not in ("constituency", "local_body", "ward", "district", "state"):
         raise ValueError(entity_type)
     return (
-        "SELECT e.public_id, coalesce(pc.name ->> 'en', pc.slug, e.public_id), e.id "  # noqa: S608 - entity_type is one of four literals, checked above
+        "SELECT e.public_id, coalesce(pc.name ->> 'en', pc.slug, e.public_id), e.id "  # noqa: S608 - entity_type is one of five literals, checked above
         "FROM entity e LEFT JOIN place_current pc ON pc.entity_id = e.id "
         f"WHERE e.entity_type_code = '{entity_type}' "
         "AND (pc.name ->> 'en' ILIKE %s OR e.public_id ILIKE %s) ORDER BY 2, 1 LIMIT %s"
@@ -1264,6 +1264,31 @@ register(
         rules=(lgd_format,),
         dependents=(_PLACE_IMAGES, _PLACE_BOUNDARIES, _PLACE_POSTS),
         blockers=(_uses("local_body_district", "district_id", "local bodies"), *_PLACE_USES),
+    )
+)
+
+# The states come from bootstrap.sql, so none is added here; an editor gives the name a source.
+register(
+    Kind(
+        code="state",
+        label="State",
+        projection="place_current",
+        search_query=_place_search("state"),
+        fields=(
+            Field("name.en", TEXT, "Name (English)", required=True),
+            Field("name.ml", TEXT, "Name (Malayalam)"),
+        ),
+        dependents=(_PLACE_IMAGES, _PLACE_BOUNDARIES, _PLACE_POSTS),
+        blockers=(
+            Dependent(
+                "constituency",
+                "SELECT e.id FROM entity e JOIN entity s ON s.state_code = e.state_code "
+                "WHERE s.id = %s AND e.entity_type_code = 'constituency'",
+                "seats",
+            ),
+            _uses("legislature_term", "body_place_id", "house terms"),
+            *_PLACE_USES,
+        ),
     )
 )
 

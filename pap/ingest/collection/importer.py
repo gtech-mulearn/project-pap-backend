@@ -459,6 +459,8 @@ class CollectionImporter:
         found = {f"{field_name}.en": row.get(en)}
         if row.get(local):
             found[f"{field_name}.{self.lang}"] = row.get(local)
+        if field_name == "name":  # a work's title stays as printed
+            found = {k: text.tidy_name(v) if isinstance(v, str) else v for k, v in found.items()}
         return found
 
     def lang_map(self, refs_values: dict[str, Any], field_name: str = "name") -> dict[str, str]:
@@ -638,7 +640,8 @@ class CollectionImporter:
         return self._party_like(row, "front")
 
     def party_of(self, row: Row, column: str = "party") -> Ref | None:
-        """None for an independent. An abbreviation not yet known is recorded as printed."""
+        """None for an independent or a blank cell. An abbreviation not yet known is recorded
+        as printed."""
         label = row.get(column)
         if label is None or name_key(label) in ("independent", "ind", "none"):
             return None
@@ -664,6 +667,13 @@ class CollectionImporter:
             column,
         )
         return Ref(entity_id, public_id, "party", label)
+
+    def party_value(self, row: Row, party: Ref | None) -> str | None:
+        """The party claim of a candidacy or term. A blank cell writes none: the party is then
+        not on record, which is not the same as independent."""
+        if party is not None:
+            return party.public_id
+        return None if row.get("party") is None else INDEPENDENT
 
     def w_front_member(self, row: Row) -> Done:
         front = self.resolve.front(row.get("front"))
@@ -1090,7 +1100,7 @@ class CollectionImporter:
         values = {
             "name_on_ballot": row.get("ballot_name_en"),
             "honorific": row.get("title"),
-            "party_id": party.public_id if party else INDEPENDENT,
+            "party_id": self.party_value(row, party),
             "symbol.en": row.get("symbol"),
             "age_at_election": row.get("age"),
             "category": row.get("category"),
@@ -1150,13 +1160,9 @@ class CollectionImporter:
             ]
         )
 
-    def _same_name_at_place(self, name: str, place_id: UUID) -> list[UUID]:
-        """People of this name who contested or held a post at this place already. Only a
+    def _at_place(self, ids_: list[UUID], place_id: UUID) -> list[UUID]:
+        """Those of these people who contested or held a post at this place already. Only a
         signal for the merge queue: a name and a place never decide who someone is."""
-        people = self.resolve.people_named(name)
-        if not people:
-            return []
-        ids_ = [p[0] for p in people]
         self.ledger.cursor.execute(
             "SELECT DISTINCT person_id FROM ("
             " SELECT cd.person_id FROM candidacy cd JOIN contest c ON c.id = cd.contest_id "
@@ -1169,10 +1175,18 @@ class CollectionImporter:
 
     def _mint_or_queue(self, row: Row, name: str, place_id: UUID | None) -> tuple[UUID, str]:
         person_id, public_id = self.ledger.mint_person(self.state)
-        same = [p[0] for p in self.resolve.people_named(name) if p[0] != person_id]
+        named = [p[0] for p in self.resolve.people_named(name)]
+        locally = [
+            p[0] for p in self.resolve.people_named_locally(row.get("name_local"), self.lang)
+        ]
+        same = [p for p in dict.fromkeys([*named, *locally]) if p != person_id]
         if same:
-            here = set(self._same_name_at_place(name, place_id)) if place_id else set()
-            signals = ["same_name", *(["same_place"] if here else [])]
+            here = self._at_place(same, place_id) if place_id else []
+            signals = [
+                *(["same_name"] if named else []),
+                *(["same_local_name"] if locally else []),
+                *(["same_place"] if here else []),
+            ]
             self.warn(
                 row,
                 f"{name!r} has the same name as {len(same)} person(s) already recorded"
@@ -1262,15 +1276,24 @@ class CollectionImporter:
             {"post_id": post_id, "person_id": person_id, "term_key": term_key},
         )
         party = self.party_of(row)
+        portfolio = row.get("portfolio")
+        if post in SEAT_POSTS and text.government_role(portfolio):
+            self.warn(
+                row,
+                f"{portfolio!r} is a government office, not part of the seat: left out here; "
+                "add a row for that post",
+                "portfolio",
+            )
+            portfolio = None
         start_kind = START_KINDS.get(row.get("start_kind") or "") if row.get("start_kind") else None
         values = {
             "person_id": person_public,
-            "party_id": party.public_id if party else INDEPENDENT,
+            "party_id": self.party_value(row, party),
             "start_on": start,
             "end_on": row.get("end_on"),
             "start_kind_code": start_kind,
             "end_kind_code": row.get("end_kind"),
-            "portfolio.en": row.get("portfolio"),
+            "portfolio.en": portfolio,
             "age_at_start": row.get("age"),
         }
         refs = self.claims(term_id, self.state, values, start, row, place.id)
@@ -1297,7 +1320,7 @@ class CollectionImporter:
                 "end_on": row.get("end_on"),
                 "start_kind_code": start_kind,
                 "end_kind_code": row.get("end_kind"),
-                "portfolio": {"en": row.get("portfolio")} if row.get("portfolio") else None,
+                "portfolio": {"en": portfolio} if portfolio else None,
                 "legislature_term_id": legislature,
             },
             {

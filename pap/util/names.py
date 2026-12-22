@@ -64,6 +64,14 @@ def fold_malayalam(value: str) -> str:
     return value
 
 
+_NAME_GAPS = re.compile(r"[\s.,()'\"-]+")
+
+
+def local_name_key(value: str | None) -> str:
+    """A Malayalam name for comparing: one spelling per letter, no spaces, dots or brackets."""
+    return _NAME_GAPS.sub("", fold_malayalam(value or ""))
+
+
 def _ascii_words(value: str) -> list[str]:
     folded = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode().lower()
     folded = _HONORIFIC.sub("", folded.strip())

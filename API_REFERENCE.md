@@ -43,6 +43,11 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 - **Fixed: the public API sends `Access-Control-Allow-Origin: *` (issue #44)**, on every `/api/v1/` answer, errors included, for reading (`GET`, `HEAD`).
 - **Fixed: election symbols (issue #63)** are plain text (`Hand`), without quote characters inside the value.
 - **Fixed: values that could never be verified (issue #60).** The unverified list, the overview, the staff search and `POST …/verify` now all use the value shown on the page: the latest `valid_from`, then the latest entry. Before, a value that a load had marked as replaced by an **older-dated** one stayed on the page but was missing from the checkers' list and refused to be verified. In `GET /api/v1/changes`, `old_value` is now the value that was shown, or `null` when the new entry only adds history. **Database:** alter `0023_verify_shown_claim.sql`; apply it before deploying.
+- **Fixed: a blank party in a sheet is no longer stored as "independent" (issue #48).** A candidate or office holder with an empty party cell now has no party on record. Values stored earlier stay until someone checks them.
+- **Fixed in the loaders:** a government office such as "Chief Minister (Finance)" is no longer the `portfolio` of an MLA term (issue #34); names have no stray spaces inside brackets or before full stops (issue #55); the same Malayalam name under two English spellings goes to the merge queue with the signal `same_local_name` (issue #64).
+- **New staff kind `state` (issue #62):** an editor can give the state's name, in English and Malayalam, with its source. It cannot be added or removed. Until that is done the state's `name` still has `claim_id: null`.
+- **Documented: `valid_votes` (issue #47)** leaves out NOTA, like `valid_votes_calculated`, and is `null` when the official figure is not loaded.
+- **Known gap at launch: history by date (issue #42).** `?on=YYYY-MM-DD` still answers `501` everywhere. Values are always as of today.
 
 ### 21 December 2026 (dev server, commit `17c35f9`)
 
@@ -4003,7 +4008,7 @@ One contest with every candidate.
 | Key | Meaning |
 |---|---|
 | `electors`, `votes_polled`, `valid_votes`, `rejected_votes`, `nota_votes`, `tendered_votes` | Official totals (facts). |
-| `valid_votes_calculated` | The sum of the candidates' votes, so you can show any gap with the official total. |
+| `valid_votes_calculated` | The sum of the candidates' votes, given for every contest with candidate votes. **`valid_votes` and this field both leave out NOTA.** `valid_votes` is the figure printed in the official document and is `null` when that document is not loaded, so use `valid_votes_calculated` to compare contests. |
 | `turnout_pct`, `margin_votes`, `margin_pct_points` | Computed. |
 | `candidates` | Every candidate, in result order, with person, party, votes, vote share and whether they won. |
 
@@ -11332,7 +11337,7 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 
 ## Appendix B: Record kinds and their fields
 
-The staff API edits these 42 kinds of record. This list is generated from the same code that serves `GET /staff/v1/kinds`, so it matches what the server accepts. Call `GET /staff/v1/kinds` at run time for the labels and code lists in the console, rather than copying them.
+The staff API edits these 43 kinds of record. This list is generated from the same code that serves `GET /staff/v1/kinds`, so it matches what the server accepts. Call `GET /staff/v1/kinds` at run time for the labels and code lists in the console, rather than copying them.
 
 - **Key:** the field key to send in `values`. `.en` and `.ml` are the English and Malayalam text of one field.
 - **Type:** see [the value types](#the-write-body).
@@ -11567,6 +11572,15 @@ Can be added here: yes.
 | Key | Label | Type | Required | Set once | Codes / points to |
 |---|---|---|:-:|:-:|---|
 | `lgd_code` | LGD code | `plain` | yes | yes |  |
+| `name.en` | Name (English) | `text` | yes |  |  |
+| `name.ml` | Name (Malayalam) | `text` |  |  |  |
+
+### `state`: State
+
+Can be added here: no.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
 | `name.en` | Name (English) | `text` | yes |  |  |
 | `name.ml` | Name (Malayalam) | `text` |  |  |  |
 

@@ -1125,7 +1125,7 @@ BUILDERS: dict[str, Target] = {
     "front": Target("party_current", Projector.party, ("symbol_image_id",)),
     **{
         kind: Target("place_current", Projector.place, PLACE_COLUMNS)
-        for kind in ("constituency", "local_body", "ward", "district")
+        for kind in ("constituency", "local_body", "ward", "district", "state")
     },
     "promise": Target("promise_current", Projector.promise),
     "work": Target("work_current", Projector.work, WORK_COLUMNS),

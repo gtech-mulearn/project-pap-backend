@@ -10,6 +10,9 @@ x-app-environment: &app-environment
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?Set DJANGO_ALLOWED_HOSTS}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  # Error alerts (empty = off, nothing leaves the server).
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-dev-server}
 
 x-celery: &celery
   <<: *app

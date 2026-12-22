@@ -1,3 +1,6 @@
+import re
+from pathlib import Path
+
 import pytest
 from django.conf import settings
 from django.db import connection
@@ -51,3 +54,16 @@ def test_public_api_uses_json_without_django_auth():
 
 def test_beat_schedules_heartbeat():
     assert settings.CELERY_BEAT_SCHEDULE["pap-heartbeat"]["task"] == "pap.common.tasks.heartbeat"
+
+
+def test_only_the_dev_server_deploy_may_skip_the_unit_tests():
+    """Issue #51: a staging or production workflow copied from the dev one must run them."""
+    folder = Path(settings.BASE_DIR) / ".github" / "workflows"
+    skipping = {
+        path.name
+        for path in folder.glob("*.y*ml")
+        if re.search(
+            r"^[ \t]*skip-unit-tests:[ \t]*(?!false\b)\S", path.read_text("utf-8"), re.MULTILINE
+        )
+    }
+    assert skipping <= {"deploy-dev-server.yml"}
