@@ -20,6 +20,7 @@ from pap.ingest.constants import MAX_LISTED_PROBLEMS
 from pap.ingest.importer import Importer
 from pap.ingest.ledger import Ledger
 from pap.ingest.photos import PhotoFile, read_photos
+from pap.ingest.projector import close_rows, open_rows
 from pap.ingest.workbooks import read_workbook
 
 
@@ -83,13 +84,15 @@ class Command(BaseCommand):
 
         for batch in batches:
             with transaction.atomic(), connection.cursor() as cursor:
-                raw = connection.connection
+                ledger = Ledger(cursor, connection.connection)
+                open_rows(ledger)  # names from link-only sources can be matched while loading
                 report = Importer(
-                    Ledger(cursor, raw),
+                    ledger,
                     batch,
                     photos=photo_files,
                     media_dir=options["media_dir"],
                 ).run()
+                close_rows(ledger)
             self.stdout.write(self.style.SUCCESS(f"{batch.path.name}: loaded"))
             for key, value in sorted(report.stats.items()):
                 self.stdout.write(f"  {key}: {value}")

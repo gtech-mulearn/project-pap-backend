@@ -27,6 +27,7 @@ from pap.ingest.collection.importer import CollectionImporter
 from pap.ingest.collection.reader import Collection, read_collection
 from pap.ingest.ledger import Ledger
 from pap.ingest.photos import PhotoFile
+from pap.ingest.projector import close_rows, open_rows
 
 
 class OutOfScope(Exception):
@@ -115,6 +116,7 @@ def upload(
     try:
         with transaction.atomic(using=using), connection.cursor() as cursor:
             ledger = Ledger(cursor, connection.connection)
+            open_rows(ledger)  # names from link-only sources can be matched while loading
             # ---------------------------------------------- before: the database
             before = checks.snapshot(cursor, state)
             cursor.execute(
@@ -150,6 +152,7 @@ def upload(
             result.checked_only = check
             if result.failed or check:
                 raise _Rollback
+            close_rows(ledger)
     except _Rollback:
         pass
     return result
@@ -171,6 +174,7 @@ def _second_pass(
     try:
         with transaction.atomic(using=using), connection.cursor() as cursor:
             ledger = Ledger(cursor, connection.connection)
+            ledger.full_rows = True  # as the first pass left them (upload)
             before = checks.counts(cursor, state)
             CollectionImporter(
                 ledger, pristine, photo_files=photo_files, media_dir=media_dir, audit=False

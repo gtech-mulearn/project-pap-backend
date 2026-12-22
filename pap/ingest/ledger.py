@@ -182,6 +182,9 @@ class Ledger:
         # When a list, every claim a write appends or finds unchanged is added to it (the
         # collection importer collects a row's claims to verify them).
         self.claims_seen: list[UUID] | None = None
+        # True while a load runs: rows are built from every claim, so the loader can match
+        # names that only a link-only source gives (projector.open_rows and close_rows).
+        self.full_rows = False
 
     # ------------------------------------------------------------ helpers
 
@@ -331,12 +334,15 @@ class Ledger:
         # A source recorded earlier keeps its first record, but the stricter licence flag
         # always wins (rule 10): once any definition says link-only, the source is link-only
         # and every new claim cited to it is unpublishable. A flag is never loosened here.
+        # One exception: a source the owner cleared (manage.py clear_sources) stays cleared
+        # when a sheet that still says link-only is loaded again.
         stored = self.fetch_required(
             "SELECT publishable FROM source_record WHERE id = %s AND state_code = %s",
             (entity_id, state_code),
         )
         tightened = None
-        if stored[0] and not definition.publishable:
+        made_link_only = False
+        if stored[0] and not definition.publishable and not self.is_cleared(entity_id, state_code):
             self.cursor.execute(
                 "UPDATE source_record SET publishable = false WHERE id = %s AND state_code = %s",
                 (entity_id, state_code),
@@ -347,6 +353,7 @@ class Ledger:
             )
             tightened = int(cited[0])
             self._count("sources made link-only")
+            made_link_only = True
             stored = (False,)
         hash12 = link_key.hex()[:12]
         self.upsert_current(
@@ -383,6 +390,10 @@ class Ledger:
             from pap.ingest.projector import Projector  # the projector imports the ledger
 
             Projector(self).rebuild(entity_id)
+        if made_link_only:
+            from pap.ingest.projector import Projector
+
+            Projector(self).rebuild_citing(entity_id)  # its values leave the public rows
         return SourceRow(
             entity_id,
             state_code,
@@ -391,6 +402,16 @@ class Ledger:
             bool(stored[0]),
             tightened,
         )
+
+    def is_cleared(self, source_id: UUID, state_code: str) -> bool:
+        """Whether the latest decision on record (the source's own `publishable` claim) says
+        its facts may be shown."""
+        found = self.fetchone(
+            "SELECT value = 'true'::jsonb FROM claim WHERE state_code = %s AND entity_id = %s "
+            "AND field_key = 'publishable' ORDER BY valid_from DESC, chain_seq DESC LIMIT 1",
+            (state_code, source_id),
+        )
+        return bool(found and found[0])
 
     def photo_source(
         self, photo: Any, title: str, state_code: str, acquired_via: str = "collector_file"

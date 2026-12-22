@@ -683,6 +683,7 @@ class Editor:
                 "UPDATE source_record SET publishable = false WHERE id = %s AND state_code = %s",
                 (record.entity_id, record.state),
             )
+            self.projector.rebuild_citing(record.entity_id)
 
     def check_document(self, kind: r.Kind, keys: set[str], source: SourceRow) -> None:
         """Some facts stand only on one kind of document: what a candidate declared (assets,

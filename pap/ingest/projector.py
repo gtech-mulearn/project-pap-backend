@@ -6,6 +6,12 @@ rebuilds the row through here, so the page shows exactly what the claims say: th
 for a field is the one with the latest valid_from, then the latest in ledger order (the same
 order as pap/api/common/facts.py).
 
+The public API reads these rows as they are, so a value reaches a row only when it may be
+published: its claim and its source record are both publishable (rule 10, public_claims). When
+the claim shown cites a link-only source, the row shows the latest claim that may be published,
+or nothing. The ledger keeps every claim and staff still see them all. The loaders look names up
+in these rows, so a load works on full rows inside its transaction (open_rows, close_rows).
+
 A withdrawn record (its `withdrawn` claim says true) has no projection row: the row is a copy,
 and the ledger keeps every claim. Restoring the record rebuilds the row.
 
@@ -18,7 +24,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any
 from uuid import UUID
@@ -55,15 +61,21 @@ class Shown:
         return {"claim": str(self.claim_id), "source": self.hash12}
 
 
-def shown_claims(ledger: Ledger, entity_id: UUID, state_code: str) -> dict[str, Shown]:
-    """The claim shown for every field of one record."""
+def shown_claims(
+    ledger: Ledger, entity_id: UUID, state_code: str, only_publishable: bool = False
+) -> dict[str, Shown]:
+    """The claim shown for every field of one record, whether or not it may be published
+    (what staff see); with only_publishable, the latest claim that may be."""
     ledger.cursor.execute(
         "SELECT DISTINCT ON (c.field_key) c.id, c.field_key, c.value, c.valid_from, "
-        "c.chain_seq, c.source_record_id, s.hash12, c.source_kind_code, c.publishable "
+        "c.chain_seq, c.source_record_id, s.hash12, c.source_kind_code, "
+        "c.publishable AND coalesce(r.publishable, false) "
         "FROM claim c LEFT JOIN source_current s ON s.entity_id = c.source_record_id "
+        "LEFT JOIN source_record r ON r.id = c.source_record_id "
         "WHERE c.state_code = %s AND c.entity_id = %s "
+        "AND (NOT %s OR (c.publishable AND coalesce(r.publishable, false))) "
         "ORDER BY c.field_key, c.valid_from DESC, c.chain_seq DESC",
-        (state_code, entity_id),
+        (state_code, entity_id, only_publishable),
     )
     out: dict[str, Shown] = {}
     for row in ledger.cursor.fetchall():
@@ -80,6 +92,61 @@ def shown_claims(ledger: Ledger, entity_id: UUID, state_code: str) -> dict[str, 
             bool(row[8]),
         )
     return out
+
+
+def public_claims(
+    ledger: Ledger, entity_id: UUID, state_code: str, shown: dict[str, Shown] | None = None
+) -> dict[str, Shown]:
+    """The claims a public row may show. A field whose claim shown cites a link-only source
+    falls back to its latest publishable claim (as published_facts does). With none, the field
+    stays in the answer with no value: a missing field would make a builder keep the value the
+    row has, which is the hidden one. A cleared value (null) says nothing, so it always holds."""
+    if shown is None:
+        shown = shown_claims(ledger, entity_id, state_code)
+    if all(s.publishable or s.value is None for s in shown.values()):
+        return shown
+    allowed = shown_claims(ledger, entity_id, state_code, only_publishable=True)
+    return {
+        key: s if s.publishable or s.value is None else allowed.get(key) or replace(s, value=None)
+        for key, s in shown.items()
+    }
+
+
+def open_rows(ledger: Ledger) -> None:
+    """Rebuild in full every row that hides a link-only value, and build full rows from now
+    on. For a load, which finds seats, parties and people by the names in these rows: with a
+    name hidden it would skip a row, or add a person twice. Call close_rows before the
+    transaction commits; until then no other connection sees the full rows."""
+    ledger.act_as("importer")
+    ledger.full_rows = True
+    _rebuild_hidden(ledger)
+
+
+def close_rows(ledger: Ledger) -> None:
+    """Hide the link-only values again (the end of open_rows)."""
+    ledger.full_rows = False
+    _rebuild_hidden(ledger)
+
+
+def _rebuild_hidden(ledger: Ledger) -> None:
+    """Rebuild every record whose claim shown for some field may not be published, and the
+    person or place that shows it."""
+    ledger.cursor.execute(
+        "WITH shown AS ("
+        " SELECT DISTINCT ON (state_code, entity_id, field_key) entity_id, value, publishable,"
+        " source_record_id FROM claim"
+        " ORDER BY state_code, entity_id, field_key, valid_from DESC, chain_seq DESC"
+        "), hidden AS ("
+        " SELECT DISTINCT s.entity_id FROM shown s"
+        " JOIN source_record r ON r.id = s.source_record_id"
+        " WHERE NOT (s.publishable AND r.publishable) AND s.value <> 'null'::jsonb"
+        ") SELECT entity_id FROM hidden "
+        "UNION SELECT l.person_id FROM person_link l JOIN hidden h ON h.entity_id = l.id "
+        "UNION SELECT b.place_id FROM boundary b JOIN hidden h ON h.entity_id = b.id"
+    )
+    projector = Projector(ledger)
+    for row in ledger.cursor.fetchall():
+        projector.rebuild(UUID(str(row[0])))
 
 
 def is_withdrawn(claims: dict[str, Shown]) -> bool:
@@ -145,10 +212,38 @@ class Projector:
             # A merged person has no page of their own: their ID redirects to the person kept.
             self.remove(target.table, entity_id, state)
             return
+        # A source's own row is not a published fact: /records hides a link-only source, and
+        # staff need its title.
+        if kind != "source_record" and not self.ledger.full_rows:
+            known = bool(claims)
+            claims = public_claims(self.ledger, entity_id, state, claims)
+            if known and not target.kept and not any(s.publishable for s in claims.values()):
+                # Only link-only sources know this record (a promise, a fund statement). Its
+                # row is made of claims alone, so it comes back when a source is cleared. A
+                # row with unclaimed columns stays, with its claimed values empty.
+                self.remove(target.table, entity_id, state)
+                return
         kept = self.current_kept(target, entity_id, state)
         if kept is None:
             kept = self.saved_kept(target, entity_id, state)
         target.build(self, entity_id, public_id, state, claims, kept)
+
+    def rebuild_citing(self, source_id: UUID) -> int:
+        """Rebuild every record with a claim that cites this source, and the people and places
+        whose row shows a link or boundary that cites it. Run when the source's publishable
+        flag changes. Returns how many records were looked at."""
+        self.ledger.cursor.execute(
+            "SELECT entity_id FROM claim WHERE source_record_id = %s "
+            "UNION SELECT l.person_id FROM person_link l JOIN claim c ON c.entity_id = l.id "
+            "WHERE c.source_record_id = %s "
+            "UNION SELECT b.place_id FROM boundary b JOIN claim c ON c.entity_id = b.id "
+            "WHERE c.source_record_id = %s",
+            (source_id, source_id, source_id),
+        )
+        found = [UUID(str(row[0])) for row in self.ledger.cursor.fetchall()]
+        for entity_id in found:
+            self.rebuild(entity_id)
+        return len(found)
 
     def merged_into(self, person_id: UUID) -> UUID | None:
         """The person a merged person now redirects to (person_redirect, from merge_log)."""
@@ -249,6 +344,8 @@ class Projector:
         links = []
         for link_id, link_state in self.ledger.cursor.fetchall():
             link = shown_claims(self.ledger, UUID(str(link_id)), link_state)
+            if not self.ledger.full_rows:
+                link = public_claims(self.ledger, UUID(str(link_id)), link_state, link)
             url = value(link, "url")
             if url and not is_withdrawn(link):
                 kind = value(link, "link_kind_code")
@@ -636,7 +733,7 @@ class Projector:
             "SELECT candidacy_id FROM affidavit WHERE id = %s", (entity_id,)
         )[0]
         source_id = kept.get("source_record_id")
-        if source_id is None and "filed_on" in claims:
+        if source_id is None and "filed_on" in claims and claims["filed_on"].publishable:
             source_id = claims["filed_on"].source_id
         occupation, occupation_refs = text_map(claims, "occupation")
         columns = (
