@@ -20,6 +20,7 @@ from typing import Any
 from uuid import UUID
 
 from django.db.backends.utils import CursorWrapper
+from django.utils import timezone
 from psycopg import sql
 
 from pap.ingest import ids
@@ -604,7 +605,11 @@ class Ledger:
 
         It supersedes the claim shown until now, unless that one has a later valid_from: then
         the new claim only adds history, and the value shown stays. The reason is kept when the
-        claim supersedes another, or always when asked."""
+        claim supersedes another, or always when asked.
+
+        A claim is never dated after today: a page shows the latest-dated value, so a date in
+        the future (a typing slip in a sheet) would hide every value recorded until that day."""
+        valid_from = min(valid_from, timezone.localdate())
         chain_seq = 1 if latest is None else latest[1] + 1
         prev_hash = None if latest is None else latest[2]
         replaced = self.fetchone(
