@@ -38,7 +38,8 @@ ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
 
 # Interim statement that the data was checked offline (see pap/api/common/facts.py). Empty
 # means every value without a platform confirmation shows the "?". Never set it in production
-# unless the project lead has put the same statement in writing.
+# unless the project lead has put the same statement in writing. The dev server sets it on
+# purpose while it is in the test phase (owner decision, 22 Dec 2026).
 INTERIM_VERIFIED_NOTE = env("PAP_INTERIM_VERIFIED_NOTE", "")
 # Public site that serves the portrait files (person_current.photo_file is the file name).
 # Empty means no portrait links are returned.
@@ -64,6 +65,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "pap.api.middleware.public_cors",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -99,9 +101,10 @@ if env("PAP_PROCESS", "web") != "celery":
 def with_importer(databases: dict[str, Any]) -> dict[str, Any]:
     """Add the write-capable `importer` alias when its login is set.
 
-    The public API runs as the read-only login and must hold no write credentials (trust
-    zones, doc 2): set POSTGRES_IMPORTER_USER only on the staff process that serves
-    /staff/v1/, never on the public API process."""
+    The public and staff APIs run in one process (owner decision, 22 Dec 2026). Public code
+    reads through the read-only `default` alias; only /staff/v1/ uses this one, and every
+    address there needs a signed-in staff member with the right role (both are tested in
+    pap/staff/tests/test_permissions.py)."""
     user = env("POSTGRES_IMPORTER_USER", "")
     if databases and user:
         default = databases["default"]

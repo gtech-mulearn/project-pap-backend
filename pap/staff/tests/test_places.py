@@ -371,3 +371,30 @@ def test_find_places(client: Client, loaded: None) -> None:
     assert found("ward", "test ward") == [WARD3]
     assert found("ward", "ward:3") == [WARD3]
     assert found("district", "testdistrict") == [DISTRICT]
+
+
+@override_settings(**ON)
+def test_an_editor_gives_the_state_name_a_source(client: Client, loaded: None) -> None:
+    """Issue #62: the loader writes the state's name without a claim; a sourced name replaces
+    it, and a state is never added or withdrawn."""
+    state = "ocd-division/country:in/state:kl"
+    with connection.cursor() as cursor:
+        ledger = Ledger(cursor, connection.connection)
+        ledger.act_as("importer")
+        row = ledger.fetch_required("SELECT id FROM entity WHERE public_id = %s", (state,))
+        ledger.upsert_current(
+            "place_current",
+            row[0],
+            state,
+            "kl",
+            {"place_type_code": "state", "name": {"en": "Kerala"}, "slug": "kerala"},
+            {},
+        )
+    names = {"name.en": "Kerala", "name.ml": "കേരളം"}
+    saved = edit(client, state, names, source=SOURCE)
+    assert saved.status_code == 200, saved.content
+    name = client.get(f"/api/v1/places/{state}").json()["data"]["name"]
+    assert name["value"] == {"en": "Kerala", "ml": "കേരളം"}
+    assert name["claim_id"] and name["source"]
+    held = withdraw(client, state)
+    assert held.status_code == 409 and held.json()["error"]["code"] == "has_children"

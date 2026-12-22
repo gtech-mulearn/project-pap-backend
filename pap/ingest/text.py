@@ -129,8 +129,18 @@ def as_date(value: Any) -> tuple[date | None, str | None]:
     return None, f"expected a date (DD-MM-YYYY), got {value!r}"
 
 
+def tidy_name(value: str) -> str:
+    """A name with even spacing: "Mary ( Siji )" -> "Mary (Siji)", "N . Ravi" -> "N. Ravi".
+
+    Only spaces change, never a letter."""
+    value = re.sub(r"\s+", " ", value)
+    value = re.sub(r"\(\s+", "(", value)
+    return re.sub(r"\s+([).,])", r"\1", value).strip()
+
+
 def person_name(value: str) -> str:
     """Name as written, without a leading courtesy title (Shri, Smt., Adv., Dr., Prof.)."""
+    value = tidy_name(value)
     previous = None
     while previous != value:
         previous = value

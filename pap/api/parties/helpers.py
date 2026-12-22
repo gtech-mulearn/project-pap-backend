@@ -7,6 +7,7 @@ from uuid import UUID
 
 from django.db.models import F, QuerySet
 from django.db.models.fields.json import KeyTextTransform
+from django.utils import timezone
 
 from pap.api.common.filters import PeopleFilters, filter_terms
 from pap.api.common.fronts import Membership, members_of, memberships
@@ -15,6 +16,7 @@ from pap.api.parties.constants import PARTY_HOLDER_LEVELS
 from pap.api.people.helpers import roles_of
 from pap.api.people.holdings import (
     Holding,
+    PartyKey,
     current_holding_rows,
     holding_rows,
     holdings,
@@ -44,18 +46,26 @@ def lok_sabha_seats() -> list[PlaceCurrent]:
     return list(PlaceCurrent.objects.filter(seat_type_code="pc").order_by("eci_number"))
 
 
-def seat_counts(scope: PlaceCurrent | None) -> dict[str | None, dict[str, int]]:
-    """Seats per party public ID (None = independent) and level inside one place; without a
-    place, summed over every Lok Sabha seat. A seat is counted once per office term."""
+def seat_counts(scope: PlaceCurrent | None) -> dict[PartyKey, dict[str, int]]:
+    """Seats per party or front (entity ID) and level inside one place; without a place,
+    summed over every Lok Sabha seat. A seat is counted once per office term. A front counts
+    the parties in it today, as its own page does. INDEPENDENT and NOT_ON_RECORD hold the
+    seats with no party to show."""
     scopes = [scope] if scope else lok_sabha_seats()
-    party_of = {p.entity_id: p.public_id for p in PartyCurrent.objects.all()}
-    by_party: dict[str | None, dict[str, int]] = {}
+    by_party: dict[PartyKey, Counter[str]] = {}
     for item in scopes:
-        counts: Counter[tuple[str, UUID | None]] = representation_by_party(descendant_ids(item))
-        for (level, party_id), seats in counts.items():
-            levels = by_party.setdefault(party_of.get(party_id) if party_id else None, {})
-            levels[level] = levels.get(level, 0) + seats
-    return by_party
+        for (level, key), seats in representation_by_party(descendant_ids(item)).items():
+            by_party.setdefault(key, Counter())[level] += seats
+    today = timezone.localdate()
+    members: dict[UUID, set[UUID]] = {}
+    for m in memberships():
+        if m.holds_on(today):
+            members.setdefault(m.front_id, set()).add(m.party_id)
+    fronts = {
+        front_id: sum((by_party[p] for p in parties if p in by_party), Counter())
+        for front_id, parties in members.items()
+    }
+    return {key: dict(levels) for key, levels in (by_party | fronts).items()}
 
 
 def kind_of(party: PartyCurrent) -> str:

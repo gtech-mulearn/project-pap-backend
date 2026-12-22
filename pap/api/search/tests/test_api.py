@@ -8,6 +8,8 @@ import pytest
 from django.test import Client
 
 from pap.api.works.tests.seed import Seed
+from pap.db.models import PromiseCurrent
+from pap.util import names
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
 
@@ -85,3 +87,38 @@ def test_bad_parameters(client: Client, seed: Seed) -> None:
     assert call(client, q="road", limit=101).status_code == 400
     assert call(client, q="road", lang="fr").status_code == 400
     assert call(client, q="road").status_code == 200
+
+
+ATOMIC = "\u0d28\u0d3f\u0d7c\u0d2e\u0d4d\u0d2e\u0d32"  # Nirmala, as a phone types it
+JOINED = "\u0d28\u0d3f\u0d30\u0d4d\u200d\u0d2e\u0d4d\u0d2e\u0d32"  # the older spelling
+
+
+def _person(seed: Seed, slug: str, name: dict[str, str]) -> str:
+    person = seed.entity(f"pap-person:test-{slug}", "person")
+    seed.current(
+        "person_current",
+        person,
+        {"name": name, "slug": slug, "search_key": names.search_key(name["en"])},
+    )
+    return person.public_id
+
+
+def test_both_chillu_spellings_find_the_same_people(client: Client, seed: Seed) -> None:
+    old = _person(seed, "old", {"en": "P K Nirmala", "ml": f"\u0d2a\u0d3f {JOINED}"})
+    new = _person(seed, "new", {"en": "Nirmala Teacher", "ml": f"{ATOMIC} \u0d1f\u0d40"})
+    answers = [[r["id"] for r in found(client, q=q, type="person")] for q in (ATOMIC, JOINED)]
+    assert answers[0] == answers[1] and set(answers[0]) == {old, new}
+
+
+def test_promise_text_matches_from_the_start_of_a_word(client: Client, seed: Seed) -> None:
+    promise = seed.promise(seed.manifesto(), 1)
+    text = {"en": "We will prohibit discrimination in every workplace of the State"}
+    PromiseCurrent.objects.filter(entity_id=promise.id).update(promise_text=text)
+    assert found(client, q="hibi") == []
+    assert [r["id"] for r in found(client, q="discrim")] == [promise.public_id]
+    assert [r["id"] for r in found(client, q="We will")] == [promise.public_id]
+
+
+def test_typed_symbols_are_plain_text(client: Client, seed: Seed) -> None:
+    for q in ("((", ".*", "a|b", "[x", "50%", "\\\\"):
+        assert call(client, q=q).status_code == 200, q

@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from pap.api.search.constants import MIN_KEY_SIMILARITY, MIN_SIMILARITY
+from pap.ingest.ledger import IS_SHOWN
 from pap.shared.constants import WITHDRAWN
 from pap.staff import registry as r
 from pap.staff.edits import Editor, bad
@@ -18,10 +19,6 @@ from pap.util import names
 MIN_LENGTH = 2
 MAX_RESULTS = 50
 _HASH12 = re.compile(r"[0-9a-f]{12}")
-_LATEST = (
-    "NOT EXISTS (SELECT 1 FROM claim n WHERE n.state_code = c.state_code "
-    "AND n.supersedes_claim_id = c.id)"
-)
 
 # Fields whose words are searched: names, titles and other short text of every kind.
 TEXT_FIELDS = sorted(
@@ -65,7 +62,7 @@ def search(editor: Editor, params: Any) -> dict[str, Any]:
         "greatest(similarity(c.value #>> '{}', %s), "
         "CASE WHEN (c.value #>> '{}') ILIKE %s THEN 1.0 ELSE 0 END) AS score "
         "FROM claim c JOIN entity e ON e.id = c.entity_id "
-        "WHERE c.field_key = ANY(%s) AND " + _LATEST + " "
+        "WHERE c.field_key = ANY(%s) AND " + IS_SHOWN + " "
         "AND (%s::text IS NULL OR e.entity_type_code = %s) "
         "AND ((c.value #>> '{}') ILIKE %s OR similarity(c.value #>> '{}', %s) > %s) "
         "ORDER BY score DESC LIMIT 500",
@@ -80,7 +77,7 @@ def search(editor: Editor, params: Any) -> dict[str, Any]:
         cursor.execute(
             "SELECT c.entity_id, c.value #>> '{}' FROM claim c JOIN entity e "  # noqa: S608 - constant SQL fragments only
             "ON e.id = c.entity_id WHERE e.entity_type_code = 'person' "
-            "AND c.field_key = 'name.en' AND " + _LATEST,
+            "AND c.field_key = 'name.en' AND " + IS_SHOWN,
         )
         people = [(eid, text) for eid, text in cursor.fetchall() if text]
         folded = [(eid, names.search_key(text)) for eid, text in people]

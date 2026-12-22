@@ -333,6 +333,7 @@ RULES: dict[str, Rule] = {
     "local_body": lambda v, ref, code: _first(v.get("name.en"), v.get("name.ml")),
     "ward": _ward,
     "district": lambda v, ref, code: _first(v.get("name.en"), v.get("name.ml")),
+    "state": lambda v, ref, code: _first(v.get("name.en"), v.get("name.ml")),
     "post": lambda v, ref, code: _join(
         " · ",
         humanise(str(v["post_key"]).replace("-", "_")) if v.get("post_key") else code("role_code"),

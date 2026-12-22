@@ -6,7 +6,6 @@ facts, so nothing here is stored or typed (rule 5).
 
 from __future__ import annotations
 
-from collections import Counter
 from typing import Any
 from uuid import UUID
 
@@ -16,11 +15,19 @@ from pap.api.common.constants import (
     LEVEL_BY_ROLE,
     STRIP_LEVELS,
 )
-from pap.api.people.holdings import current_holding_rows, representation_by_party
+from pap.api.funds.helpers import funds_coverage, has_fund_positions
+from pap.api.people.holdings import (
+    NOT_ON_RECORD,
+    PartyKey,
+    current_holding_rows,
+    no_party,
+    representation_by_party,
+)
 from pap.api.places.helpers import descendant_ids, get_place
 from pap.api.promises.helpers import promises_by_topic_status
 from pap.api.works.helpers import works_by_status
 from pap.db.models import PartyCurrent, PlaceCurrent
+from pap.shared.constants import INDEPENDENT
 
 
 def people_in_office(place_ids: set[UUID]) -> int:
@@ -34,29 +41,29 @@ def people_in_office(place_ids: set[UUID]) -> int:
 
 
 def representation(place_ids: set[UUID]) -> dict[str, list[dict[str, Any]]]:
-    """Seats per party at each level, parties alphabetical by short name, independents last."""
+    """Seats per party at each level, parties alphabetical by short name, then independents,
+    then members whose party is not on record."""
     counts = representation_by_party(place_ids)
     parties = {
         p.entity_id: p
-        for p in PartyCurrent.objects.filter(entity_id__in={pid for _, pid in counts if pid})
+        for p in PartyCurrent.objects.filter(
+            entity_id__in={key for _, key in counts if isinstance(key, UUID)}
+        )
     }
-    # A party with no published row is shown as independent, as the old view did.
-    merged: Counter[tuple[str, UUID | None]] = Counter()
-    for (level, party_id), seats in counts.items():
-        merged[(level, party_id if party_id in parties else None)] += seats
+    last = {INDEPENDENT: 1, NOT_ON_RECORD: 2}
 
-    def en(party_id: UUID | None) -> str:
-        short = parties[party_id].short_name if party_id else None
-        return str(short.get("en", "")) if isinstance(short, dict) else ""
+    def order(item: tuple[tuple[str, PartyKey], int]) -> tuple[int, str, str]:
+        (level, key), _ = item
+        short = parties[key].short_name if isinstance(key, UUID) else None
+        name = str(short.get("en", "")) if isinstance(short, dict) else ""
+        return (0 if isinstance(key, UUID) else last[key], name, level)
 
     levels: dict[str, list[dict[str, Any]]] = {level: [] for level in STRIP_LEVELS}
-    for (level, party_id), seats in sorted(
-        merged.items(), key=lambda item: (item[0][1] is None, en(item[0][1]), item[0][0])
-    ):
+    for (level, key), seats in sorted(counts.items(), key=order):
         party = (
-            {"id": parties[party_id].public_id, "short_name": parties[party_id].short_name}
-            if party_id
-            else {"id": None, "independent": True}
+            {"id": parties[key].public_id, "short_name": parties[key].short_name}
+            if isinstance(key, UUID)
+            else no_party(key == INDEPENDENT)
         )
         levels[level].append({"party": party, "seat_count": seats})
     return levels
@@ -76,6 +83,6 @@ def overview(place_id: str) -> dict[str, Any]:
         "coverage": {
             "works": COVERAGE_AVAILABLE if works else COVERAGE_NOT_ADDED,
             "promises": COVERAGE_AVAILABLE if promises else COVERAGE_NOT_ADDED,
-            "funds": COVERAGE_NOT_ADDED,
+            "funds": funds_coverage(has_fund_positions(scope.entity_id)),
         },
     }

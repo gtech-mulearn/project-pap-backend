@@ -63,6 +63,7 @@ from pap.shared.constants import (
     SOURCE_KIND_COMMUNITY_DATA,
     SOURCE_KIND_OFFICIAL_DOCUMENT,
 )
+from pap.util.names import local_name_key
 
 Refs = dict[str, Any]
 
@@ -277,7 +278,8 @@ class Importer:
     # ------------------------------------------------------------ parties
 
     def party(self, label: str | None, cite: Cite, valid_from: date) -> tuple[UUID, str] | None:
-        if label is None:
+        """The party row a sheet label names; None for an independent or a blank cell."""
+        if label is None or label == INDEPENDENT:
             return None
         public_id = ids.party(text.code(label))
         entity_id = self.ledger.entity(public_id, "party", "in")
@@ -450,6 +452,7 @@ class Importer:
         winners: dict[tuple[str, int], tuple[UUID, str, Candidate]] = {}
         names_seen: dict[str, list[str]] = defaultdict(list)
         people_by_name: dict[str, set[UUID]] = defaultdict(set)
+        people_by_local_name: dict[str, dict[UUID, str]] = defaultdict(dict)
         by_contest: dict[tuple[str, int], list[Candidate]] = defaultdict(list)
         for c in batch.candidates:
             by_contest[(c.election_key, c.seat_number)].append(c)
@@ -488,6 +491,8 @@ class Importer:
                     continue
                 person_id, person_public = self.candidate_person(election, c, contest_public)
                 people_by_name[text.normalise_key(text.person_name(c.name))].add(person_id)
+                if c.name_ml:
+                    people_by_local_name[local_name_key(c.name_ml)][person_id] = c.name
                 names_seen[text.normalise_key(text.person_name(c.name))].append(
                     f"{election.name_en}, {election.seat_type.upper()} {number}"
                 )
@@ -521,7 +526,7 @@ class Importer:
                     STATE,
                     {
                         "name_on_ballot": c.name,
-                        "party_id": party[1] if party else INDEPENDENT,
+                        "party_id": party[1] if party else c.party,
                         "symbol.en": c.symbol,
                         "age_at_election": c.age,
                         "category": text.code(c.category) if c.category else None,
@@ -563,6 +568,12 @@ class Importer:
         for name, places in sorted(names_seen.items()):
             if len(people_by_name[name]) > 1:  # same name, still more than one person
                 self.report.possible_same_person.append(f"{name}: {'; '.join(places)}")
+        for spellings in people_by_local_name.values():
+            # One Malayalam name under different English spellings ("P Rajeev", "P Rajeeve").
+            if len({text.normalise_key(text.person_name(n)) for n in spellings.values()}) > 1:
+                self.report.possible_same_person.append(
+                    f"same Malayalam name: {'; '.join(sorted(spellings.values()))}"
+                )
 
     def _office_from_election(
         self,
@@ -605,7 +616,7 @@ class Importer:
             STATE,
             {
                 "person_id": person_public,
-                "party_id": party[1] if party else INDEPENDENT,
+                "party_id": party[1] if party else c.party,
                 "start_kind_code": "by_election" if election.bye_seat else "elected",
             },
             election.result_on,
@@ -621,13 +632,17 @@ class Importer:
             "legislature_term_id": self.legislature(election),
         }
         if member is not None:
+            # "Chief Minister (Finance, ...)" describes the government office, not the seat: it
+            # goes on that office's own term (_government_office).
+            in_government = text.government_role(member.portfolio) is not None
+            portfolio = None if in_government else member.portfolio
             # The official roster (niyamasabha.org / sansad.in) names the sitting member.
             refs |= self._claims(
                 term_id,
                 STATE,
                 {
                     "start_on": member.term_start.isoformat() if member.term_start else None,
-                    "portfolio.en": member.portfolio,
+                    "portfolio.en": portfolio,
                 },
                 member.term_start or election.result_on,
                 member.roster_cite,
@@ -646,7 +661,7 @@ class Importer:
             self.person_projection(person_id, person_public)
             self.sitting_people[person_id] = (member.name, person_public)
             columns["start_on"] = member.term_start
-            columns["portfolio"] = {"en": member.portfolio} if member.portfolio else None
+            columns["portfolio"] = {"en": portfolio} if portfolio else None
             self._government_office(election, person_id, party, member)
         self.ledger.upsert_current(
             "office_term_current",
@@ -675,6 +690,8 @@ class Importer:
             {"place_type_code": "state", "name": {"en": "Kerala"}, "slug": "kerala"},
             {},
         )
+        # A sourced name (staff API, kind "state") replaces the plain label above.
+        Projector(self.ledger).rebuild(entity_id)
         return entity_id, public_id
 
     def _government_office(
@@ -906,6 +923,7 @@ class Importer:
                 person_id,
                 person_public,
                 party,
+                m.party,
                 councils[m.body.name_en],
                 m.cite,
                 ward_id,
@@ -920,6 +938,7 @@ class Importer:
                     person_id,
                     person_public,
                     party,
+                    m.party,
                     councils[m.body.name_en],
                     m.cite,
                     ward_id,
@@ -934,6 +953,7 @@ class Importer:
         person_id: UUID,
         person_public: str,
         party: tuple[UUID, str] | None,
+        label: str | None,
         council_id: UUID,
         cite: Cite,
         scope: UUID,
@@ -967,7 +987,7 @@ class Importer:
             STATE,
             {
                 "person_id": person_public,
-                "party_id": party[1] if party else INDEPENDENT,
+                "party_id": party[1] if party else label,
                 "start_kind_code": "elected",
                 **extra,
             },

@@ -35,6 +35,43 @@ _DIGRAPHS = (
 _LETTERS = str.maketrans({"w": "v", "z": "s", "d": "t", "g": "k", "b": "p"})
 
 
+# Malayalam chillu letters have two spellings: one modern letter (what phones type), or the
+# older consonant + virama + joiner. Search compares the modern form.
+_JOINER, _NON_JOINER = "\u200d", "\u200c"
+MALAYALAM_FOLDS = (
+    *(
+        (f"{base}\u0d4d{_JOINER}", chillu)
+        for base, chillu in (
+            ("\u0d23", "\u0d7a"),  # nn
+            ("\u0d28", "\u0d7b"),  # n
+            ("\u0d30", "\u0d7c"),  # rr
+            ("\u0d32", "\u0d7d"),  # l
+            ("\u0d33", "\u0d7e"),  # ll
+            ("\u0d15", "\u0d7f"),  # k
+        )
+    ),
+    (_JOINER, ""),
+    (_NON_JOINER, ""),
+    ("\u0d7b\u0d31", "\u0d28\u0d4d\u0d31"),  # chillu n + rra is the "nta" sound of n + rra
+)
+
+
+def fold_malayalam(value: str) -> str:
+    """The text with every Malayalam letter in one spelling, for comparing (never for display)."""
+    value = unicodedata.normalize("NFC", value)
+    for old, new in MALAYALAM_FOLDS:
+        value = value.replace(old, new)
+    return value
+
+
+_NAME_GAPS = re.compile(r"[\s.,()'\"-]+")
+
+
+def local_name_key(value: str | None) -> str:
+    """A Malayalam name for comparing: one spelling per letter, no spaces, dots or brackets."""
+    return _NAME_GAPS.sub("", fold_malayalam(value or ""))
+
+
 def _ascii_words(value: str) -> list[str]:
     folded = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode().lower()
     folded = _HONORIFIC.sub("", folded.strip())

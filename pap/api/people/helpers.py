@@ -22,6 +22,7 @@ from pap.api.common.filters import PeopleFilters, filter_terms
 from pap.api.common.merged import kept_id, merged_ids
 from pap.api.elections.helpers import CandidateRow, ContestRow, contest_results, contest_rows
 from pap.api.people.holdings import (
+    DECLARED_INDEPENDENT,
     Holding,
     current_holding_rows,
     holding_rows,
@@ -122,7 +123,7 @@ def directory_rows(
     if level:
         rows = rows.filter(post__post__role_code__in=roles_of((level,)))
     if party == INDEPENDENT:
-        rows = rows.filter(party__party_current__isnull=True)
+        rows = rows.filter(DECLARED_INDEPENDENT)
     elif party:
         rows = rows.filter(party__party_current__public_id=party)
     if places:

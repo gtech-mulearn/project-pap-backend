@@ -34,7 +34,7 @@ def test_empty_state(client: Client, seed: Seed) -> None:
     body = get(client, "works")
     assert body["data"] == []
     assert body["meta"]["total"] == 0
-    assert body["meta"]["totals"] == {"sanctioned_paise": None}
+    assert body["meta"]["totals"] == {"sanctioned_paise": None, "works_left_out": 0}
 
 
 def test_a_work_without_events_says_no_official_record_yet(client: Client, seed: Seed) -> None:
@@ -100,7 +100,7 @@ def test_list_totals_cover_every_match_not_just_the_page(client: Client, seed: S
     body = get(client, "works", limit=2)
     assert len(body["data"]) == 2
     assert body["meta"]["total"] == 3
-    assert body["meta"]["totals"] == {"sanctioned_paise": 600}
+    assert body["meta"]["totals"] == {"sanctioned_paise": 600, "works_left_out": 0}
     assert body["meta"]["limit"] == 2
     assert "next" in body["links"]
     titles = [w["title"]["value"]["en"] for w in get(client, "works")["data"]]
@@ -174,7 +174,12 @@ def test_place_summary_counts_works(client: Client, seed: Seed) -> None:
     assert summary["money"]["sanctioned_paise"] == 700
     empty = get(client, f"places/{seed.places['other_ac'].public_id}")["data"]["summary"]
     assert empty["work_count"] == 0
-    assert empty["money"] == {"sanctioned_paise": None, "released_paise": None, "spent_paise": None}
+    assert empty["money"] == {
+        "sanctioned_paise": None,
+        "released_paise": None,
+        "spent_paise": None,
+        "works_left_out": 0,
+    }
 
 
 def test_a_source_that_is_not_publishable_never_appears(client: Client, seed: Seed) -> None:
@@ -219,3 +224,57 @@ def test_detail_answers_with_an_etag_and_304(client: Client, seed: Seed) -> None
     etag = first["ETag"]
     again = client.get(f"/api/v1/works/{work.public_id}", HTTP_IF_NONE_MATCH=etag)
     assert again.status_code == 304
+
+
+def test_the_list_total_leaves_out_multi_seat_works(client: Client, seed: Seed) -> None:
+    local = seed.work("local")
+    statewide = seed.work("statewide", places=("ward1", "ward2"), multi_seat=True)
+    seed.work("statewide-no-money", places=("ward1",), multi_seat=True)
+    for work, amount in ((local, 100), (statewide, 5_000)):
+        seed.event(work, "a", "administrative_sanction", date(2025, 4, 1), amount)
+    for params in ({}, {"place": seed.places["ac"].public_id}):
+        meta = get(client, "works", **params)["meta"]
+        assert meta["total"] == 3  # still listed
+        assert meta["totals"] == {"sanctioned_paise": 100, "works_left_out": 1}
+
+
+def seat_money(client: Client, seed: Seed, seat: str) -> tuple[Any, Any]:
+    """The seat's money, which the works list and the place page must state alike."""
+    place = seed.places[seat].public_id
+    totals = get(client, "works", place=place)["meta"]["totals"]
+    money = get(client, f"places/{place}")["data"]["summary"]["money"]
+    assert money["sanctioned_paise"] == totals["sanctioned_paise"]
+    assert money["works_left_out"] == totals["works_left_out"]
+    return totals["sanctioned_paise"], totals["works_left_out"]
+
+
+def test_a_split_bodys_money_is_shared_between_its_seats(client: Client, seed: Seed) -> None:
+    seed.claims(seed.body_overlap, {"electors_in_part": 300})
+    seed.overlap("body", "other_ac", electors=100)
+    for slug, place in (("body-work", "body"), ("ward-work", "ward1")):
+        work = seed.work(slug, places=(place,))
+        seed.event(work, "a", "administrative_sanction", date(2025, 4, 1), 1_000)
+    assert seat_money(client, seed, "ac") == (1_500, 0)
+    assert seat_money(client, seed, "other_ac") == (500, 0)
+    # Whole again for the body itself and for the Lok Sabha seat that holds both parts.
+    assert seat_money(client, seed, "body") == (2_000, 0)
+    assert seat_money(client, seed, "pc") == (2_000, 0)
+
+
+def test_a_ward_with_its_own_seat_is_not_shared(client: Client, seed: Seed) -> None:
+    seed.overlap("body", "other_ac")  # the body is split, the electors are not on record
+    seed.overlap("ward1", "ac")
+    work = seed.work("ward-work", places=("ward1",))
+    seed.event(work, "a", "administrative_sanction", date(2025, 4, 1), 1_000)
+    assert seat_money(client, seed, "ac") == (1_000, 0)
+    assert seat_money(client, seed, "other_ac") == (None, 0)
+
+
+def test_an_unknown_share_is_left_out_and_said_so(client: Client, seed: Seed) -> None:
+    seed.claims(seed.body_overlap, {"electors_in_part": 300})
+    seed.overlap("body", "other_ac")  # electors of this part not on record
+    work = seed.work("body-work", places=("body",))
+    seed.event(work, "a", "administrative_sanction", date(2025, 4, 1), 1_000)
+    assert seat_money(client, seed, "ac") == (None, 1)
+    assert seat_money(client, seed, "other_ac") == (None, 1)
+    assert seat_money(client, seed, "pc") == (1_000, 0)

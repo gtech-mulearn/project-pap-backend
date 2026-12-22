@@ -24,7 +24,7 @@ from pap.api.common.constants import STRIP_LEVELS
 from pap.api.common.facts import live
 from pap.api.common.filters import parse_filters
 from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
-from pap.api.people.holdings import current_holding_rows, holding_rows, holdings
+from pap.api.people.holdings import current_holding_rows, holding_rows, holdings, no_party
 from pap.api.people.serializers import RepresentativeSerializer
 from pap.api.places import serializers as s
 from pap.api.places.browse import child_ids
@@ -173,7 +173,7 @@ def council_composition(body: PlaceCurrent) -> dict[str, Any]:
     party_of: dict[Any, Any] = {}
     for h in rows:
         if h.legislature_term_id == latest:
-            key = h.party.public_id if h.party else None
+            key = h.party.public_id if h.party else h.is_independent
             seats[key] += 1
             party_of[key] = h.party
     total = PlaceCurrent.objects.filter(
@@ -182,14 +182,18 @@ def council_composition(body: PlaceCurrent) -> dict[str, Any]:
     parties: list[dict[str, Any]] = [
         {
             "party": {"id": key, "short_name": party_of[key].short_name}
-            if key
-            else {"id": None, "independent": True},
+            if isinstance(key, str)
+            else no_party(bool(key)),
             "seat_count": count,
         }
         for key, count in seats.items()
     ]
     parties.sort(
-        key=lambda p: (p["party"]["id"] is None, (p["party"].get("short_name") or {}).get("en", ""))
+        key=lambda p: (
+            p["party"]["id"] is None,
+            p["party"].get("independent") is False,
+            (p["party"].get("short_name") or {}).get("en", ""),
+        )
     )
     return {
         "term": terms[latest].term_key,

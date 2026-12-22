@@ -16,7 +16,7 @@ def test_clean_officials_workbook_passes(tmp_path: Path) -> None:
     assert batch.errors == []
     assert len(batch.candidates) == 4  # 3 candidates + NOTA
     assert [c.won for c in batch.candidates if not c.is_nota] == [True, False, False]
-    assert batch.candidates[2].party is None  # IND is no party
+    assert batch.candidates[2].party == "independent"  # IND in the sheet
     assert batch.sitting[0].name == "Test Person One"  # courtesy title dropped
     assert batch.candidates[0].votes_cite.locator["pages"] == "10"
 
@@ -25,7 +25,7 @@ def test_clean_field_workbook_passes_and_skips_example(tmp_path: Path) -> None:
     batch = read_workbook(factories.write(tmp_path / "f.xlsx", factories.field_rows()))
     assert batch.errors == []
     assert [m.ward_number for m in batch.ward_members] == [1, 2]
-    assert batch.ward_members[1].party is None
+    assert batch.ward_members[1].party == "independent"
 
 
 def _officials_with(change: tuple[str, int, int, object]) -> dict[str, list[list[object]]]:

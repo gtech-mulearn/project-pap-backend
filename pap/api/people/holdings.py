@@ -29,8 +29,21 @@ from django.db.models.functions import Rank
 
 from pap.api.common.constants import LEVEL_BY_ROLE, STRIP_LEVEL_RANK, STRIP_LEVELS, level_of
 from pap.db.models import OfficeTermCurrent, PartyCurrent, PersonCurrent, PlaceCurrent
+from pap.shared.constants import INDEPENDENT
 
 COMMITTEE_ROLE = "standing_committee_"
+
+# How a seat with no party to show is counted. "Independent" is a statement about a person, so
+# it needs a source: the party claim says "independent". Anything else (no claim, a claim that
+# may not be shown, a party with no published row) is "party not on record".
+NOT_ON_RECORD = "party_not_on_record"
+DECLARED_INDEPENDENT = Q(party_id__isnull=True, fact_refs__party__claim__isnull=False)
+type PartyKey = UUID | str  # a party's entity ID, INDEPENDENT or NOT_ON_RECORD
+
+
+def no_party(independent: bool) -> dict[str, Any]:
+    """The party value of someone with no party to show: declared independent, or not on record."""
+    return {"id": None, "independent": independent}
 
 
 class Holding:
@@ -52,6 +65,9 @@ class Holding:
             row.party.party_current
             if row.party_id and hasattr(row.party, "party_current")
             else None
+        )
+        self.is_independent: bool = row.party_id is None and bool(
+            (self.fact_refs.get("party") or {}).get("claim")
         )
         lt = row.legislature_term
         self.term_key: str | None = lt.legislature_term.term_key if lt is not None else None
@@ -126,17 +142,28 @@ def holdings(rows: Iterable[OfficeTermCurrent]) -> list[Holding]:
     return [Holding(row) for row in rows]
 
 
-def representation_by_party(scope_place_ids: Iterable[UUID]) -> Counter[tuple[str, UUID | None]]:
-    """Current seats per (level, party) among the given places; one count per office term."""
+def representation_by_party(scope_place_ids: Iterable[UUID]) -> Counter[tuple[str, PartyKey]]:
+    """Current seats per (level, party) among the given places; one count per office term.
+    Declared independents and members whose party is not on record have a key of their own."""
     grouped = (
         current_holding_rows()
         .filter(place_id__in=list(scope_place_ids))
-        .values("post__post__role_code", "party_id")
+        .annotate(
+            declared=Case(
+                When(DECLARED_INDEPENDENT, then=Value(True)),
+                default=Value(False),
+                output_field=BooleanField(),
+            )
+        )
+        .values("post__post__role_code", "party__party_current__entity_id", "declared")
         .annotate(seats=Count("entity_id", distinct=True))
     )
-    counts: Counter[tuple[str, UUID | None]] = Counter()
+    counts: Counter[tuple[str, PartyKey]] = Counter()
     for item in grouped:
+        party = item["party__party_current__entity_id"] or (
+            INDEPENDENT if item["declared"] else NOT_ON_RECORD
+        )
         level = level_of(item["post__post__role_code"])
         if level in STRIP_LEVELS:
-            counts[(level, item["party_id"])] += item["seats"]
+            counts[(level, party)] += item["seats"]
     return counts

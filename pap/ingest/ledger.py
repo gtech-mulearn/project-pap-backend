@@ -138,6 +138,17 @@ def chain_rows(cursor: CursorWrapper) -> list[dict[str, Any]]:
     return rows
 
 
+# True for a claim `c` that is the one shown for its field: the latest valid_from, then the
+# latest in the chain (rule 7). The same order as projector.shown_claims and published_facts;
+# the database uses it too (pap_check_verify_current, alter 0023). Not "no claim supersedes it":
+# older loads marked a claim superseded by one with an earlier date, which is never shown.
+IS_SHOWN = (
+    "NOT EXISTS (SELECT 1 FROM claim n WHERE n.state_code = c.state_code "
+    "AND n.entity_id = c.entity_id AND n.field_key = c.field_key "
+    "AND (n.valid_from, n.chain_seq) > (c.valid_from, c.chain_seq))"
+)
+
+
 @dataclass(frozen=True)
 class SourceRow:
     id: UUID
@@ -182,6 +193,9 @@ class Ledger:
         # When a list, every claim a write appends or finds unchanged is added to it (the
         # collection importer collects a row's claims to verify them).
         self.claims_seen: list[UUID] | None = None
+        # True while a load runs: rows are built from every claim, so the loader can match
+        # names that only a link-only source gives (projector.open_rows and close_rows).
+        self.full_rows = False
 
     # ------------------------------------------------------------ helpers
 
@@ -331,12 +345,15 @@ class Ledger:
         # A source recorded earlier keeps its first record, but the stricter licence flag
         # always wins (rule 10): once any definition says link-only, the source is link-only
         # and every new claim cited to it is unpublishable. A flag is never loosened here.
+        # One exception: a source the owner cleared (manage.py clear_sources) stays cleared
+        # when a sheet that still says link-only is loaded again.
         stored = self.fetch_required(
             "SELECT publishable FROM source_record WHERE id = %s AND state_code = %s",
             (entity_id, state_code),
         )
         tightened = None
-        if stored[0] and not definition.publishable:
+        made_link_only = False
+        if stored[0] and not definition.publishable and not self.is_cleared(entity_id, state_code):
             self.cursor.execute(
                 "UPDATE source_record SET publishable = false WHERE id = %s AND state_code = %s",
                 (entity_id, state_code),
@@ -347,6 +364,7 @@ class Ledger:
             )
             tightened = int(cited[0])
             self._count("sources made link-only")
+            made_link_only = True
             stored = (False,)
         hash12 = link_key.hex()[:12]
         self.upsert_current(
@@ -383,6 +401,10 @@ class Ledger:
             from pap.ingest.projector import Projector  # the projector imports the ledger
 
             Projector(self).rebuild(entity_id)
+        if made_link_only:
+            from pap.ingest.projector import Projector
+
+            Projector(self).rebuild_citing(entity_id)  # its values leave the public rows
         return SourceRow(
             entity_id,
             state_code,
@@ -391,6 +413,16 @@ class Ledger:
             bool(stored[0]),
             tightened,
         )
+
+    def is_cleared(self, source_id: UUID, state_code: str) -> bool:
+        """Whether the latest decision on record (the source's own `publishable` claim) says
+        its facts may be shown."""
+        found = self.fetchone(
+            "SELECT value = 'true'::jsonb FROM claim WHERE state_code = %s AND entity_id = %s "
+            "AND field_key = 'publishable' ORDER BY valid_from DESC, chain_seq DESC LIMIT 1",
+            (state_code, source_id),
+        )
+        return bool(found and found[0])
 
     def photo_source(
         self, photo: Any, title: str, state_code: str, acquired_via: str = "collector_file"
@@ -568,12 +600,20 @@ class Ledger:
         machine_translated: bool,
         always_reason: bool = False,
     ) -> Any:
-        """Write one claim after `latest` (id, chain_seq, hash) in its field's chain. The
-        reason is kept when the claim supersedes another, or always when asked."""
+        """Write one claim after `latest` (id, chain_seq, hash) in its field's chain.
+
+        It supersedes the claim shown until now, unless that one has a later valid_from: then
+        the new claim only adds history, and the value shown stays. The reason is kept when the
+        claim supersedes another, or always when asked."""
         chain_seq = 1 if latest is None else latest[1] + 1
         prev_hash = None if latest is None else latest[2]
-        supersedes = None if latest is None else latest[0]
-        why = reason if latest is not None or always_reason else None
+        replaced = self.fetchone(
+            "SELECT id FROM claim c WHERE c.state_code = %s AND c.entity_id = %s "  # noqa: S608 - constant SQL only
+            f"AND c.field_key = %s AND c.valid_from <= %s AND {IS_SHOWN}",
+            (state_code, entity_id, field_key, valid_from),
+        )
+        supersedes = replaced[0] if replaced else None
+        why = reason if supersedes is not None or always_reason else None
         append_key = hashlib.sha256(
             _canonical([str(entity_id), field_key, chain_seq, value, str(source.id)]).encode()
         ).hexdigest()
@@ -638,14 +678,13 @@ class Ledger:
         """Record a 'verified' event on each claim that is still current and not verified yet,
         as the user the transaction acts as (act_as_user). Returns how many were recorded.
 
-        A claim superseded by a newer value is left alone (the database refuses to verify it:
-        the newer value is what a checker must look at). The event key is fixed per claim, so
+        A claim that is not the one shown is left alone (the database refuses to verify it:
+        the value shown is what a checker must look at). The event key is fixed per claim, so
         verifying again adds nothing."""
         recorded = 0
         for claim_id in dict.fromkeys(claim_ids):  # keep order, drop repeats
             current = self.fetchone(
-                "SELECT NOT EXISTS (SELECT 1 FROM claim WHERE state_code = %s "
-                "AND supersedes_claim_id = %s)",
+                f"SELECT {IS_SHOWN} FROM claim c WHERE c.state_code = %s AND c.id = %s",  # noqa: S608
                 (state_code, claim_id),
             )
             if not (current and current[0]):

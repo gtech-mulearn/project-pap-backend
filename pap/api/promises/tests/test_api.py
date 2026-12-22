@@ -188,3 +188,19 @@ def test_errors(client: Client, seed: Seed) -> None:
     promise = seed.promise(seed.manifesto(), 1)
     response = client.get(f"/api/v1/promises/{promise.public_id}", {"on": "2026-01-01"})
     assert response.status_code == 200
+
+
+def test_promises_of_a_hidden_manifesto_are_hidden_too(client: Client, seed: Seed) -> None:
+    """/promises and /manifestos follow one rule, even when only the manifesto is link-only."""
+    shown = seed.promise(seed.manifesto("m1"), 1)
+    hidden = seed.manifesto("m2", source=seed.hidden_source)
+    lost = seed.promise(hidden, 1)
+    listed = client.get("/api/v1/promises").json()["data"]
+    assert [p["id"] for p in listed] == [shown.public_id]
+    manifestos = client.get("/api/v1/manifestos").json()["data"]
+    assert {p["manifesto_id"] for p in listed} == {m["id"] for m in manifestos}
+    assert client.get("/api/v1/promises", {"manifesto": hidden.public_id}).json()["data"] == []
+    for path in (f"promises/{lost.public_id}", f"manifestos/{hidden.public_id}"):
+        assert client.get(f"/api/v1/{path}").status_code == 404
+    place = client.get(f"/api/v1/places/{seed.places['ward1'].public_id}").json()["data"]
+    assert place["summary"]["promise_count"] == 1

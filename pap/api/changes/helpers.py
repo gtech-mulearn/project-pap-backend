@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 
 from pap.api.changes.constants import SINCE_LENGTH
 from pap.db.models import Claim, SourceCurrent, SourceRecord
@@ -33,6 +33,15 @@ class Change:
     valid_from: date
     changed_at: datetime
     source: str | None
+
+
+@dataclass(frozen=True)
+class ChangePage:
+    """Some changes, how many there are in all, and where the next page starts (if any)."""
+
+    changes: list[Change]
+    total: int
+    next_after: str | None
 
 
 def parse_since(since: str | None) -> datetime | None:
@@ -62,8 +71,31 @@ def change_queryset(since: datetime | None) -> QuerySet[Claim]:
     return claims.order_by("created_at", "id")
 
 
-def changes(since: str | None, limit: int) -> list[Change]:
-    claims = list(change_queryset(parse_since(since))[:limit])
+def after_claim(claims: QuerySet[Claim], after: str) -> QuerySet[Claim]:
+    """The claims recorded after the one named (its claim_id), in the log's own order. Many
+    claims share one time (a load is one batch), so the ID decides between them."""
+    try:
+        last = public_claims().filter(id=UUID(after)).first()
+    except ValueError:
+        last = None
+    if last is None:
+        raise bad_request("after must be the claim_id of a change in this log")
+    return claims.filter(
+        Q(created_at__gt=last.created_at) | Q(created_at=last.created_at, id__gt=last.id)
+    )
+
+
+def changes(since: str | None, after: str | None, limit: int) -> ChangePage:
+    """One page of the log. `total` counts every change since the date, on all pages."""
+    matching = change_queryset(parse_since(since))
+    rest = after_claim(matching, after) if after else matching
+    claims = list(rest[: limit + 1])
+    more = len(claims) > limit
+    found = _changes(claims[:limit])
+    return ChangePage(found, matching.count(), str(found[-1].claim_id) if more else None)
+
+
+def _changes(claims: list[Claim]) -> list[Change]:
     old_ids = [c.supersedes_claim_id for c in claims if c.supersedes_claim_id]
     # A replaced value is shown only if it was public itself: a public correction must
     # never reveal the private value it replaced.

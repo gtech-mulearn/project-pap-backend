@@ -94,6 +94,10 @@ class Facts:
         ref = refs.get(key) or refs.get(f"{key}_en") or refs.get(f"{key}.en")
         return self(value, ref)
 
+    def sources(self) -> set[str]:
+        """The short IDs of the sources cited by the facts built so far."""
+        return {str(f["source"]) for f in self._facts if f["source"]}
+
     def resolve(self) -> None:
         self._add_source_links()
         pending = [f for f in self._facts if f["claim_id"] and not f["verified"]]
@@ -156,6 +160,23 @@ def live[M: Model](rows: QuerySet[M], field: str = "id") -> QuerySet[M]:
         "entity_id"
     )
     return rows.exclude(**{f"{field}__in": withdrawn})
+
+
+def published[M: Model](rows: QuerySet[M], field: str = "id") -> QuerySet[M]:
+    """The rows published_facts() would return something for: not withdrawn, and at least one
+    field with a publishable claim, from a publishable source, that is valid today."""
+    today = timezone.localdate()
+    shown = (
+        Claim.objects.filter(
+            publishable=True,
+            valid_from__lte=today,
+            source_record_id__in=SourceRecord.objects.filter(publishable=True).values("id"),
+        )
+        .filter(Q(valid_to__isnull=True) | Q(valid_to__gt=today))
+        .exclude(field_key=WITHDRAWN)
+        .values("entity_id")
+    )
+    return live(rows, field).filter(**{f"{field}__in": shown})
 
 
 def out_of_span_ids(

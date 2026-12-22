@@ -488,3 +488,70 @@ def test_a_check_run_copies_no_photo(tmp_path: Path) -> None:
     output = _load(path, "--check", "--photos", str(photos), "--media-dir", str(media))
     assert "Photos" in output and "rolled back" in output
     assert not media.exists() or not any(media.iterdir())
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_blank_party_is_not_on_record_and_independent_is_a_claim(tmp_path: Path) -> None:
+    """Issue #48: a blank cell used to be stored as "independent"."""
+    data = factory.rows()
+    data["Candidates"][0]["party"] = None
+    data["Representatives"][0]["party"] = None
+    _load(factory.write(tmp_path / "c.xlsx", data), "--all")
+    # Only candidate two ("Independent" in the sheet) and the minister (TPA) have a party claim.
+    assert (
+        _count(
+            "SELECT count(*) FROM claim WHERE field_key = 'party_id' AND value #>> '{}' = %s",
+            "independent",
+        )
+        == 1
+    )
+    assert _count("SELECT count(*) FROM claim WHERE field_key = 'party_id'") == 2
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_government_office_is_never_the_portfolio_of_a_seat(tmp_path: Path) -> None:
+    """Issue #34: "Chief Minister (...)" belongs to that office, not to the MLA term."""
+    data = factory.rows()
+    data["Representatives"][0]["portfolio"] = "Chief Minister (Finance)"
+    output = _load(factory.write(tmp_path / "c.xlsx", data), "--all")
+    assert "is a government office, not part of the seat" in output
+    assert (
+        _count("SELECT count(*) FROM claim WHERE field_key = 'portfolio.en'") == 1
+    )  # the minister's own
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_one_malayalam_name_under_two_english_spellings_goes_to_the_merge_queue(
+    tmp_path: Path,
+) -> None:
+    """Issue #64: "P Rajeev" and "P Rajeeve" are one Malayalam name; an editor decides."""
+    data = factory.rows()
+    later = factory._rep("REP-0003", "mla", None, date(2036, 5, 10), None)
+    later.update(name_en="Test Kandidate Too", name_local="ടെസ്റ്റ്  രണ്ട്.", legislature_term_ref=None)
+    data["Representatives"].append(later)
+    output = _load(factory.write(tmp_path / "c.xlsx", data), "--all")
+    assert "sent to the merge queue" in output
+    assert (
+        _count(
+            "SELECT count(*) FROM merge_queue_item "
+            "WHERE match_signal_codes = ARRAY['same_local_name', 'same_place']"
+        )
+        == 1
+    )
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_names_are_stored_with_even_spacing(tmp_path: Path) -> None:
+    """Issue #55: "( alias )" and "N . Ravi"."""
+    data = factory.rows()
+    data["Candidates"][1]["ballot_name_en"] = "Test  Candidate ( Two )"
+    data["Representatives"][0]["name_local"] = "ടെസ്റ്റ് ( എൻ . ഒന്ന് )"
+    data["Representatives"][1]["name_local"] = "ടെസ്റ്റ് ( എൻ . ഒന്ന് )"
+    _load(factory.write(tmp_path / "c.xlsx", data), "--all")
+    query = "SELECT count(*) FROM person_current WHERE name->>%s = %s"
+    assert _count(query, "en", "Test Candidate (Two)") == 1
+    assert _count(query, "ml", "ടെസ്റ്റ് (എൻ. ഒന്ന്)") == 1

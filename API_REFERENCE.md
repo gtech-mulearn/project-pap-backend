@@ -29,6 +29,28 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 ### Unreleased (on `dev`, not on the dev server yet, 22 December 2026)
 
+- **Fixed: values from link-only sources are no longer published (issues #30, #31).** Before, `/places`, `/people`, `/parties`, `/promises`, `/works`, `/funds` and `/search` served values whose source `GET /api/v1/records/{id}` refuses to show. Now a value is served only when its source may be shown, so every `source` in a fact opens at `/records/{id}`. When the newest value cites a link-only source, the answer shows the newest value that may be shown, or `null`; a promise or fund statement known only from such a source is left out. No field was added or removed.
+- **Fixed: `sources` on a work (issue #56):** `GET /api/v1/works/{id}` now lists in `sources` every document the answer cites, once each: the work's own record, its paper trail, the promises it is linked to and its site checks. Before, the documents of linked promises and site checks were missing.
+- **Fixed: promises follow their manifesto (issue #57).** A promise is served only when its manifesto is published, so `/promises`, `/manifestos` and a person's `manifestos` agree and `manifesto_id` always opens.
+- **Fixed: `coverage.funds` on the overview (issue #40).** `GET /api/v1/overview?place=` now gives the same `coverage.funds` as `GET /api/v1/funds?place=`. Before, it always said `not_added_yet`.
+- **Changed: money totals (issue #37).** `meta.totals.sanctioned_paise` on `GET /api/v1/works` now leaves out multi-seat works, as the place page already did. The money of a work in a place split between Assembly seats is shared by the electors in each part, there and in `summary.money` on `GET /api/v1/places/{id}`. When those electors are not on record, the work's money is left out of the seat's total. **New `works_left_out`** in both: how many works have an amount that the total does not include. Show it beside the total when it is not 0. The works stay in the list and in the counts.
+- **Changed: status rules (issue #41).** An overdue work with no money event is now `no_record`, not `stalled`. A work is `stalled` for being quiet only when every event has a date and the last one is over 12 months old. Promises now check `stalled` before `modified`, as works do.
+- **Breaking: independents on the party list (issues #48, #54).** `GET /api/v1/parties` no longer ends with a row whose `id` is null: every row is a party you can fetch. The counts are in `meta.independents.seats` and `meta.party_not_on_record.seats`.
+- **Changed: "independent" needs a source (issue #48).** Wherever a party is shown, `{"id": null, "independent": true}` now means the source says independent, and `{"id": null, "independent": false}` means the party is not on record: show "Party not on record". **Check `independent`, not only `id === null`.** `?party=independent` on `/people` lists declared independents only.
+- **Fixed: front seats on the party list (issue #45).** A front now has the same `seats` in `GET /api/v1/parties` as on its own page; before, `{}`.
+- **Fixed: search (issue #39).** Both spellings of Malayalam chillu letters find the same records. Equal matches put whole-word matches first, then people by the office they hold now. Promise text matches from the start of a word.
+- **Fixed: paging the change log (issue #43).** `GET /api/v1/changes` answers the real `meta.total` and a `links.next`. New `after` parameter.
+- **Fixed: the public API sends `Access-Control-Allow-Origin: *` (issue #44)**, on every `/api/v1/` answer, errors included, for reading (`GET`, `HEAD`).
+- **Fixed: election symbols (issue #63)** are plain text (`Hand`), without quote characters inside the value.
+- **Fixed: values that could never be verified (issue #60).** The unverified list, the overview, the staff search and `POST …/verify` now all use the value shown on the page: the latest `valid_from`, then the latest entry. Before, a value that a load had marked as replaced by an **older-dated** one stayed on the page but was missing from the checkers' list and refused to be verified. In `GET /api/v1/changes`, `old_value` is now the value that was shown, or `null` when the new entry only adds history. **Database:** alter `0023_verify_shown_claim.sql`; apply it before deploying.
+- **Fixed: a blank party in a sheet is no longer stored as "independent" (issue #48).** A candidate or office holder with an empty party cell now has no party on record. Values stored earlier stay until someone checks them.
+- **Fixed in the loaders:** a government office such as "Chief Minister (Finance)" is no longer the `portfolio` of an MLA term (issue #34); names have no stray spaces inside brackets or before full stops (issue #55); the same Malayalam name under two English spellings goes to the merge queue with the signal `same_local_name` (issue #64).
+- **New staff kind `state` (issue #62):** an editor can give the state's name, in English and Malayalam, with its source. It cannot be added or removed. Until that is done the state's `name` still has `claim_id: null`.
+- **Documented: `valid_votes` (issue #47)** leaves out NOTA, like `valid_votes_calculated`, and is `null` when the official figure is not loaded.
+- **Known gap at launch: history by date (issue #42).** `?on=YYYY-MM-DD` still answers `501` everywhere. Values are always as of today.
+
+### 21 December 2026 (dev server, commit `17c35f9`)
+
 - **New manifestos on the person page:** `GET /api/v1/people/{id}` adds `manifestos`, the manifestos the person stood on, newest election first. For each election the person contested, it lists the manifesto issued for that election by the party on the candidacy, or by a front that party belonged to on counting day. It also lists any manifesto the person issued. Each item is a manifesto card (as in `GET /api/v1/manifestos`) plus `via` (`own`, `party` or `front`), `through_party`, `through_front` (`{id, short_name, name}` or null) and `contests` (contest IDs). These are the party's or front's promises, not the person's own, so label them that way. Only published manifestos appear: a manifesto that cites a link-only source stays hidden. `coverage.promises` follows the same rule.
 - **New `?person=` filter** on `GET /api/v1/manifestos` and `GET /api/v1/promises`: only the manifestos that person stood on, or their promises (`404` for an unknown person).
 - **New fronts on party pages:** `GET /api/v1/parties` and `GET /api/v1/parties/{id}` add `kind` (`party` or `front`). The party page adds `fronts` for a party: each front it was or is in, with `from_on` and `to_on` (cited facts) and `is_current`. It adds `members` for a front: each party in it, in the same shape. Both lists are null on the other kind. It also adds `manifestos`, the published manifestos the party or front issued. A front's `seats` and `representatives` count the parties in it today. **Changed:** a party's `seats` are now summed over every Lok Sabha seat, matching `GET /api/v1/parties`; before, only the last seat counted.
@@ -552,7 +574,7 @@ These are the fixed codes the API sends and accepts. Always show a label for a c
 |---|---|---|
 | `no_record` | No official record yet | The default. Never "Not started". |
 | `in_progress` | In progress | A sanction, order or progress report is linked, with no completion yet. |
-| `stalled` | Stalled | No money event for 12 months after the due date, or a stop order. |
+| `stalled` | Stalled | A stop order; or the due date passed over 12 months ago and the last money event is over 12 months old (every event must have a date). Never without any event. For a promise: a linked work is stalled. |
 | `modified` | Modified | A revised official order changed the scope or amount. |
 | `completed` | Completed | A completion or utilisation certificate. For a promise: every linked work is completed, or there is an official completion report. |
 | `dropped` | Dropped | An official cancellation. |
@@ -1174,7 +1196,8 @@ etag: "9783543009b351f3e6b4b24412ec4dc5"
       "money": {
         "released_paise": null,
         "sanctioned_paise": null,
-        "spent_paise": null
+        "spent_paise": null,
+        "works_left_out": 0
       },
       "moving_promise_count": 0,
       "people_in_office": 168,
@@ -1423,7 +1446,7 @@ etag: "dc84c8a142c02de8b6f52d0e60a978ab"
 ```
 
 ### `GET /api/v1/places/{id}/composition`
-Seats per party in a local body's current council, counted from its ward members. `party.id` is `null` with `independent: true` for independents. `majority_needed` is half the seats plus one. Before any council is loaded, every key is `null` and `parties` is empty.
+Seats per party in a local body's current council, counted from its ward members. `party.id` is `null` with `independent: true` for independents, and with `independent: false` for members whose party is not on record. `majority_needed` is half the seats plus one. Before any council is loaded, every key is `null` and `parties` is empty.
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/places/ocd-division/country:in/state:kl/mty:252224/composition"
@@ -1669,7 +1692,7 @@ etag: "8ad4f151fbf4d79d1b9a539a6d187976"
             "claim_id": "01a241c1-c4e9-73ee-997d-3191f7f4de82",
             "source": "392c817257bf",
             "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
-            "value": "\"Ladder\"",
+            "value": "Ladder",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -1746,7 +1769,7 @@ etag: "8ad4f151fbf4d79d1b9a539a6d187976"
             "claim_id": "01a241c1-c4f2-798f-a261-af4a5299312b",
             "source": "392c817257bf",
             "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
-            "value": "\"Hammer, Sickle and Star\"",
+            "value": "Hammer, Sickle and Star",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -1902,7 +1925,7 @@ etag: "8ad4f151fbf4d79d1b9a539a6d187976"
             "claim_id": "01a27da8-a52d-79ce-998a-50dffa74c059",
             "source": "deef23efef21",
             "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
-            "value": "\"Hammer, Sickle and Star\"",
+            "value": "Hammer, Sickle and Star",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -1979,7 +2002,7 @@ etag: "8ad4f151fbf4d79d1b9a539a6d187976"
             "claim_id": "01a27da8-a542-7ec2-9947-feab239e0755",
             "source": "deef23efef21",
             "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
-            "value": "\"Ladder\"",
+            "value": "Ladder",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -2088,7 +2111,7 @@ The directory of people in office: one row per **holding** (a person in one offi
 | Param | Meaning |
 |---|---|
 | `level` | One [level](#7-code-lists): `mp`, `mla`, `local_body_head` or `ward_member`. |
-| `party` | A party ID, or `independent` for people with no party. |
+| `party` | A party ID, or `independent` for people a source calls independent. |
 | `place`, `year`, `tenure`, `election_type` | The shared [people filters](#people-filters-placeyeartenureelection_type). |
 | `limit`, `offset` | Paging. |
 
@@ -3117,7 +3140,7 @@ etag: "b41c8f07ca36b54d9e6d0eb8c5927e46"
 Parties are always listed in **alphabetical order** of their short name. They are never ranked, scored or coloured differently.
 
 ### `GET /api/v1/parties`
-Every party with its seat counts. An extra row with `id: null` counts independents. **Not paged.**
+Every party with its seat counts. A front counts the seats of the parties in it today. **Not paged.** `meta.independents.seats` counts members a source calls independent, and `meta.party_not_on_record.seats` those whose party has no source yet: never add the two together.
 
 | Param | Meaning |
 |---|---|
@@ -3568,7 +3591,7 @@ etag: "1264f989df96738311eba65af43eb6fd"
             "claim_id": "01a241c1-c4e9-73ee-997d-3191f7f4de82",
             "source": "392c817257bf",
             "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
-            "value": "\"Ladder\"",
+            "value": "Ladder",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -3645,7 +3668,7 @@ etag: "1264f989df96738311eba65af43eb6fd"
             "claim_id": "01a241c1-c4f2-798f-a261-af4a5299312b",
             "source": "392c817257bf",
             "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
-            "value": "\"Hammer, Sickle and Star\"",
+            "value": "Hammer, Sickle and Star",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -3801,7 +3824,7 @@ etag: "1264f989df96738311eba65af43eb6fd"
             "claim_id": "01a27da8-a52d-79ce-998a-50dffa74c059",
             "source": "deef23efef21",
             "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
-            "value": "\"Hammer, Sickle and Star\"",
+            "value": "Hammer, Sickle and Star",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -3878,7 +3901,7 @@ etag: "1264f989df96738311eba65af43eb6fd"
             "claim_id": "01a27da8-a542-7ec2-9947-feab239e0755",
             "source": "deef23efef21",
             "source_url": "https://www.ceo.kerala.gov.in/pdf/GE-2021/statistical_report.pdf",
-            "value": "\"Ladder\"",
+            "value": "Ladder",
             "verified": true,
             "verified_by": "research-team-offline-check"
           },
@@ -3985,7 +4008,7 @@ One contest with every candidate.
 | Key | Meaning |
 |---|---|
 | `electors`, `votes_polled`, `valid_votes`, `rejected_votes`, `nota_votes`, `tendered_votes` | Official totals (facts). |
-| `valid_votes_calculated` | The sum of the candidates' votes, so you can show any gap with the official total. |
+| `valid_votes_calculated` | The sum of the candidates' votes, given for every contest with candidate votes. **`valid_votes` and this field both leave out NOTA.** `valid_votes` is the figure printed in the official document and is `null` when that document is not loaded, so use `valid_votes_calculated` to compare contests. |
 | `turnout_pct`, `margin_votes`, `margin_pct_points` | Computed. |
 | `candidates` | Every candidate, in result order, with person, party, votes, vote share and whether they won. |
 
@@ -4074,7 +4097,7 @@ etag: "518bf864c6a95ad3c28aef33c7e45b52"
           "claim_id": "01a241c1-c4e9-73ee-997d-3191f7f4de82",
           "source": "392c817257bf",
           "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
-          "value": "\"Ladder\"",
+          "value": "Ladder",
           "verified": true,
           "verified_by": "research-team-offline-check"
         },
@@ -4151,7 +4174,7 @@ etag: "518bf864c6a95ad3c28aef33c7e45b52"
           "claim_id": "01a241c1-c4f2-798f-a261-af4a5299312b",
           "source": "392c817257bf",
           "source_url": "https://www.ceo.kerala.gov.in/elections/legislative-assembly-2026",
-          "value": "\"Hammer, Sickle and Star\"",
+          "value": "Hammer, Sickle and Star",
           "verified": true,
           "verified_by": "research-team-offline-check"
         },
@@ -4827,7 +4850,7 @@ Works with their money and computed status. **Paged.**
 | `category` | A work category code. |
 | `limit`, `offset` | Paging. |
 
-`meta.totals.sanctioned_paise` is the sum of sanctioned amounts of every matching work (not just this page). It is `null` when any amount is unknown.
+`meta.totals.sanctioned_paise` is the sum of the known sanctioned amounts of every matching work (not just this page). It is `null` when no amount is known. Multi-seat works are left out, and a work in a place split between Assembly seats counts by the seat's share of the electors. `meta.totals.works_left_out` is the number of works with an amount that is not in the total: multi-seat works, and works in a split place whose electors are not on record. A work whose `is_multi_seat` is `null` counts as lying in one seat.
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/works?limit=2"
@@ -4926,7 +4949,8 @@ etag: "f7fd7c9e9e11bc29fcd4f7c4bd78cbe1"
     "offset": 0,
     "total": 346,
     "totals": {
-      "sanctioned_paise": null
+      "sanctioned_paise": null,
+      "works_left_out": 0
     }
   },
   "schema_version": "1.0.0",
@@ -5485,7 +5509,7 @@ Finds places, people, promises, works, parties, elections and sources by name. A
 | `type` | Only one [search type](#7-code-lists). |
 | `limit` | 1 to 100, default 50. |
 
-Each result has `type`, `subtype` (for example the place type), `id`, `name`, `slug`, `photo` (people), `roles` (people's current roles) and `score`. `score` only says how close the name is to `q`: it is not a ranking of the record.
+Each result has `type`, `subtype` (for example the place type), `id`, `name`, `slug`, `photo` (people), `roles` (people's current roles) and `score`. `score` only says how close the name is to `q`: it is not a ranking of the record. Equal scores put names that hold `q` as a whole word first, then people by the office they hold now (Chief Minister to ward member), then the English name; never by party. A promise's text matches from the start of a word. Malayalam chillu letters match in either spelling.
 
 > **Note:** search result pages must not be indexed by search engines (`noindex`).
 
@@ -5556,8 +5580,11 @@ Every published value recorded on or after a date, **oldest first**. Use it to b
 
 | Param | Meaning |
 |---|---|
-| `since` | A date (`2026-12-01`) or timestamp; read as midnight UTC of that day. |
+| `since` | A date (`2026-12-01`) or timestamp; read as midnight UTC of that day, that day included. |
+| `after` | A `claim_id` from this log: only the changes recorded after it. `links.next` sets it for you. |
 | `limit` | 1 to 100, default 50. |
+
+`meta.total` counts every change since the date, on all pages. Follow `links.next` until it is missing to read them all, each once. **To keep a mirror up to date,** ask again with `since` set to the day before your last read and skip the `claim_id`s you have: a long data load is dated when it starts, so its changes can appear behind newer ones.
 
 Each item: the record `id` and `type`, the `field`, `old_value` and `new_value`, the `claim_id`, the correction `reason` (or `null`), `valid_from`, `changed_at`, and the `source`. A corrected value shows its old value only if the old value was public too.
 
@@ -11310,7 +11337,7 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 
 ## Appendix B: Record kinds and their fields
 
-The staff API edits these 42 kinds of record. This list is generated from the same code that serves `GET /staff/v1/kinds`, so it matches what the server accepts. Call `GET /staff/v1/kinds` at run time for the labels and code lists in the console, rather than copying them.
+The staff API edits these 43 kinds of record. This list is generated from the same code that serves `GET /staff/v1/kinds`, so it matches what the server accepts. Call `GET /staff/v1/kinds` at run time for the labels and code lists in the console, rather than copying them.
 
 - **Key:** the field key to send in `values`. `.en` and `.ml` are the English and Malayalam text of one field.
 - **Type:** see [the value types](#the-write-body).
@@ -11545,6 +11572,15 @@ Can be added here: yes.
 | Key | Label | Type | Required | Set once | Codes / points to |
 |---|---|---|:-:|:-:|---|
 | `lgd_code` | LGD code | `plain` | yes | yes |  |
+| `name.en` | Name (English) | `text` | yes |  |  |
+| `name.ml` | Name (Malayalam) | `text` |  |  |  |
+
+### `state`: State
+
+Can be added here: no.
+
+| Key | Label | Type | Required | Set once | Codes / points to |
+|---|---|---|:-:|:-:|---|
 | `name.en` | Name (English) | `text` | yes |  |  |
 | `name.ml` | Name (Malayalam) | `text` |  |  |  |
 

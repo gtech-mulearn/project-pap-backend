@@ -106,11 +106,23 @@ class WorkDetailSerializer(WorkSerializer):
         rows = observations_of_work(obj.entity_id)
         return ObservationSerializer(rows, many=True, context=self.context).data
 
+    def to_representation(self, instance: WorkRow) -> dict[str, Any]:
+        data: dict[str, Any] = super().to_representation(instance)
+        # Last, because it lists what every other part of the answer cites.
+        data["sources"] = self._sources(instance, data)
+        return data
+
     def get_sources(self, obj: WorkRow) -> list[dict[str, Any]]:
-        """Every publishable document the work's record and paper trail cite."""
+        return []  # filled in by to_representation
+
+    def _sources(self, obj: WorkRow, data: dict[str, Any]) -> list[dict[str, Any]]:
+        """Every document the answer cites, once each: the work's own record, its paper
+        trail, the promises it is linked to and the site checks (rule 1)."""
         found = published_facts([obj.entity_id]).get(obj.entity_id)
         hashes = {r.get("source") for r in (found.refs.values() if found else [])}
         hashes |= {_event_source(e) for e in obj.events}
+        hashes |= self.context["facts"].sources()
+        hashes |= {card["id"] for seen in data["site_checks"] for card in seen["sources"]}
         cards = source_cards(hashes=hashes)
         return sorted(
             {c["id"]: c for c in cards.values()}.values(),
