@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+from pap.ingest.ledger import IS_SHOWN
 from pap.shared.constants import VERIFIED_EVENT, WITHDRAWN
 from pap.staff import labels as lb
 from pap.staff import registry as r
@@ -36,10 +37,6 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "Sources and reference": ("source_record", "entity_image", "organisation"),
 }  # fmt: skip
 
-_LATEST = (
-    "NOT EXISTS (SELECT 1 FROM claim n WHERE n.state_code = c.state_code "
-    "AND n.supersedes_claim_id = c.id)"
-)
 _VERIFIED = (
     "EXISTS (SELECT 1 FROM claim_event v WHERE v.claim_id = c.id AND v.event_type_code = %s)"
 )
@@ -71,7 +68,7 @@ def overview(editor: Editor, params: Any) -> dict[str, Any]:
         "SELECT e.entity_type_code, count(*) FILTER (WHERE " + _VERIFIED + "), "
         "count(*) FILTER (WHERE NOT " + _VERIFIED + ") "
         "FROM claim c JOIN entity e ON e.id = c.entity_id "
-        "WHERE c.field_key <> %s AND " + _LATEST + " "
+        "WHERE c.field_key <> %s AND " + IS_SHOWN + " "
         "AND (%s::text IS NULL OR e.state_code = %s) GROUP BY 1",
         (VERIFIED_EVENT, VERIFIED_EVENT, WITHDRAWN, state, state),
     )
@@ -162,7 +159,7 @@ def _people(cursor: Any, state: str | None) -> dict[str, Any]:
     cursor.execute(
         "SELECT count(*), count(pc.entity_id), "  # noqa: S608 - constant SQL fragments only
         "count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM claim c WHERE c.entity_id = e.id "
-        "AND c.field_key = 'name.ml' AND " + _LATEST + " AND c.value IS NOT NULL "
+        "AND c.field_key = 'name.ml' AND " + IS_SHOWN + " AND c.value IS NOT NULL "
         "AND c.value <> 'null'::jsonb)), "
         "count(*) FILTER (WHERE pc.photo_file IS NOT NULL) "
         "FROM entity e LEFT JOIN person_current pc ON pc.entity_id = e.id "

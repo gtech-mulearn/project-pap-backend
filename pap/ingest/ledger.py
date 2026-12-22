@@ -138,6 +138,17 @@ def chain_rows(cursor: CursorWrapper) -> list[dict[str, Any]]:
     return rows
 
 
+# True for a claim `c` that is the one shown for its field: the latest valid_from, then the
+# latest in the chain (rule 7). The same order as projector.shown_claims and published_facts;
+# the database uses it too (pap_check_verify_current, alter 0023). Not "no claim supersedes it":
+# older loads marked a claim superseded by one with an earlier date, which is never shown.
+IS_SHOWN = (
+    "NOT EXISTS (SELECT 1 FROM claim n WHERE n.state_code = c.state_code "
+    "AND n.entity_id = c.entity_id AND n.field_key = c.field_key "
+    "AND (n.valid_from, n.chain_seq) > (c.valid_from, c.chain_seq))"
+)
+
+
 @dataclass(frozen=True)
 class SourceRow:
     id: UUID
@@ -589,12 +600,20 @@ class Ledger:
         machine_translated: bool,
         always_reason: bool = False,
     ) -> Any:
-        """Write one claim after `latest` (id, chain_seq, hash) in its field's chain. The
-        reason is kept when the claim supersedes another, or always when asked."""
+        """Write one claim after `latest` (id, chain_seq, hash) in its field's chain.
+
+        It supersedes the claim shown until now, unless that one has a later valid_from: then
+        the new claim only adds history, and the value shown stays. The reason is kept when the
+        claim supersedes another, or always when asked."""
         chain_seq = 1 if latest is None else latest[1] + 1
         prev_hash = None if latest is None else latest[2]
-        supersedes = None if latest is None else latest[0]
-        why = reason if latest is not None or always_reason else None
+        replaced = self.fetchone(
+            "SELECT id FROM claim c WHERE c.state_code = %s AND c.entity_id = %s "  # noqa: S608 - constant SQL only
+            f"AND c.field_key = %s AND c.valid_from <= %s AND {IS_SHOWN}",
+            (state_code, entity_id, field_key, valid_from),
+        )
+        supersedes = replaced[0] if replaced else None
+        why = reason if supersedes is not None or always_reason else None
         append_key = hashlib.sha256(
             _canonical([str(entity_id), field_key, chain_seq, value, str(source.id)]).encode()
         ).hexdigest()
@@ -659,14 +678,13 @@ class Ledger:
         """Record a 'verified' event on each claim that is still current and not verified yet,
         as the user the transaction acts as (act_as_user). Returns how many were recorded.
 
-        A claim superseded by a newer value is left alone (the database refuses to verify it:
-        the newer value is what a checker must look at). The event key is fixed per claim, so
+        A claim that is not the one shown is left alone (the database refuses to verify it:
+        the value shown is what a checker must look at). The event key is fixed per claim, so
         verifying again adds nothing."""
         recorded = 0
         for claim_id in dict.fromkeys(claim_ids):  # keep order, drop repeats
             current = self.fetchone(
-                "SELECT NOT EXISTS (SELECT 1 FROM claim WHERE state_code = %s "
-                "AND supersedes_claim_id = %s)",
+                f"SELECT {IS_SHOWN} FROM claim c WHERE c.state_code = %s AND c.id = %s",  # noqa: S608
                 (state_code, claim_id),
             )
             if not (current and current[0]):

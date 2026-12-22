@@ -367,10 +367,13 @@ CREATE FUNCTION public.pap_check_verify_current() RETURNS trigger
     AS $$
 BEGIN
     IF NEW.event_type_code = 'verified' AND EXISTS (
-        SELECT 1 FROM claim s
-         WHERE s.state_code = NEW.state_code AND s.supersedes_claim_id = NEW.claim_id
+        SELECT 1 FROM claim c JOIN claim n
+            ON n.state_code = c.state_code AND n.entity_id = c.entity_id
+           AND n.field_key = c.field_key
+           AND (n.valid_from, n.chain_seq) > (c.valid_from, c.chain_seq)
+         WHERE c.state_code = NEW.state_code AND c.id = NEW.claim_id
     ) THEN
-        RAISE EXCEPTION 'claim % has been superseded; verify the current claim instead', NEW.claim_id
+        RAISE EXCEPTION 'claim % is not the value shown for its field; verify the value shown instead', NEW.claim_id
             USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
@@ -381,7 +384,7 @@ $$;
 -- Name: FUNCTION pap_check_verify_current(); Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON FUNCTION public.pap_check_verify_current() IS 'BEFORE INSERT on claim_event: a verified event is refused on a superseded claim.';
+COMMENT ON FUNCTION public.pap_check_verify_current() IS 'BEFORE INSERT on claim_event: a verified event is refused on a claim that is not the one shown for its field (the latest valid_from, then the latest in the chain).';
 
 --
 -- Name: pap_create_state_partition(text); Type: FUNCTION; Schema: public; Owner: -
@@ -10510,3 +10513,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0019', 'ext
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0020', 'staff_sign_in', '22f907615094b3debb48ec0f6b3780f5dad9f295566d44b91bb46df17a8957c4');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0021', 'party_role', '61ff491244a50ce484b0213bca64f9c33b1ee47531a9ba923dd02b9d94df754e');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0022', 'coverage_period_read', '62bea1366ab5b8e05a528f489d4419898c7dd6ab2ecb886b3eba80577f7e974a');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0023', 'verify_shown_claim', 'ba6ffb528feeba8503e40913ae93ebb9aac1902451e8e06411fbdf89789d7952');

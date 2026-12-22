@@ -42,6 +42,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 - **Fixed: paging the change log (issue #43).** `GET /api/v1/changes` answers the real `meta.total` and a `links.next`. New `after` parameter.
 - **Fixed: the public API sends `Access-Control-Allow-Origin: *` (issue #44)**, on every `/api/v1/` answer, errors included, for reading (`GET`, `HEAD`).
 - **Fixed: election symbols (issue #63)** are plain text (`Hand`), without quote characters inside the value.
+- **Fixed: values that could never be verified (issue #60).** The unverified list, the overview, the staff search and `POST …/verify` now all use the value shown on the page: the latest `valid_from`, then the latest entry. Before, a value that a load had marked as replaced by an **older-dated** one stayed on the page but was missing from the checkers' list and refused to be verified. In `GET /api/v1/changes`, `old_value` is now the value that was shown, or `null` when the new entry only adds history. **Database:** alter `0023_verify_shown_claim.sql`; apply it before deploying.
 
 ### 21 December 2026 (dev server, commit `17c35f9`)
 

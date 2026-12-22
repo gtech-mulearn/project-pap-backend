@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from pap.ingest.ledger import IS_SHOWN
 from pap.shared.constants import VERIFIED_EVENT, WITHDRAWN
 from pap.staff import registry as r
 from pap.staff.edits import EditError, Record, bad, parse_request
@@ -97,11 +98,10 @@ def unverified(editor: Editor, kind_code: str | None, limit: Any) -> dict[str, A
     if not 1 <= size <= MAX_LISTED:
         raise bad(f"`limit` is between 1 and {MAX_LISTED}")
     editor.ledger.cursor.execute(
-        "SELECT e.public_id, e.entity_type_code, count(*), min(c.created_at) "
+        "SELECT e.public_id, e.entity_type_code, count(*), min(c.created_at) "  # noqa: S608 - constant SQL only
         "FROM claim c JOIN entity e ON e.id = c.entity_id "
         "WHERE c.field_key <> %s AND (%s::text IS NULL OR e.entity_type_code = %s) "
-        "AND NOT EXISTS (SELECT 1 FROM claim n WHERE n.state_code = c.state_code "
-        "AND n.supersedes_claim_id = c.id) "
+        "AND " + IS_SHOWN + " "
         "AND NOT EXISTS (SELECT 1 FROM claim_event v WHERE v.claim_id = c.id "
         "AND v.event_type_code = %s) "
         "GROUP BY e.public_id, e.entity_type_code ORDER BY min(c.created_at), e.public_id "
@@ -197,10 +197,9 @@ def waiting_ids(editor: Editor, kind_code: str | None, size: int) -> tuple[list[
     if kind_code is not None and r.kind_of(kind_code) is None:
         raise bad(f"no editable kind {kind_code!r}")
     editor.ledger.cursor.execute(
-        "SELECT e.public_id FROM claim c JOIN entity e ON e.id = c.entity_id "
+        "SELECT e.public_id FROM claim c JOIN entity e ON e.id = c.entity_id "  # noqa: S608 - constant SQL only
         "WHERE c.field_key <> %s AND (%s::text IS NULL OR e.entity_type_code = %s) "
-        "AND NOT EXISTS (SELECT 1 FROM claim n WHERE n.state_code = c.state_code "
-        "AND n.supersedes_claim_id = c.id) "
+        "AND " + IS_SHOWN + " "
         "AND NOT EXISTS (SELECT 1 FROM claim_event v WHERE v.claim_id = c.id "
         "AND v.event_type_code = %s) "
         "GROUP BY e.public_id ORDER BY min(c.created_at), e.public_id LIMIT %s",

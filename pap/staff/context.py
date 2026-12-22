@@ -26,6 +26,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
+from pap.ingest.ledger import IS_SHOWN
 from pap.staff import registry as r
 from pap.staff.edits import EditError, Editor, Record, bad
 from pap.staff.labels import Labeler
@@ -43,8 +44,7 @@ WARD_ROLES = ("councillor", "ward_member")
 def _latest(editor: Editor, entity_id: Any, field: str) -> Any:
     row = editor.ledger.fetchone(
         "SELECT value #>> '{}' FROM claim c WHERE c.entity_id = %s AND c.field_key = %s "
-        "AND NOT EXISTS (SELECT 1 FROM claim n WHERE n.state_code = c.state_code "
-        "AND n.supersedes_claim_id = c.id) ORDER BY valid_from DESC, chain_seq DESC LIMIT 1",
+        "ORDER BY valid_from DESC, chain_seq DESC LIMIT 1",
         (entity_id, field),
     )
     return row[0] if row else None
@@ -133,10 +133,9 @@ def _post_for_seat(editor: Editor, seat: str) -> str | None:
 
 def _house_term_of(editor: Editor, election: str) -> str | None:
     row = editor.ledger.fetchone(
-        "SELECT e.public_id FROM claim c JOIN entity e ON e.id = c.entity_id "
+        "SELECT e.public_id FROM claim c JOIN entity e ON e.id = c.entity_id "  # noqa: S608 - constant SQL only
         "WHERE e.entity_type_code = 'legislature_term' AND c.field_key = 'election_id' "
-        "AND c.value #>> '{}' = %s AND NOT EXISTS (SELECT 1 FROM claim n WHERE "
-        "n.state_code = c.state_code AND n.supersedes_claim_id = c.id) LIMIT 1",
+        "AND c.value #>> '{}' = %s AND " + IS_SHOWN + " LIMIT 1",
         (election,),
     )
     return row[0] if row else None
