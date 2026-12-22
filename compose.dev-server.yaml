@@ -41,7 +41,8 @@ services:
       # Staff API /staff/v1/ (staff sign-in with JSON Web Tokens, pap/accounts/). Off (503)
       # unless PAP_STAFF_EDITS_ENABLED is true. Writes need POSTGRES_IMPORTER_USER/PASSWORD; on the
       # dev server this is pap_admin (owner decision 18 Dec 2026, dev only: staging and
-      # production run staff writes in a separate process with a least-privilege login).
+      # production use a least-privilege login). One container serves both APIs (owner
+      # decision 22 Dec 2026); sign-in and roles guard /staff/v1/.
       PAP_STAFF_EDITS_ENABLED: ${PAP_STAFF_EDITS_ENABLED:-false}
       POSTGRES_IMPORTER_USER: ${POSTGRES_IMPORTER_USER:-}
       POSTGRES_IMPORTER_PASSWORD:

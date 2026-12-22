@@ -14,7 +14,7 @@ from uuid import UUID
 import pytest
 from django.db import connection
 from django.test import Client, override_settings
-from django.urls import URLPattern, URLResolver
+from django.urls import URLPattern, URLResolver, reverse
 
 from pap.accounts import db
 from pap.accounts import urls as accounts_urls
@@ -285,3 +285,52 @@ def test_scope_rules() -> None:
     assert _who(("admin", "kl")).covers("tn", V)  # admin may do everything
     district = replace(kl_editor, grants=(Grant("editor", "kl", UUID(int=9), UUID(int=3)),))
     assert not district.covers("kl", E)  # district scopes are not enforced per record yet
+
+
+# ---------------------------------------------------------------- one process, two APIs
+# The public and staff APIs run in one container (owner decision, 22 Dec 2026), so sign-in is
+# what separates them. These two tests hold that line.
+
+SAMPLES = {
+    "code": "x",
+    "ref": "x",
+    "kind": "person",
+    "reference": "x",
+    "action": "close",
+    "field_key": "name.en",
+    "pk": UUID(int=1),
+    "grant": UUID(int=1),
+}
+
+
+@override_settings(**ON, UPLOAD_DATABASE="default")
+def test_every_staff_address_refuses_a_caller_who_is_not_signed_in() -> None:
+    called = 0
+    for route in _routes(staff_urls.urlpatterns):
+        if route.name in SIGN_IN_STEPS:
+            continue
+        keys = {*route.pattern.converters, *route.pattern.regex.groupindex}
+        values = {k: SAMPLES[k] for k in keys}
+        if route.name == "staff-user-action":
+            values["action"] = "deactivate"
+        path = reverse(str(route.name), kwargs=values)
+        for method in MATRIX[str(route.name)]:
+            for headers in ({}, {"Authorization": "Bearer not-a-token"}):
+                answer = Client().generic(method, path, "{}", "application/json", headers=headers)
+                assert answer.status_code == 401, (method, path, answer.status_code)
+                called += 1
+    assert called >= 2 * len(MATRIX)
+
+
+def test_public_code_never_names_the_write_login() -> None:
+    """/api/v1/ reads as the read-only login (the default alias) and never picks another."""
+    root = Path(staff_urls.__file__).parents[1]
+    words = ('"importer"', "STAFF_EDIT_DATABASE", "UPLOAD_DATABASE", "AUTH_DATABASE")
+    found = [
+        (str(path.relative_to(root)), word)
+        for path in sorted((root / "api").rglob("*.py"))
+        if "tests" not in path.parts
+        for word in words
+        if word in path.read_text(encoding="utf-8")
+    ]
+    assert found == []
