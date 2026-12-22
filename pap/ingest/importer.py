@@ -687,7 +687,7 @@ class Importer:
             entity_id,
             public_id,
             STATE,
-            {"place_type_code": "state", "name": {"en": "Kerala"}, "slug": "kerala"},
+            {"place_type_code": "state", "name": {"en": "Keralam"}, "slug": "keralam"},
             {},
         )
         # A sourced name (staff API, kind "state") replaces the plain label above.

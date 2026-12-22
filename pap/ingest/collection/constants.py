@@ -65,7 +65,8 @@ STATE_CODES = {
     "Himachal Pradesh": "hp",
     "Jharkhand": "jh",
     "Karnataka": "ka",
-    "Kerala": "kl",
+    "Kerala": "kl",  # the name until 24 Aug 2026; sheets and older documents still use it
+    "Keralam": "kl",  # Act 18 of 2026, from 25 Aug 2026
     "Madhya Pradesh": "mp",
     "Maharashtra": "mh",
     "Manipur": "mn",

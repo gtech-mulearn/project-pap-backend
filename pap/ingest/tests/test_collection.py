@@ -292,6 +292,13 @@ def test_rejected_file_writes_nothing(tmp_path: Path) -> None:
     assert _totals() == before
 
 
+@pytest.mark.parametrize("state", ["Kerala", "Keralam"])
+def test_both_names_of_the_state_are_accepted(tmp_path: Path, state: str) -> None:
+    """The state was renamed on 25 Aug 2026; sheets made before that say Kerala."""
+    found = read_collection(factory.write(tmp_path / "c.xlsx", state=state))
+    assert found.state_code == "kl"
+
+
 # ---------------------------------------------------------------- review fixes
 
 
