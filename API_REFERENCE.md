@@ -31,6 +31,8 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 - **Changed: the state is named Keralam (issue #62).** `name` of `ocd-division/country:in/state:kl` is now `{"en": "Keralam", "ml": "കേരളം"}`, with a claim and a source: the Kerala (Alteration of Name) Act, 2026 (18 of 2026), in force from 25 August 2026. Its slug is `keralam`. This is data, already live on the dev server. The ID and the code `kl` do not change. Names in documents and elections from before that date keep "Kerala" (for example "Kerala Assembly 2026").
 - **Changed: staff lists (issue #62), needs the next deploy.** The state list on `GET /staff/v1/users/roles` says `Keralam`. The collection sheet loader accepts both `Kerala` and `Keralam` as the state.
+- **Added: `valid_votes` on the staff `contest` kind (issue #47), needs the next deploy.** An editor can enter the valid votes printed in the official report. A figure above the votes polled is refused with `422`.
+- **Changed: dates of loaded values (issue #30), needs the next deploy.** A value whose stated start date is after today is recorded with today's date, so `valid_from` is never in the future.
 
 ### 22 December 2026 (dev server, commit `4476dee`)
 
@@ -11417,6 +11419,7 @@ Can be added here: yes.
 | `nota_votes` | NOTA votes | `whole` |  |  |  |
 | `rejected_votes` | Rejected votes | `whole` |  |  |  |
 | `tendered_votes` | Tendered votes | `whole` |  |  |  |
+| `valid_votes` | Valid votes, without NOTA (as stated) | `whole` |  |  |  |
 
 ### `candidacy`: Candidacy
 
