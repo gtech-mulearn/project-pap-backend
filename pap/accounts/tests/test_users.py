@@ -305,7 +305,7 @@ def test_the_role_catalogue_names_roles_and_states(as_admin: Client) -> None:
     assert [r["code"] for r in data["roles"]] == ["extractor", "checker", "editor", "admin"]
     editor = next(r for r in data["roles"] if r["code"] == "editor")
     assert editor["description"] and editor["requires_mfa"] is True and editor["national"] is False
-    assert {"code": "kl", "label": "Kerala"} in data["states"]
+    assert {"code": "kl", "label": "Keralam"} in data["states"]
     assert {"code": "in", "label": "National"} in data["states"]
 
 

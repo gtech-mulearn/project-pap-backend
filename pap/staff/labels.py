@@ -524,7 +524,7 @@ STATE_NAMES = {
     "as": "Assam", "br": "Bihar", "ch": "Chandigarh", "ct": "Chhattisgarh", "cg": "Chhattisgarh",
     "dh": "Dadra and Nagar Haveli and Daman and Diu", "dl": "Delhi", "ga": "Goa",
     "gj": "Gujarat", "hp": "Himachal Pradesh", "hr": "Haryana", "jh": "Jharkhand",
-    "jk": "Jammu and Kashmir", "ka": "Karnataka", "kl": "Kerala", "la": "Ladakh",
+    "jk": "Jammu and Kashmir", "ka": "Karnataka", "kl": "Keralam", "la": "Ladakh",
     "ld": "Lakshadweep", "mh": "Maharashtra", "ml": "Meghalaya", "mn": "Manipur",
     "mp": "Madhya Pradesh", "mz": "Mizoram", "nl": "Nagaland", "or": "Odisha", "od": "Odisha",
     "pb": "Punjab", "py": "Puducherry", "rj": "Rajasthan", "sk": "Sikkim", "tg": "Telangana",

@@ -27,6 +27,11 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 22 December 2026, later the same day
+
+- **Changed: the state is named Keralam (issue #62).** `name` of `ocd-division/country:in/state:kl` is now `{"en": "Keralam", "ml": "കേരളം"}`, with a claim and a source: the Kerala (Alteration of Name) Act, 2026 (18 of 2026), in force from 25 August 2026. Its slug is `keralam`. This is data, already live on the dev server. The ID and the code `kl` do not change. Names in documents and elections from before that date keep "Kerala" (for example "Kerala Assembly 2026").
+- **Changed: staff lists (issue #62), needs the next deploy.** The state list on `GET /staff/v1/users/roles` says `Keralam`. The collection sheet loader accepts both `Kerala` and `Keralam` as the state.
+
 ### 22 December 2026 (dev server, commit `4476dee`)
 
 - **Fixed: values from link-only sources are no longer published (issues #30, #31).** Before, `/places`, `/people`, `/parties`, `/promises`, `/works`, `/funds` and `/search` served values whose source `GET /api/v1/records/{id}` refuses to show. Now a value is served only when its source may be shown, so every `source` in a fact opens at `/records/{id}`. When the newest value cites a link-only source, the answer shows the newest value that may be shown, or `null`; a promise or fund statement known only from such a source is left out. No field was added or removed.
@@ -7045,7 +7050,7 @@ Response `200` (`data` only, test data):
   ],
   "states": [
     {"code": "in", "label": "National"},
-    {"code": "kl", "label": "Kerala"}
+    {"code": "kl", "label": "Keralam"}
   ]
 }
 ```
