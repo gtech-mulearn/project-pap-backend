@@ -13,6 +13,7 @@ from uuid import UUID
 from django.db.models import Count, F, Max, OuterRef, QuerySet, Subquery, Sum
 from django.db.models.fields.json import KeyTextTransform
 
+from pap.api.common.constants import COVERAGE_AVAILABLE, COVERAGE_NOT_ADDED
 from pap.db.models import FundPositionCurrent, FundSchemeCurrent, LoanCurrent, PlaceCurrent
 
 
@@ -41,6 +42,16 @@ def place_debt(place_id: UUID) -> dict[str, Any] | None:
         "outstanding_paise": None if outstanding is None else int(outstanding),
         "balance_as_of": found["balance_as_of"],
     }
+
+
+def funds_coverage(has_positions: bool) -> str:
+    """Whether fund positions are on record: one answer for GET /funds and GET /overview."""
+    return COVERAGE_AVAILABLE if has_positions else COVERAGE_NOT_ADDED
+
+
+def has_fund_positions(place_id: UUID) -> bool:
+    """Whether the place itself has a fund position (as GET /funds lists them)."""
+    return FundPositionCurrent.objects.filter(recipient_id=place_id).exists()
 
 
 @dataclass

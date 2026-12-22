@@ -7,9 +7,8 @@ from typing import Any
 
 from rest_framework import serializers
 
-from pap.api.common.constants import COVERAGE_AVAILABLE, COVERAGE_NOT_ADDED
 from pap.api.common.fields import FactField
-from pap.api.funds.helpers import PositionRow
+from pap.api.funds.helpers import PositionRow, funds_coverage
 from pap.db.models import LoanCurrent, PlaceCurrent
 
 
@@ -76,4 +75,4 @@ class FundsSerializer(serializers.Serializer):  # type: ignore[type-arg]
         return {"id": obj.place.public_id, "name": obj.place.name}
 
     def get_coverage(self, obj: FundsPage) -> dict[str, str]:
-        return {"funds": COVERAGE_AVAILABLE if obj.positions else COVERAGE_NOT_ADDED}
+        return {"funds": funds_coverage(bool(obj.positions))}

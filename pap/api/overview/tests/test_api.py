@@ -86,3 +86,15 @@ def test_bad_parameters(client: Client) -> None:
     assert missing.status_code == 404
     assert missing.json()["error"]["code"] == "not_found"
     assert call(client, place=PC, lang="fr").status_code == 400
+
+
+def test_funds_coverage_agrees_with_the_funds_page(client: Client) -> None:
+    seed = Seed()
+    seed.position(seed.scheme("mplads", "MPLADS"), "pc", 2025, allocated=100)
+    seed.loan("l1", "Bank", 50)
+    for place, expected in (("pc", "available"), ("ac", "not_added_yet"), ("body", None)):
+        place_id = seed.places[place].public_id
+        funds = client.get("/api/v1/funds", {"place": place_id}).json()["data"]["coverage"]
+        assert call(client, place=place_id).json()["data"]["coverage"]["funds"] == funds["funds"]
+        if expected:
+            assert funds["funds"] == expected

@@ -16,6 +16,7 @@ from pap.api.common.constants import (
     LEVEL_BY_ROLE,
     STRIP_LEVELS,
 )
+from pap.api.funds.helpers import funds_coverage, has_fund_positions
 from pap.api.people.holdings import current_holding_rows, representation_by_party
 from pap.api.places.helpers import descendant_ids, get_place
 from pap.api.promises.helpers import promises_by_topic_status
@@ -76,6 +77,6 @@ def overview(place_id: str) -> dict[str, Any]:
         "coverage": {
             "works": COVERAGE_AVAILABLE if works else COVERAGE_NOT_ADDED,
             "promises": COVERAGE_AVAILABLE if promises else COVERAGE_NOT_ADDED,
-            "funds": COVERAGE_NOT_ADDED,
+            "funds": funds_coverage(has_fund_positions(scope.entity_id)),
         },
     }
