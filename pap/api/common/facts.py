@@ -94,6 +94,10 @@ class Facts:
         ref = refs.get(key) or refs.get(f"{key}_en") or refs.get(f"{key}.en")
         return self(value, ref)
 
+    def sources(self) -> set[str]:
+        """The short IDs of the sources cited by the facts built so far."""
+        return {str(f["source"]) for f in self._facts if f["source"]}
+
     def resolve(self) -> None:
         self._add_source_links()
         pending = [f for f in self._facts if f["claim_id"] and not f["verified"]]
