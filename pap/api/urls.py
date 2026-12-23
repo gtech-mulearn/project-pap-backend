@@ -10,6 +10,7 @@ urlpatterns = [
     path("reader/", include("pap.reader.urls")),
     path("", include("pap.api.elections.urls")),  # first: it owns places/{id}/elections
     path("", include("pap.api.places.urls")),
+    path("map/", include("pap.api.maps.urls")),
     path("", include("pap.api.people.urls")),
     path("", include("pap.api.declarations.urls")),
     path("", include("pap.api.parties.urls")),

@@ -24,6 +24,8 @@ class PlaceCurrent(CurrentProjection):
     # The districts a seat lies in (a seat may span several); a local body's district is
     # the dated local_body_district link instead.
     district_ids = ArrayField(models.UUIDField(), null=True)
+    # The shape shown on the map: the newest live version with a publishable source.
+    boundary = ref()
 
     class Meta(CurrentProjection.Meta):
         db_table = "place_current"

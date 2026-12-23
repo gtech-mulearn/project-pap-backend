@@ -44,6 +44,9 @@ INTERIM_VERIFIED_NOTE = env("PAP_INTERIM_VERIFIED_NOTE", "")
 # Public site that serves the portrait files (person_current.photo_file is the file name).
 # Empty means no portrait links are returned.
 MEDIA_BASE_URL = env("PAP_MEDIA_BASE_URL", "").rstrip("/")
+# Our own street background for the map: the address of one PMTiles file. Empty = admins cannot
+# choose it in the console (pap/api/maps/config.py).
+MAP_TILES_URL = env("PAP_MAP_TILES_URL", "")
 
 PAP_APPS = [
     "pap.common",

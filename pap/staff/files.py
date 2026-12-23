@@ -112,11 +112,6 @@ _SHAPE_FACTS = (
     "ST_NPoints(g), ST_XMin(g), ST_YMin(g), ST_XMax(g), ST_YMax(g) "
     "FROM (SELECT ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326)) AS g) AS shape"
 )
-_INSERT_BOUNDARY = (
-    "INSERT INTO boundary (id, state_code, place_id, version_key, geometry, geometry_sha256) "
-    "VALUES (%s, %s, %s, %s, ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326)), "
-    "decode(%s, 'hex'))"
-)
 
 
 @dataclass(frozen=True)
@@ -573,9 +568,14 @@ def read_geometry(data: bytes) -> dict[str, Any]:
             raise bad("the feature is not a GeoJSON object")
         _crs(doc)
     if doc.get("type") == "Feature":
-        doc = doc.get("geometry")
-        if not isinstance(doc, dict):
-            raise bad("the feature has no shape")
+        return shape_of(doc.get("geometry"))
+    return shape_of(doc)
+
+
+def shape_of(doc: Any) -> dict[str, Any]:
+    """A GeoJSON Polygon or MultiPolygon, checked, as a MultiPolygon."""
+    if not isinstance(doc, dict):
+        raise bad("the feature has no shape")
     kind = doc.get("type")
     if kind == "Polygon":
         polygons = [_polygon(doc.get("coordinates"))]
@@ -592,22 +592,16 @@ def read_geometry(data: bytes) -> dict[str, Any]:
 def add_boundary(
     editor: Editor, using: str, ref: str, upload: Upload | None, form: dict[str, Any]
 ) -> Any:
-    kind = r.kind_of("boundary")
-    if kind is None:
-        raise RuntimeError("the boundary kind is not registered")
+    """Check one place's shape and keep it for an admin to publish (pap/staff/maps.py)."""
+    from pap.staff import maps
+
     _unknown(form, {"version_key", "version_on", "is_provisional"})
     request = _request(form, with_source=True)
     if not request.source:
         raise bad("a boundary needs a `source` (the document the shape comes from)")
     record = _live_record(editor, ref, PLACE_KINDS, "boundary")
-    version_key = str(form.get("version_key") or "")
-    if not _VERSION_KEY.fullmatch(version_key):
-        raise bad(
-            "`version_key` names this version: lower case letters, digits, '.', '_' or '-' "
-            '(for example "2025" or "sec-2025-draft"), at most 40'
-        )
+    version_key = maps.version(form)
     version_on = _date(form, "version_on")
-    provisional = _flag(form, "is_provisional")
     if upload is None or not upload.data:
         raise bad("send the GeoJSON file as `file`")
     if len(upload.data) > MAX_BOUNDARY_BYTES:
@@ -637,30 +631,15 @@ def add_boundary(
         raise EditError(
             409, "same_shape", "This place has this exact shape already.", {"id": same[0]}
         )
-    source = editor.source(record.state, request.source)
-    boundary_id = editor.ledger.entity(public_id, "boundary", record.state)
-    editor.ledger.cursor.execute(
-        _INSERT_BOUNDARY,
-        (boundary_id, record.state, record.entity_id, version_key, shape, sha),
+    upload_id, source = maps.add_one(
+        editor, record, upload, form, request, version_key, version_on, shape, sha
     )
-    today = timezone.localdate()
-    valid_from = min(version_on, today) if version_on else today
-    values: dict[str, Any] = {"geometry_sha256": sha, "is_provisional": provisional}
-    if version_on:
-        values["version_on"] = version_on.isoformat()
-    locator: dict[str, Any] = {"via": "staff_console"}
-    page = request.source.get("page")
-    if isinstance(page, int) and not isinstance(page, bool) and page > 0:
-        locator["page"] = page
-    for key, value in values.items():
-        editor.ledger.correct(
-            boundary_id, record.state, key, value, valid_from, source, locator, request.reason
-        )
-    editor.after_change(Record(boundary_id, public_id, kind, record.state))
     return {
         "id": public_id,
         "kind": "boundary",
         "created": True,
+        "status": maps.WAITING,  # an admin publishes it: POST /map-uploads/{upload}/publish
+        "upload": str(upload_id),
         "place": record.public_id,
         "sha256": sha,
         "points": points,

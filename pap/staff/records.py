@@ -52,12 +52,12 @@ from rest_framework.views import APIView
 from pap.accounts.authentication import StaffJWTAuthentication
 from pap.accounts.permissions import StaffOnly, roles_for
 from pap.api.reports.throttles import ReportRateThrottle
-from pap.staff import context, feedback, previews
+from pap.staff import context, feedback, maps, previews
 from pap.staff import permissions as allowed
 from pap.staff import registry as r
 from pap.staff import warnings as warn
 from pap.staff.actor import actor
-from pap.staff.edits import EditError, Editor
+from pap.staff.edits import EditError, Editor, Record
 from pap.util.constants import NO_STORE
 from pap.util.response import ApiError, unavailable
 
@@ -435,6 +435,17 @@ class PersonView(_StaffView):
         )
 
 
+def _admin_only_boundary(e: Editor, record: Record) -> None:
+    """Withdrawing or restoring a shape changes the public map, which an admin decides."""
+    if record.kind.code == "boundary" and e.principal is not None and not e.principal.is_admin:
+        raise EditError(
+            403,
+            "role_required",
+            "Only an admin may take a shape off the map or bring one back.",
+            {"roles": ["admin"]},
+        )
+
+
 class RecordView(_StaffView):
     def get(self, request: Request, ref: str) -> Response:
         def work(e: Editor) -> Any:
@@ -465,6 +476,7 @@ class RecordView(_StaffView):
     def delete(self, request: Request, ref: str) -> Response:
         def work(e: Editor) -> Any:
             record = e.find(_ref(ref))
+            _admin_only_boundary(e, record)
             e.lock(record)
             body, codes = warn.accepted(request.data)
             found_warnings = warn.for_withdraw(e, record)
@@ -479,6 +491,7 @@ class RestoreView(_StaffView):
     def post(self, request: Request, ref: str) -> Response:
         def work(e: Editor) -> Any:
             record = e.find(_ref(ref))
+            _admin_only_boundary(e, record)
             e.lock(record)
             return previews.for_restore(e, record, e.restore(record, request.data))
 
@@ -749,6 +762,48 @@ class FeaturesView(_StaffView):
         )
 
 
+class MapSettingsView(_StaffView):
+    """What the public map shows: every staff role sees it, admins change it."""
+
+    write_roles = allowed.ADMIN_ONLY
+
+    def get(self, request: Request) -> Response:
+        state = request.query_params.get("state", "")
+        return Response(self.run(request, lambda e: maps.settings(e, state), write=False))
+
+    def patch(self, request: Request) -> Response:
+        return Response(self.run(request, lambda e: maps.set_settings(e, request.data), write=True))
+
+
+class MapUploadView(_StaffView):
+    def get(self, request: Request, pk: UUID) -> Response:
+        return Response(self.run(request, lambda e: maps.read_upload(e, pk), write=False))
+
+
+class MapUploadShapesView(_StaffView):
+    """GET: the preview, new shapes beside the ones shown now."""
+
+    def get(self, request: Request, pk: UUID) -> Response:
+        return Response(
+            self.run(
+                request, lambda e: maps.upload_shapes(e, pk, request.query_params), write=False
+            )
+        )
+
+
+class MapUploadActionView(_StaffView):
+    """POST map-uploads/{id}/publish | take-back. Admins only; ?check=1 previews."""
+
+    write_roles = allowed.ADMIN_ONLY
+
+    def post(self, request: Request, pk: UUID, action: str) -> Response:
+        work = {"publish": maps.publish, "take-back": maps.take_back}.get(action)
+        if work is None:
+            raise ApiError(404, "not_found", f"No map upload action {action!r}.")
+        check = _checking(request)
+        return Response(self.run(request, lambda e: work(e, pk, request.data, check), write=True))
+
+
 class RtiRequestsView(_StaffView):
     def get(self, request: Request) -> Response:
         from pap.staff import triage
@@ -913,6 +968,22 @@ class ImagesView(_FileView):
         return self.created(
             request, lambda e, alias: files.add_image(e, alias, _ref(ref), upload, form)
         )
+
+
+class MapUploadsView(_FileView):
+    """GET: the uploads of map shapes. POST: check a file and keep it for an admin."""
+
+    def get(self, request: Request) -> Response:
+        return Response(
+            self.run(request, lambda e: maps.uploads(e, request.query_params), write=False)
+        )
+
+    def post(self, request: Request) -> Response:
+        from pap.staff import files
+
+        self.limit = files.MAX_BOUNDARY_BYTES
+        upload, form = self.sent(request)
+        return self.created(request, lambda e, alias: maps.add_upload(e, alias, upload, form))
 
 
 class BoundariesView(_FileView):
