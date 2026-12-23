@@ -17,6 +17,7 @@ from django.db import connection
 from django.test import Client, override_settings
 
 from pap.api.tests import pages
+from pap.reader.tests.helpers import reader_client, send_message
 from pap.staff.tests.test_edits import ON, REASON, send, url
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
@@ -47,16 +48,14 @@ def one(sql: str, *params: Any) -> Any:
 
 
 def file_report(client: Client, key: str, **extra: Any) -> str:
-    payload = {
-        "issue_kind": "number_wrong",
-        "description": "The seat's name is misspelt",
-        "page_path": "/en/kl/ac/2008/77",
-        "submission_key": key,
+    extra.setdefault("issue_kind", "number_wrong")
+    return send_message(
+        reader_client(f"reader{key[-3:]}@example.com"),
+        text="The seat's name is misspelt",
+        page_path="/en/kl/ac/2008/77",
+        submission_key=key,
         **extra,
-    }
-    response = client.post("/api/v1/reports", payload, content_type="application/json")
-    assert response.status_code == 201, response.json()
-    return str(response.json()["data"]["reference"])
+    )
 
 
 def act(client: Client, reference: str, action: str, body: dict[str, Any]) -> Any:

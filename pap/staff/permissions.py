@@ -4,11 +4,12 @@
 |---------------------------------------------------------------|-------------------|
 | Read anything on /staff/v1/ (records, lists, reports, queues)  | every staff role  |
 | Add, correct, withdraw, restore records; official IDs; files   | editor            |
-| Reference lists, readers' reports, RTI requests                | editor            |
+| Reference lists, readers' messages and replies, RTI requests   | editor            |
 | Person merges and the merge queue                              | editor            |
 | Verified                                                       | checker           |
 | Collection template check and upload                           | extractor         |
 | Staff accounts and roles (/staff/v1/users)                     | admin             |
+| Block a reader; switch the reader features on or off           | admin             |
 
 A view sets `read_roles` and `write_roles` from here; pap/accounts/permissions.py enforces
 them, and pap/staff/tests/test_permissions.py checks every route against this table. Writes

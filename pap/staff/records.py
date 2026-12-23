@@ -52,7 +52,7 @@ from rest_framework.views import APIView
 from pap.accounts.authentication import StaffJWTAuthentication
 from pap.accounts.permissions import StaffOnly, roles_for
 from pap.api.reports.throttles import ReportRateThrottle
-from pap.staff import context, previews
+from pap.staff import context, feedback, previews
 from pap.staff import permissions as allowed
 from pap.staff import registry as r
 from pap.staff import warnings as warn
@@ -667,8 +667,12 @@ class ReportsView(_StaffView):
     def get(self, request: Request) -> Response:
         from pap.staff import triage
 
-        state = request.query_params.get("state") or None
-        return Response(self.run(request, lambda e: triage.reports(e, state), write=False))
+        state, kind, offset = (
+            request.query_params.get(name) or None for name in ("state", "type", "offset")
+        )
+        return Response(
+            self.run(request, lambda e: triage.reports(e, state, kind, offset), write=False)
+        )
 
 
 class ReportView(_StaffView):
@@ -679,7 +683,7 @@ class ReportView(_StaffView):
 
 
 class ReportActionView(_StaffView):
-    """POST reports/{ref}/check | sources | close."""
+    """POST reports/{ref}/check | sources | close | reply."""
 
     def post(self, request: Request, reference: str, action: str) -> Response:
         from pap.staff import triage
@@ -689,11 +693,60 @@ class ReportActionView(_StaffView):
             "sources": triage.add_report_source,
             "close": triage.close_report,
         }
+        if action == "reply":
+            result = self.run(
+                request, lambda e: feedback.add_reply(e, reference, request.data), write=True
+            )
+            if not result["check"]:
+                result |= _deliver(request, reference, UUID(result["reply_id"]))
+            return Response(result, status=201 if result["added"] and not result["check"] else 200)
         work = actions.get(action)
         if work is None:
             raise ApiError(404, "not_found", f"No report action {action!r}.")
         result = self.run(request, lambda e: work(e, reference, request.data), write=True)
         return Response(result, status=201 if action == "sources" and not result["check"] else 200)
+
+
+def _deliver(request: Request, reference: str, reply_id: UUID) -> dict[str, Any]:
+    try:
+        return feedback.deliver(_alias(), actor(request).id, reference, reply_id)
+    except EditError as exc:
+        raise ApiError(exc.status, exc.code, exc.message, exc.details) from exc
+
+
+class ReportReplySendView(_StaffView):
+    """POST reports/{ref}/replies/{id}/send: try a failed email again."""
+
+    def post(self, request: Request, reference: str, pk: UUID) -> Response:
+        return Response(_deliver(request, reference, pk))
+
+
+class ReaderBlockView(_StaffView):
+    """POST readers/{id}/block | unblock. Admins only."""
+
+    write_roles = allowed.ADMIN_ONLY
+
+    def post(self, request: Request, pk: UUID, action: str) -> Response:
+        if action not in ("block", "unblock"):
+            raise ApiError(404, "not_found", f"No reader action {action!r}.")
+        blocked = action == "block"
+        return Response(
+            self.run(request, lambda e: feedback.set_blocked(e, pk, blocked), write=True)
+        )
+
+
+class FeaturesView(_StaffView):
+    """The reader features: every staff role sees them, admins switch them."""
+
+    write_roles = allowed.ADMIN_ONLY
+
+    def get(self, request: Request) -> Response:
+        return Response(self.run(request, feedback.features, write=False))
+
+    def patch(self, request: Request) -> Response:
+        return Response(
+            self.run(request, lambda e: feedback.set_features(e, request.data), write=True)
+        )
 
 
 class RtiRequestsView(_StaffView):

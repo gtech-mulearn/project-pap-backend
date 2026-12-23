@@ -2,17 +2,21 @@
 
 Reports (the public intake writes them; nothing here is public):
 
-    GET  /staff/v1/reports?state=received          newest first
+    GET  /staff/v1/reports?state=received&type=comment&offset=0    newest first
     GET  /staff/v1/reports/{RPT-2032-0001}
     POST /staff/v1/reports/{ref}/check             received -> checked
     POST /staff/v1/reports/{ref}/sources           a document that came with the report
     POST /staff/v1/reports/{ref}/close             {resolution, note, claim_id | record_id}
+    POST /staff/v1/reports/{ref}/reply             see feedback.py
 
 A report is closed once, as `corrected` or `explained`, and closing writes the dated public
 note on the record (correction_note, append-only). `corrected` names the claim that made the
 correction: a staff edit (a claim that supersedes another) of the reported record, made after
 the report came in. That claim gets a `report_correction` event naming the report, which is
 never a verification. Nothing reopens a closed report; a new report starts again.
+
+Two more ways to close leave nothing public: `answered` (a reply was written) and `rejected`
+(spam, abuse or not for us). A private comment ends only in one of these.
 
 RTI requests (the private register behind "Requested by RTI"):
 
@@ -36,7 +40,7 @@ from typing import TYPE_CHECKING, Any
 
 from pap.ingest.text import personal_data_error
 from pap.shared.constants import LANGUAGES
-from pap.staff import checks
+from pap.staff import checks, feedback
 from pap.staff import registry as r
 from pap.staff.edits import DEFAULT_STATE, EditError, _today, bad, parse_request
 
@@ -44,7 +48,10 @@ if TYPE_CHECKING:
     from pap.staff.edits import Editor
 
 REPORT_STATES = ("received", "checked", "closed")
-RESOLUTIONS = ("corrected", "explained")
+REPORT_TYPES = ("correction", "missing_source", "record_submission", "right_of_reply", "comment")
+PUBLIC_RESOLUTIONS = ("corrected", "explained")
+PRIVATE_RESOLUTIONS = ("answered", "rejected")
+RESOLUTIONS = PUBLIC_RESOLUTIONS + PRIVATE_RESOLUTIONS
 CORRECTION_EVENT = "report_correction"
 RTI_OUTCOMES = ("answered", "refused")
 _REFERENCE = re.compile(r"RPT-[0-9]{4}-[0-9]{4,}")
@@ -139,21 +146,35 @@ def _report_row(editor: Editor, row: tuple[Any, ...]) -> dict[str, Any]:
         "received_at": row[11].isoformat() if row[11] else None,
         "closed_at": row[12].isoformat() if row[12] else None,
         "sources": sources,
+        "sender": feedback.sender(editor, row[0]),
+        "replies": feedback.replies(editor, row[0]),
     }
 
 
-def reports(editor: Editor, state: str | None) -> dict[str, Any]:
+def reports(
+    editor: Editor, state: str | None, kind: str | None = None, offset: str | None = None
+) -> dict[str, Any]:
     if state is not None and state not in REPORT_STATES:
         raise bad(f"`state` is one of: {', '.join(REPORT_STATES)}")
+    if kind is not None and kind not in REPORT_TYPES:
+        raise bad(f"`type` is one of: {', '.join(REPORT_TYPES)}")
+    if offset is not None and not re.fullmatch(r"[0-9]{1,7}", offset):
+        raise bad("`offset` is a whole number")
+    total = editor.ledger.fetch_required(
+        "SELECT count(*) FROM report r WHERE (%s::text IS NULL OR r.workflow_state_code = %s) "
+        "AND (%s::text IS NULL OR r.report_type_code = %s)",
+        (state, state, kind, kind),
+    )[0]
     editor.ledger.cursor.execute(
         f"SELECT {_REPORT_COLUMNS} FROM report r "  # noqa: S608 - columns are a literal above
         "LEFT JOIN entity e ON e.id = r.target_entity_id "
-        "WHERE %s::text IS NULL OR r.workflow_state_code = %s "
-        "ORDER BY r.created_at DESC LIMIT %s",
-        (state, state, MAX_LISTED),
+        "WHERE (%s::text IS NULL OR r.workflow_state_code = %s) "
+        "AND (%s::text IS NULL OR r.report_type_code = %s) "
+        "ORDER BY r.created_at DESC, r.id DESC LIMIT %s OFFSET %s",
+        (state, state, kind, kind, MAX_LISTED, int(offset or 0)),
     )
     rows = editor.ledger.cursor.fetchall()
-    return {"reports": [_report_row(editor, row) for row in rows]}
+    return {"reports": [_report_row(editor, row) for row in rows], "total": total}
 
 
 def _report(editor: Editor, reference: str, *, lock: bool = False) -> tuple[Any, ...]:
@@ -216,6 +237,33 @@ def add_report_source(editor: Editor, reference: str, body: Any) -> dict[str, An
     return {"reference": reference, "source": source.hash12 or None, "added": True}
 
 
+def _close_privately(
+    editor: Editor, row: tuple[Any, ...], given: dict[str, Any], resolution: str
+) -> dict[str, Any]:
+    """Close without anything public: no note and no claim event."""
+    if extra := sorted(k for k in ("note", "claim_id", "record_id") if given.get(k)):
+        raise bad(f"`{resolution}` leaves nothing public: leave out {', '.join(extra)}")
+    if row[13] is not None:
+        home = editor.ledger.fetch_required(
+            "SELECT state_code FROM entity WHERE id = %s", (row[13],)
+        )
+        editor.allow(home[0])
+    if resolution == "answered" and not feedback.replies(editor, row[0]):
+        raise EditError(409, "no_reply", "Write a reply before closing this as answered.")
+    editor.ledger.cursor.execute(
+        "UPDATE report SET workflow_state_code = 'closed', resolution_code = %s, "
+        "closed_at = now() WHERE id = %s",
+        (resolution, row[0]),
+    )
+    return {
+        "reference": row[1],
+        "state": "closed",
+        "resolution": resolution,
+        "record_id": row[6],
+        "note": None,
+    }
+
+
 def close_report(editor: Editor, reference: str, body: Any) -> dict[str, Any]:
     """Close a report as corrected (naming the correcting claim) or explained, and put the
     dated note on the record's page."""
@@ -226,6 +274,10 @@ def close_report(editor: Editor, reference: str, body: Any) -> dict[str, Any]:
     resolution = given.get("resolution")
     if resolution not in RESOLUTIONS:
         raise bad(f"`resolution` is one of: {', '.join(RESOLUTIONS)}")
+    if resolution in PRIVATE_RESOLUTIONS:
+        return _close_privately(editor, row, given, resolution)
+    if row[2] == "comment":
+        raise bad("a comment is private: close it as `answered` or `rejected`")
     note = _text_map(given.get("note"), "note")
     target = row[13]
     if given.get("record_id"):
