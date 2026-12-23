@@ -10,6 +10,9 @@
 | Collection template check and upload                           | extractor         |
 | Staff accounts and roles (/staff/v1/users)                     | admin             |
 | Block a reader; switch the reader features on or off           | admin             |
+| Upload map shapes (they wait, not public)                     | editor            |
+| Publish or take back map shapes; map settings                 | admin             |
+| Withdraw or restore one shape (`boundary` record)             | admin             |
 
 A view sets `read_roles` and `write_roles` from here; pap/accounts/permissions.py enforces
 them, and pap/staff/tests/test_permissions.py checks every route against this table. Writes

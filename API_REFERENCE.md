@@ -28,9 +28,19 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
-### Unreleased (branch `feat/reader-feedback`, 23 December 2026)
+### Unreleased: the public map (`feat/public-map`, 23 December 2026)
 
-Readers can rate works and send private messages; staff answer by email. Full description: [section 25](#25-readers-ratings-and-messages) and [section 36](#36-readers-messages-and-switches). It is off (`503`) until the server sets `PAP_READER_ENABLED`. **Database:** alter `0025_reader_feedback.sql`; apply it before deploying.
+People can find their area on a map. Full description: [section 39](#39-the-map). The map starts **off**; an admin turns it on in the console. **Database:** alter `0026_map.sql`; apply it before deploying.
+
+- **New `GET /api/v1/map/config`, `/map/shapes` and `/map/pins/{pin}`.**
+- **New `GET` and `PATCH /staff/v1/settings/map`:** what the map shows. Every staff role reads it, an admin changes it.
+- **New `/staff/v1/map-uploads`:** an editor uploads a file of shapes, an admin publishes it or takes it back.
+- **Breaking: `POST /staff/v1/records/{id}/boundaries` no longer puts a shape live.** It answers `status: "waiting"` and an `upload` ID; an admin publishes that upload. Until then the version is not in the `GET` list.
+- **Breaking: only an admin may withdraw or restore a `boundary` record** (`403 role_required` for an editor).
+
+### 23 December 2026, readers' ratings and messages (dev server, commit `0e3cd25`)
+
+Readers can rate works and send private messages; staff answer by email. Full description: [section 25](#25-readers-ratings-and-messages) and [section 36](#36-readers-messages-and-switches). It is live and switched on on the dev server. On any other server it is off (`503`) until `PAP_READER_ENABLED` is set. **Database:** alter `0025_reader_feedback.sql`; apply it before deploying.
 
 - **Breaking: `POST /api/v1/reports` is gone.** It answers `410 gone`. Anonymous reports ended: a reader now proves an email (or phone) first and sends the report with `POST /api/v1/reader/messages`, so that staff can answer.
   - `description` is now `text`, and `suggested_url` is now `document_url`.
@@ -175,6 +185,10 @@ Readers can rate works and send private messages; staff answer by email. Full de
 36. [Readers' messages and switches](#36-readers-messages-and-switches)
 37. [RTI register](#37-rti-register)
 38. [Data sheet upload](#38-data-sheet-upload)
+
+**Part 4: The map**
+
+39. [The map](#39-the-map)
 
 **Appendices**
 - [A. Every route at a glance](#appendix-a-every-route-at-a-glance)
@@ -6648,6 +6662,8 @@ Every staff route needs a role. Admin may do everything, in every state.
 | Readers' messages (check, reply, close), RTI requests | ✓ | ✓ | | |
 | Block or unblock a reader; change the reader switches | ✓ | | | |
 | Person merges and the merge queue | ✓ | ✓ | | |
+| Upload map shapes (they wait) | ✓ | ✓ | | |
+| Publish or take back map shapes; withdraw or restore one; map settings | ✓ | | | |
 | Document, image and boundary uploads | ✓ | ✓ | | |
 | Verified | ✓ | | ✓ | |
 | Data sheet check and upload | ✓ | | | ✓ |
@@ -10023,7 +10039,7 @@ A place's boundary versions, and a new version from a GeoJSON file up to 20 MB, 
 | `source` | yes | Where the shape comes from. |
 | `version_on`, `is_provisional` | no | Its date, and whether it is provisional. |
 
-Refusals: `422 invalid_shape` (the reason from PostGIS; shapes are never repaired), `409 taken` (the version key is used), `409 same_shape`. The place shows its newest live boundary that cites a publishable source. `GET` lists each version with its digest, size, area, `withdrawn` and `shown`.
+Refusals: `422 invalid_shape` (the reason from PostGIS; shapes are never repaired), `409 taken` (the version key is used), `409 same_shape`. The shape waits (`status: "waiting"`) until an admin publishes its `upload` ([section 39](#39-the-map)). The place shows its newest live boundary that cites a publishable source. `GET` lists each version with its digest, size, area, `withdrawn` and `shown`.
 
 Request (test data):
 
@@ -10058,7 +10074,9 @@ Cache-Control: no-store
     "publishable": true,
     "saved": true,
     "sha256": "a669542992975db18139bb666d9e1736de629be753199b57868a3bb7c7d3be2a",
-    "source": "a423e90c3767"
+    "source": "a423e90c3767",
+    "status": "waiting",
+    "upload": "01a2a2a5-faa3-7ffd-abcd-11e1ccb9d9af"
   },
   "error": null,
   "has_error": false,
@@ -11485,6 +11503,511 @@ Cache-Control: no-store
 
 # Appendices
 
+# Part 4: The map
+
+## 39. The map
+
+Readers find their area by going down the levels: Assembly seat, local body, ward. Shapes wait for an admin before anyone sees them. The reader's location is never sent to this API: the website finds the area in the shapes it has loaded.
+
+### `GET /api/v1/map/config`
+
+What the map shows now. Read it first, and again every few minutes while the map is open. `?state=` names the state (default `kl`). When the map is off, or no shape is left, the answer is only `{"enabled": false, "state": "kl"}`.
+
+```json
+{
+  "background": {
+    "code": "osm",
+    "credit": "© OpenStreetMap contributors",
+    "credit_url": "https://www.openstreetmap.org/copyright",
+    "max_zoom": 19,
+    "type": "raster",
+    "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+  },
+  "bounds": [
+    76.28,
+    9.98,
+    76.3,
+    10.0
+  ],
+  "enabled": true,
+  "levels": [
+    "ac",
+    "local_body",
+    "ward"
+  ],
+  "map_version": "c26fcf0cd3ea74e4",
+  "notice": {
+    "en": "Provisional boundary. The line on the map may not be exact.",
+    "ml": "താൽക്കാലിക അതിർത്തി. മാപ്പിലെ രേഖ കൃത്യമായിരിക്കണമെന്നില്ല."
+  },
+  "pin_search": true,
+  "start": {
+    "bounds": [
+      76.28,
+      9.98,
+      76.3,
+      10.0
+    ],
+    "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+    "name": {
+      "en": "Seat AC 77"
+    },
+    "type": "assembly_constituency"
+  },
+  "state": "kl",
+  "use_location": true
+}
+```
+
+- `background` is `null` for a plain map. `type` is `raster` (tile images) or `pmtiles` (one file). Show `credit` as a link to `credit_url`.
+- `start` is `null` when no starting place is set or it has lost its shape: open on `bounds` (west, south, east, north).
+- `map_version` changes when shapes are published, taken back or hidden, and when a setting changes. When it changes, load every shape again, so old and new shapes never mix.
+
+### `GET /api/v1/map/shapes?level=&within=&v=`
+
+The shapes of one level inside a place, as a GeoJSON FeatureCollection in `data`.
+
+| Parameter | Meaning |
+|---|---|
+| `level` | `ac`, `local_body`, `ward`, or `self` (the shape of `within` itself, for a small map on its page). |
+| `within` | A place ID. Wards need an Assembly seat or a local body. Local bodies need a seat or district. Assembly seats may go without it. |
+| `v` | The `map_version` from the config. A matching one is cached for an hour instead of a minute. |
+
+```json
+{
+  "features": [
+    {
+      "bbox": [
+        76.28,
+        9.98,
+        76.29,
+        9.99
+      ],
+      "geometry": {
+        "coordinates": [
+          [
+            [
+              [
+                76.28,
+                9.98
+              ],
+              [
+                76.29,
+                9.98
+              ],
+              [
+                76.29,
+                9.99
+              ],
+              [
+                76.28,
+                9.99
+              ],
+              [
+                76.28,
+                9.98
+              ]
+            ]
+          ]
+        ],
+        "type": "MultiPolygon"
+      },
+      "id": "ocd-division/country:in/state:kl/gp:G1/delimitation:2025/ward:1",
+      "properties": {
+        "assembly_seats": [
+          {
+            "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+            "name": {
+              "en": "Seat AC 77"
+            }
+          },
+          {
+            "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:78",
+            "name": {
+              "en": "Seat AC 78"
+            }
+          }
+        ],
+        "boundary": {
+          "claim_id": "01a2a2a5-f9be-74fd-994e-8d973361caca",
+          "source": "a423e90c3767",
+          "source_url": "https://example.org/lgd/2025",
+          "value": "7f8139f570dbf3417157f6cebbd92844f6814500b455084f984ec425d101e74c",
+          "verified": false,
+          "verified_by": null
+        },
+        "boundary_version": "2025",
+        "delimitation_year": 2025,
+        "id": "ocd-division/country:in/state:kl/gp:G1/delimitation:2025/ward:1",
+        "local_body_type": "gp",
+        "name": null,
+        "number": 1,
+        "provisional": true,
+        "seat_type": null,
+        "slug": "ward-1",
+        "type": "ward"
+      },
+      "type": "Feature"
+    }
+  ],
+  "map_version": "c26fcf0cd3ea74e4",
+  "missing": [
+    {
+      "delimitation_year": 2025,
+      "id": "ocd-division/country:in/state:kl/gp:G1/delimitation:2025/ward:2",
+      "local_body_type": "gp",
+      "name": null,
+      "number": 2,
+      "seat_type": null,
+      "slug": "ward-2",
+      "type": "ward"
+    }
+  ],
+  "open_download": false,
+  "sources": [
+    {
+      "licence": "not_recorded",
+      "open_download": false,
+      "publisher": {
+        "en": "Test Local Government Directory"
+      },
+      "source": "a423e90c3767",
+      "title": {
+        "en": "Local Government Directory extract"
+      },
+      "url": "https://example.org/lgd/2025"
+    }
+  ],
+  "type": "FeatureCollection"
+}
+```
+
+- `missing` lists places of this level that exist but have no shape: show "Shape not added yet" and keep them in the list beside the map.
+- `assembly_seats` names every seat a ward or local body lies in. A split ward is one whole shape, and it is in the answer of both seats.
+- `provisional: true`: show the config's `notice`.
+- Credit every entry of `sources`. Offer a download only when `open_download` is true.
+
+Errors: `400 bad_request` (a wrong level, or an area too big for the level), `404 map_off`, `404 level_off`, `404 not_found`.
+
+### `GET /api/v1/map/pins/{pin}`
+
+Every ward recorded for a PIN code. Several wards can share one PIN: show them all and let the reader choose. An unknown PIN answers an empty list. Errors: `400` (not 6 digits, or starts with 0), `404 pin_search_off`, `404 map_off`.
+
+```json
+{
+  "pin": "682011",
+  "wards": [
+    {
+      "assembly_seats": [
+        {
+          "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+          "name": {
+            "en": "Seat AC 77"
+          }
+        },
+        {
+          "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:78",
+          "name": {
+            "en": "Seat AC 78"
+          }
+        }
+      ],
+      "delimitation_year": 2025,
+      "has_shape": true,
+      "id": "ocd-division/country:in/state:kl/gp:G1/delimitation:2025/ward:1",
+      "local_body": {
+        "id": "ocd-division/country:in/state:kl/gp:G1",
+        "name": {
+          "en": "Test Grama Panchayat"
+        }
+      },
+      "local_body_type": "gp",
+      "name": null,
+      "number": 1,
+      "seat_type": null,
+      "slug": "ward-1",
+      "type": "ward"
+    }
+  ]
+}
+```
+
+### `GET` and `PATCH /staff/v1/settings/map`
+
+Every staff role may read the settings; only an admin may change them. `?state=` on `GET`, `state` in the `PATCH` body (default `kl`).
+
+```json
+{"version": "01a2a2a5-fa28-79ae-9462-51aa2a1f744a", "reason": "The map is checked.", "settings": {"enabled": true, "background": "osm"}}
+```
+
+`version` is the one from the last answer (an empty text when nothing was ever changed). If someone changed a setting since, the answer is `409 changed_meanwhile`: reload and try again.
+
+| Setting | Value | Refused when |
+|---|---|---|
+| `enabled` | true or false (default false) | on with no published shape: `409 no_shapes` |
+| `levels` | list of `ac`, `local_body`, `ward` | empty: `400` (turn the map off instead) |
+| `background` | `none`, `own_streets`, `osm` | not on this list: `400`; no file address on this server: `409 not_set_up` |
+| `use_location` | true or false | |
+| `pin_search` | true or false (default false) | on with no PIN codes loaded: `409 no_pin_data` |
+| `start_place` | ID of a seat or district, or null | it has no shape: `409 no_shape` |
+| `notice` | `{"en": ..., "ml": ...}` | a language is missing or empty, or the Malayalam is not in Malayalam script: `400` |
+
+```json
+{
+  "choices": {
+    "backgrounds": [
+      {
+        "code": "none",
+        "label": "No background",
+        "set_up": true
+      },
+      {
+        "code": "own_streets",
+        "label": "Our own street map",
+        "set_up": false
+      },
+      {
+        "code": "osm",
+        "label": "OpenStreetMap",
+        "set_up": true
+      }
+    ],
+    "levels": [
+      "ac",
+      "local_body",
+      "ward"
+    ]
+  },
+  "places_with_a_shape": 3,
+  "places_with_hidden_shapes": 0,
+  "settings": [
+    {
+      "changed_at": "2026-12-23T11:25:15.045501+00:00",
+      "changed_by": "Map Admin",
+      "code": "enabled",
+      "label": "Map",
+      "reason": {
+        "en": "Spelling fixed from the official list."
+      },
+      "value": true
+    },
+    {
+      "changed_at": null,
+      "changed_by": null,
+      "code": "levels",
+      "label": "Levels shown",
+      "reason": null,
+      "value": [
+        "ac",
+        "local_body",
+        "ward"
+      ]
+    },
+    {
+      "changed_at": "2026-12-23T11:25:15.045501+00:00",
+      "changed_by": "Map Admin",
+      "code": "background",
+      "label": "Street background",
+      "reason": {
+        "en": "Spelling fixed from the official list."
+      },
+      "value": "osm"
+    },
+    {
+      "changed_at": null,
+      "changed_by": null,
+      "code": "use_location",
+      "label": "Use my location",
+      "reason": null,
+      "value": true
+    },
+    {
+      "changed_at": "2026-12-23T11:25:15.045501+00:00",
+      "changed_by": "Map Admin",
+      "code": "pin_search",
+      "label": "PIN code search",
+      "reason": {
+        "en": "Spelling fixed from the official list."
+      },
+      "value": true
+    },
+    {
+      "changed_at": "2026-12-23T11:25:15.045501+00:00",
+      "changed_by": "Map Admin",
+      "code": "start_place",
+      "label": "Starting place",
+      "reason": {
+        "en": "Spelling fixed from the official list."
+      },
+      "value": "ocd-division/country:in/state:kl/delimitation:2008/ac:77"
+    },
+    {
+      "changed_at": null,
+      "changed_by": null,
+      "code": "notice",
+      "label": "Notice on provisional boundaries",
+      "reason": null,
+      "value": {
+        "en": "Provisional boundary. The line on the map may not be exact.",
+        "ml": "താൽക്കാലിക അതിർത്തി. മാപ്പിലെ രേഖ കൃത്യമായിരിക്കണമെന്നില്ല."
+      }
+    }
+  ],
+  "state": "kl",
+  "version": "01a2a2a5-fa28-79ae-9462-51aa2a1f744a"
+}
+```
+
+`places_with_hidden_shapes` counts places whose shapes are all withdrawn or cite a link-only source.
+
+### `POST /staff/v1/map-uploads`
+
+An editor sends one GeoJSON FeatureCollection (up to 20 MB and 5,000 shapes) as a form. It is checked and kept. **Nothing is public until an admin publishes it.** Add `?check=1` to see the report without keeping the file.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `file`, `reason`, `source` | yes | `source` as in [section 33](#33-files-documents-images-boundaries). |
+| `level` | yes | `district`, `pc`, `ac`, `local_body` or `ward`. |
+| `version_key` | yes | A name for this set, such as `2025`. One name means one shape of a place for ever. |
+| `delimitation_year` | seats and wards | The year of the seats or wards, such as `2025`. |
+| `state`, `version_on`, `is_provisional` | no | |
+
+Each feature names its place in `properties`: `place_id`, or `lgd_code`, or `sec_code` (local bodies). A ward may use its local body's `lgd_code` or `sec_code` with `ward_number`. A name is never enough. Optional: `name` (compared with PAP's), `is_partial` (true: only a part of the place, left out).
+
+```json
+{
+  "check": false,
+  "counts": {
+    "read": 2,
+    "ready": 1,
+    "refused": 1,
+    "same": 0
+  },
+  "created": true,
+  "decided_at": null,
+  "decided_by": null,
+  "decision_reason": null,
+  "file_name": "wards.geojson",
+  "id": "01a2a2a5-faa3-7ffd-abcd-11e1ccb9d9af",
+  "is_provisional": true,
+  "level": "ward",
+  "problems": [
+    {
+      "code": "unknown_place",
+      "label": "ocd-division/country:in/state:kl/gp:G1/delimitation:2025/ward:9",
+      "message": "No ward of 2025 in PAP has this ID or code (or it is withdrawn).",
+      "place": null,
+      "refused": true,
+      "row": 2
+    },
+    {
+      "code": "name_differs",
+      "label": "Kaloor",
+      "message": "The file calls it 'Kaloor', PAP calls it 'ocd-division/country:in/state:kl/gp:G1/delimitation:2025/ward:2'.",
+      "place": "ocd-division/country:in/state:kl/gp:G1/delimitation:2025/ward:2",
+      "refused": false,
+      "row": 1
+    }
+  ],
+  "reason": {
+    "en": "Spelling fixed from the official list."
+  },
+  "saved": true,
+  "source": {
+    "id": "a423e90c3767",
+    "publishable": true,
+    "title": {
+      "en": "Local Government Directory extract"
+    }
+  },
+  "state": "kl",
+  "status": "waiting",
+  "uploaded_at": "2026-12-23T11:25:15.045501+00:00",
+  "uploaded_by": "Map Admin",
+  "version_key": "2025-b",
+  "version_on": null,
+  "warnings": [
+    {
+      "code": "rows_left_out",
+      "field": null,
+      "links": [],
+      "message": "1 shape(s) of the file are left out.",
+      "needs_accepting": true
+    },
+    {
+      "code": "name_differs",
+      "field": null,
+      "links": [
+        {
+          "id": "ocd-division/country:in/state:kl/gp:G1/delimitation:2025/ward:2",
+          "label": "Kaloor"
+        }
+      ],
+      "message": "1 name(s) in the file differ from PAP's: check they are the same places.",
+      "needs_accepting": true
+    }
+  ]
+}
+```
+
+- `counts`: `ready` will be published, `same` is shown already, `refused` is left out.
+- `problems[].code` with `refused: true`: `no_identifier`, `unknown_place`, `several_places`, `wrong_year`, `twice`, `partial`, `bad_shape`, `invalid_shape`, `swapped`, `outside_state`, `version_taken`. With `refused: false`: `neighbours_overlap`, `area_changed`, `name_differs`, `shape_missing`.
+- A file with nothing new answers `200` with `status: "unchanged"`. A file with no usable shape answers `422 nothing_usable` with its problems.
+
+### `GET /staff/v1/map-uploads`, `/{id}` and `/{id}/shapes`
+
+The list (`?state=&limit=&offset=`), one upload's report, and its preview: `new` and `shown_now`, two FeatureCollections to draw over each other (`?limit=` up to 500, `next_offset`). `status` is `waiting`, `published` or `taken_back`.
+
+### `POST /staff/v1/map-uploads/{id}/publish` and `/take-back`
+
+Admins only. Body: `reason`, and `accept_warnings` with the codes of the warnings that need it. `?check=1` tries it without saving. All shapes go live together or none do. Taking back shows the earlier shapes again, and a taken-back upload can be published again.
+
+`take-back` also answers `effect`: how many places show an earlier shape again (`earlier_shape_shown`), have none left (`no_shape`), or do not change (`unchanged`).
+
+| Code | Meaning |
+|---|---|
+| `409 warnings_not_accepted` | `details.warnings` lists them, `details.missing` the codes to send. `no_shape_left` (take-back): some places will have no shape. |
+| `409 already_published`, `409 not_published` | Someone was first, or it was never published. |
+| `409 out_of_date` | A place or its shape changed after the check: upload the file again. |
+| `409 newer_shape` | A newer shape exists, so this one would not show: upload it under a new version name. |
+| `409 source_link_only` | The source is link-only, so the shapes would stay hidden. |
+
+A refused publish:
+
+```json
+{
+  "code": "warnings_not_accepted",
+  "details": {
+    "missing": [
+      "name_differs",
+      "rows_left_out"
+    ],
+    "warnings": [
+      {
+        "code": "rows_left_out",
+        "field": null,
+        "links": [],
+        "message": "1 shape(s) of the file are left out.",
+        "needs_accepting": true
+      },
+      {
+        "code": "name_differs",
+        "field": null,
+        "links": [
+          {
+            "id": "ocd-division/country:in/state:kl/gp:G1/delimitation:2025/ward:2",
+            "label": "Kaloor"
+          }
+        ],
+        "message": "1 name(s) in the file differ from PAP's: check they are the same places.",
+        "needs_accepting": true
+      }
+    ]
+  },
+  "message": "Read the warnings and send their codes in `accept_warnings` to save anyway."
+}
+```
+
 ## Appendix A: Every route at a glance
 
 Every address the backend answers, read from the backend's own URL list. "Who" is the role needed: **public** needs nothing, **staff** is any signed-in staff role, **self** is any signed-in person (even one with no role or a pending first-sign-in step), and a role name means that role or admin.
@@ -11524,6 +12047,9 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `GET` | `/api/v1/changes` | public | [23](#23-change-log) |
 | `GET` | `/api/v1/overview` | public | [24](#24-overview) |
 | `GET` | `/api/v1/works/{work_id}/rating` | public | [18](#18-works) |
+| `GET` | `/api/v1/map/config` | public | [39](#39-the-map) |
+| `GET` | `/api/v1/map/shapes` | public | [39](#39-the-map) |
+| `GET` | `/api/v1/map/pins/{pin}` | public | [39](#39-the-map) |
 | `GET` | `/api/v1/reader/settings` | public | [25](#25-readers-ratings-and-messages) |
 | `POST` | `/api/v1/reader/codes` | public | [25](#25-readers-ratings-and-messages) |
 | `POST` | `/api/v1/reader/codes/confirm` | public | [25](#25-readers-ratings-and-messages) |
@@ -11617,6 +12143,14 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `POST` | `/staff/v1/readers/{pk}/{block\|unblock}` | admin | [36](#36-readers-messages-and-switches) |
 | `GET` | `/staff/v1/settings/features` | staff | [36](#36-readers-messages-and-switches) |
 | `PATCH` | `/staff/v1/settings/features` | admin | [36](#36-readers-messages-and-switches) |
+| `GET` | `/staff/v1/settings/map` | staff | [39](#39-the-map) |
+| `PATCH` | `/staff/v1/settings/map` | admin | [39](#39-the-map) |
+| `POST` | `/staff/v1/map-uploads` | editor | [39](#39-the-map) |
+| `GET` | `/staff/v1/map-uploads` | staff | [39](#39-the-map) |
+| `GET` | `/staff/v1/map-uploads/{id}` | staff | [39](#39-the-map) |
+| `GET` | `/staff/v1/map-uploads/{id}/shapes` | staff | [39](#39-the-map) |
+| `POST` | `/staff/v1/map-uploads/{id}/publish` | admin | [39](#39-the-map) |
+| `POST` | `/staff/v1/map-uploads/{id}/take-back` | admin | [39](#39-the-map) |
 | `GET` | `/staff/v1/rti-requests` | staff | [37](#37-rti-register) |
 | `POST` | `/staff/v1/rti-requests` | editor | [37](#37-rti-register) |
 | `PATCH` | `/staff/v1/rti-requests/{pk}` | editor | [37](#37-rti-register) |

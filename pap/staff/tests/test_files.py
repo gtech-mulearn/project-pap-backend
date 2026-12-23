@@ -215,6 +215,13 @@ def boundary(client: Client, shape: bytes, version: str = "2025", **fields: Any)
     return upload(client, url(pages.WARD3, "/boundaries"), "ward.geojson", shape, **values)
 
 
+def publish(client: Client, sent: Any) -> Any:
+    """What an admin does with a shape that waits (the test client is an admin)."""
+    path = f"/staff/v1/map-uploads/{sent.json()['data']['upload']}/publish"
+    body = {"reason": REASON, "accept_warnings": ["area_changed"]}
+    return send(client, "post", path, body)
+
+
 def shown_boundary() -> Any:
     found = one("SELECT boundary_id FROM place_current WHERE public_id = %s", pages.WARD3)
     return None if found[0] is None else str(found[0])
@@ -228,6 +235,9 @@ def test_a_boundary_is_a_valid_sourced_shape(client: Client, loaded: None) -> No
     assert data["id"] == f"pap-boundary:{pages.WARD3}@2025"
     assert data["points"] == 5
     assert data["bounds"] == [76.28, 9.98, 76.29, 9.99]
+    assert data["status"] == "waiting"
+    assert shown_boundary() is None  # not public until an admin publishes it
+    assert publish(client, response).status_code == 200
     boundary_id = str(one("SELECT id FROM entity WHERE public_id = %s", data["id"])[0])
     assert shown_boundary() == boundary_id
     digest = one(
@@ -271,6 +281,7 @@ def test_a_boundary_is_a_valid_sourced_shape(client: Client, loaded: None) -> No
     # A newer version is shown; a link-only source is never shown; withdrawing goes back.
     newer = boundary(client, polygon(BIGGER), version="2026", version_on="2026-01-15")
     assert newer.status_code == 201, newer.json()
+    assert publish(client, newer).status_code == 200
     newer_id = str(one("SELECT id FROM entity WHERE public_id = %s", newer.json()["data"]["id"])[0])
     assert shown_boundary() == newer_id
     held = boundary(
@@ -281,13 +292,13 @@ def test_a_boundary_is_a_valid_sourced_shape(client: Client, loaded: None) -> No
     )
     assert held.status_code == 201, held.json()
     assert held.json()["data"]["publishable"] is False
+    assert publish(client, held).status_code == 409
     assert shown_boundary() == newer_id
     gone = send(client, "delete", url(newer.json()["data"]["id"]), {"reason": REASON})
     assert gone.status_code == 200, gone.json()
     assert shown_boundary() == boundary_id
     listed = client.get(url(pages.WARD3, "/boundaries")).json()["data"]["boundaries"]
     assert [(b["version_key"], b["withdrawn"], b["shown"]) for b in listed] == [
-        ("2027", False, False),
         ("2026", True, False),
         ("2025", False, True),
     ]

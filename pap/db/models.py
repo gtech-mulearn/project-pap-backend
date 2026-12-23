@@ -10,6 +10,7 @@ from .declarations import (
     AffidavitLiability,
 )
 from .elections import Candidacy, Contest, ElectionCurrent
+from .maps import Boundary, MapSetting, PinCodeWard
 from .observations import (
     CoverageEntry,
     FieldObservation,
@@ -57,6 +58,7 @@ __all__ = [
     "AffidavitCurrent",
     "AffidavitEducation",
     "AffidavitLiability",
+    "Boundary",
     "Candidacy",
     "Claim",
     "ClaimEvent",
@@ -79,6 +81,7 @@ __all__ = [
     "LoanCurrent",
     "LocalBodyDistrict",
     "Manifesto",
+    "MapSetting",
     "MoneyEvent",
     "OfficeTermCurrent",
     "OrganisationCurrent",
@@ -86,6 +89,7 @@ __all__ = [
     "PersonCurrent",
     "PersonLink",
     "PersonRedirect",
+    "PinCodeWard",
     "PlaceCurrent",
     "PlaceOverlap",
     "Post",

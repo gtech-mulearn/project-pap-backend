@@ -1947,6 +1947,109 @@ CREATE TABLE public.manifesto (
 COMMENT ON TABLE public.manifesto IS 'One manifesto across its language editions.';
 
 --
+-- Name: map_setting; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.map_setting (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    state_code text NOT NULL,
+    code text NOT NULL,
+    value jsonb NOT NULL,
+    reason jsonb NOT NULL,
+    CONSTRAINT map_setting_code_check CHECK ((code = ANY (ARRAY['enabled'::text, 'levels'::text, 'background'::text, 'use_location'::text, 'pin_search'::text, 'start_place'::text, 'notice'::text]))),
+    CONSTRAINT map_setting_reason_check CHECK ((jsonb_typeof(reason) = 'object'::text))
+);
+
+--
+-- Name: TABLE map_setting; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.map_setting IS 'Append-only. Each change an admin made to a state''s public map; the latest row of a code is its value now.';
+
+--
+-- Name: map_upload; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.map_upload (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    state_code text NOT NULL,
+    level_code text NOT NULL,
+    version_key text NOT NULL,
+    version_on date,
+    is_provisional boolean NOT NULL,
+    source_record_id uuid NOT NULL,
+    source_kind_code text NOT NULL,
+    source_locator jsonb NOT NULL,
+    file_name text NOT NULL,
+    file_sha256 bytea NOT NULL,
+    reason jsonb NOT NULL,
+    problems jsonb DEFAULT '[]'::jsonb NOT NULL,
+    CONSTRAINT map_upload_file_sha256_check CHECK ((octet_length(file_sha256) = 32)),
+    CONSTRAINT map_upload_level_code_check CHECK ((level_code = ANY (ARRAY['district'::text, 'pc'::text, 'ac'::text, 'local_body'::text, 'ward'::text]))),
+    CONSTRAINT map_upload_problems_check CHECK ((jsonb_typeof(problems) = 'array'::text))
+);
+
+--
+-- Name: TABLE map_upload; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.map_upload IS 'Private. One checked file of place shapes, waiting for an admin or published. Never changed.';
+
+--
+-- Name: map_upload_event; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.map_upload_event (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    upload_id uuid NOT NULL,
+    event_code text NOT NULL,
+    reason jsonb NOT NULL,
+    CONSTRAINT map_upload_event_event_code_check CHECK ((event_code = ANY (ARRAY['published'::text, 'taken_back'::text])))
+);
+
+--
+-- Name: TABLE map_upload_event; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.map_upload_event IS 'Private, append-only. An admin published an upload or took it back; the latest event is its state.';
+
+--
+-- Name: map_upload_item; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.map_upload_item (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    upload_id uuid NOT NULL,
+    row_number integer NOT NULL,
+    label text NOT NULL,
+    place_id uuid,
+    outcome_code text NOT NULL,
+    geometry public.geometry(MultiPolygon,4326),
+    geometry_sha256 bytea,
+    seen_boundary_id uuid,
+    boundary_id uuid,
+    CONSTRAINT map_upload_item_geometry_check CHECK (((outcome_code = 'refused'::text) OR public.st_isvalid(geometry))),
+    CONSTRAINT map_upload_item_outcome_code_check CHECK ((outcome_code = ANY (ARRAY['ready'::text, 'same'::text, 'refused'::text]))),
+    CONSTRAINT map_upload_item_ready_check CHECK (((outcome_code = 'refused'::text) OR ((place_id IS NOT NULL) AND (geometry IS NOT NULL) AND (geometry_sha256 IS NOT NULL))))
+);
+
+--
+-- Name: TABLE map_upload_item; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.map_upload_item IS 'Private. One shape of an upload: the place it matched, the boundary shown when it was checked, and the boundary it became when published.';
+
+--
 -- Name: merge_log; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4124,6 +4227,41 @@ ALTER TABLE ONLY public.manifesto
     ADD CONSTRAINT manifesto_pkey PRIMARY KEY (id);
 
 --
+-- Name: map_setting map_setting_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_setting
+    ADD CONSTRAINT map_setting_pkey PRIMARY KEY (id);
+
+--
+-- Name: map_upload_event map_upload_event_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_upload_event
+    ADD CONSTRAINT map_upload_event_pkey PRIMARY KEY (id);
+
+--
+-- Name: map_upload_item map_upload_item_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_upload_item
+    ADD CONSTRAINT map_upload_item_pkey PRIMARY KEY (id);
+
+--
+-- Name: map_upload_item map_upload_item_row_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_upload_item
+    ADD CONSTRAINT map_upload_item_row_key UNIQUE (upload_id, row_number);
+
+--
+-- Name: map_upload map_upload_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_upload
+    ADD CONSTRAINT map_upload_pkey PRIMARY KEY (id);
+
+--
 -- Name: merge_log merge_log_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5215,6 +5353,78 @@ CREATE INDEX manifesto_election_id_idx ON public.manifesto USING btree (election
 --
 
 CREATE INDEX manifesto_scope_place_id_idx ON public.manifesto USING btree (scope_place_id);
+
+--
+-- Name: map_setting_created_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX map_setting_created_by_idx ON public.map_setting USING btree (created_by);
+
+--
+-- Name: map_setting_latest_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX map_setting_latest_idx ON public.map_setting USING btree (state_code, code, id DESC);
+
+--
+-- Name: map_upload_created_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX map_upload_created_by_idx ON public.map_upload USING btree (created_by);
+
+--
+-- Name: map_upload_event_created_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX map_upload_event_created_by_idx ON public.map_upload_event USING btree (created_by);
+
+--
+-- Name: map_upload_event_upload_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX map_upload_event_upload_id_idx ON public.map_upload_event USING btree (upload_id, id DESC);
+
+--
+-- Name: map_upload_item_boundary_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX map_upload_item_boundary_id_idx ON public.map_upload_item USING btree (boundary_id);
+
+--
+-- Name: map_upload_item_geometry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX map_upload_item_geometry_idx ON public.map_upload_item USING gist (geometry);
+
+--
+-- Name: map_upload_item_place_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX map_upload_item_place_id_idx ON public.map_upload_item USING btree (place_id);
+
+--
+-- Name: map_upload_item_place_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX map_upload_item_place_key ON public.map_upload_item USING btree (upload_id, place_id) WHERE (outcome_code <> 'refused'::text);
+
+--
+-- Name: map_upload_item_seen_boundary_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX map_upload_item_seen_boundary_id_idx ON public.map_upload_item USING btree (seen_boundary_id);
+
+--
+-- Name: map_upload_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX map_upload_source_record_id_idx ON public.map_upload USING btree (source_record_id);
+
+--
+-- Name: map_upload_state_code_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX map_upload_state_code_idx ON public.map_upload USING btree (state_code, id DESC);
 
 --
 -- Name: merge_log_from_person_id_idx; Type: INDEX; Schema: public; Owner: -
@@ -6433,6 +6643,30 @@ CREATE TRIGGER manifesto_entity_types BEFORE INSERT OR UPDATE ON public.manifest
 --
 
 CREATE TRIGGER manifesto_own_entity BEFORE INSERT OR UPDATE ON public.manifesto FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('manifesto', 'state_code');
+
+--
+-- Name: map_setting map_setting_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER map_setting_append_only BEFORE DELETE OR UPDATE ON public.map_setting FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
+
+--
+-- Name: map_upload map_upload_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER map_upload_append_only BEFORE DELETE OR UPDATE ON public.map_upload FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
+
+--
+-- Name: map_upload_event map_upload_event_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER map_upload_event_append_only BEFORE DELETE OR UPDATE ON public.map_upload_event FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
+
+--
+-- Name: map_upload_item map_upload_item_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER map_upload_item_audit BEFORE UPDATE ON public.map_upload_item FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
 
 --
 -- Name: merge_log merge_log_append_only; Type: TRIGGER; Schema: public; Owner: -
@@ -8812,6 +9046,97 @@ ALTER TABLE ONLY public.manifesto
     ADD CONSTRAINT manifesto_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
 
 --
+-- Name: map_setting map_setting_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_setting
+    ADD CONSTRAINT map_setting_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: map_setting map_setting_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_setting
+    ADD CONSTRAINT map_setting_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
+-- Name: map_upload map_upload_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_upload
+    ADD CONSTRAINT map_upload_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: map_upload_event map_upload_event_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_upload_event
+    ADD CONSTRAINT map_upload_event_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: map_upload_event map_upload_event_upload_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_upload_event
+    ADD CONSTRAINT map_upload_event_upload_id_fkey FOREIGN KEY (upload_id) REFERENCES public.map_upload(id);
+
+--
+-- Name: map_upload_item map_upload_item_boundary_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_upload_item
+    ADD CONSTRAINT map_upload_item_boundary_id_fkey FOREIGN KEY (boundary_id) REFERENCES public.entity(id);
+
+--
+-- Name: map_upload_item map_upload_item_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_upload_item
+    ADD CONSTRAINT map_upload_item_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: map_upload_item map_upload_item_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_upload_item
+    ADD CONSTRAINT map_upload_item_place_id_fkey FOREIGN KEY (place_id) REFERENCES public.entity(id);
+
+--
+-- Name: map_upload_item map_upload_item_seen_boundary_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_upload_item
+    ADD CONSTRAINT map_upload_item_seen_boundary_id_fkey FOREIGN KEY (seen_boundary_id) REFERENCES public.entity(id);
+
+--
+-- Name: map_upload_item map_upload_item_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_upload_item
+    ADD CONSTRAINT map_upload_item_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: map_upload_item map_upload_item_upload_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_upload_item
+    ADD CONSTRAINT map_upload_item_upload_id_fkey FOREIGN KEY (upload_id) REFERENCES public.map_upload(id) DEFERRABLE INITIALLY DEFERRED;
+
+--
+-- Name: map_upload map_upload_source_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_upload
+    ADD CONSTRAINT map_upload_source_record_id_fkey FOREIGN KEY (source_record_id) REFERENCES public.entity(id);
+
+--
+-- Name: map_upload map_upload_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.map_upload
+    ADD CONSTRAINT map_upload_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
+
+--
 -- Name: merge_log merge_log_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10489,6 +10814,12 @@ GRANT SELECT ON TABLE public.affidavit_education TO pap_read;
 GRANT SELECT ON TABLE public.affidavit_liability TO pap_read;
 
 --
+-- Name: TABLE boundary; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.boundary TO pap_read;
+
+--
 -- Name: TABLE candidacy; Type: ACL; Schema: public; Owner: -
 --
 
@@ -10804,6 +11135,30 @@ GRANT SELECT ON TABLE public.local_body_type TO pap_read;
 GRANT SELECT ON TABLE public.manifesto TO pap_read;
 
 --
+-- Name: COLUMN map_setting.id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(id) ON TABLE public.map_setting TO pap_read;
+
+--
+-- Name: COLUMN map_setting.state_code; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(state_code) ON TABLE public.map_setting TO pap_read;
+
+--
+-- Name: COLUMN map_setting.code; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(code) ON TABLE public.map_setting TO pap_read;
+
+--
+-- Name: COLUMN map_setting.value; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(value) ON TABLE public.map_setting TO pap_read;
+
+--
 -- Name: TABLE money_event; Type: ACL; Schema: public; Owner: -
 --
 
@@ -10844,6 +11199,12 @@ GRANT SELECT ON TABLE public.person_link TO pap_read;
 --
 
 GRANT SELECT ON TABLE public.person_redirect TO pap_read;
+
+--
+-- Name: TABLE pin_code_ward; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.pin_code_ward TO pap_read;
 
 --
 -- Name: TABLE place_current; Type: ACL; Schema: public; Owner: -
@@ -11052,3 +11413,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0022', 'cov
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0023', 'verify_shown_claim', 'ba6ffb528feeba8503e40913ae93ebb9aac1902451e8e06411fbdf89789d7952');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0024', 'merged_people_read', '062003fd2a0a6abca42f5e4fdf0ebd0e22e4b917fd7cf9134ddac21c14b0e0af');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0025', 'reader_feedback', '6f809055151347150d2500b2b1fa1056474d0268de33bf8858af0be731630b58');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0026', 'map', 'f37edadcbf69f68e40290cea8e7debef14647b5ec4cda74656599125fc075c60');
