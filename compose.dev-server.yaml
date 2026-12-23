@@ -64,6 +64,22 @@ services:
       PAP_ARCHIVE_DIR: /data/archive
       # Largest document upload in MB, a whole number from 1 to 10 (default 10).
       PAP_MAX_DOCUMENT_MB: ${PAP_MAX_DOCUMENT_MB:-10}
+      # Readers' ratings and messages (/api/v1/reader/). Off (503) unless PAP_READER_ENABLED is
+      # true. Needs alter 0025, the reader_intake login, PAP_READER_KEY and an email provider.
+      PAP_READER_ENABLED: ${PAP_READER_ENABLED:-false}
+      POSTGRES_READER_USER: ${POSTGRES_READER_USER:-}
+      POSTGRES_READER_PASSWORD:
+      PAP_READER_KEY:
+      PAP_READER_PROXY_KEY:
+      PAP_READER_DAILY_EMAILS: ${PAP_READER_DAILY_EMAILS:-250}
+      PAP_READER_DAILY_SMS: ${PAP_READER_DAILY_SMS:-200}
+      PAP_EMAIL_HOST: ${PAP_EMAIL_HOST:-}
+      PAP_EMAIL_PORT: ${PAP_EMAIL_PORT:-587}
+      PAP_EMAIL_USER: ${PAP_EMAIL_USER:-}
+      PAP_EMAIL_PASSWORD:
+      PAP_EMAIL_USE_TLS: ${PAP_EMAIL_USE_TLS:-true}
+      PAP_EMAIL_FROM: ${PAP_EMAIL_FROM:-noreply@localhost}
+      PAP_SMS_BACKEND: ${PAP_SMS_BACKEND:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

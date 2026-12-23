@@ -2,17 +2,18 @@
 
 > **Who this is for:** everyone who builds on the Political Accountability Platform (PAP): the website and the staff console teams first, and also partners and researchers. You do not need to know the backend code. Every endpoint has a real request and a real answer that you can copy.
 
-PAP is an open, neutral record of who represents every place in India, what they promised, what public money was sanctioned and spent, and what the official record says happened. Every fact has a source. This document describes **every address the backend answers**: the public read API, the readers' error report form, staff sign-in, staff accounts, the staff edit API and the data sheet upload.
+PAP is an open, neutral record of who represents every place in India, what they promised, what public money was sanctioned and spent, and what the official record says happened. Every fact has a source. This document describes **every address the backend answers**: the public read API, readers' ratings and messages, staff sign-in, staff accounts, the staff edit API and the data sheet upload.
 
 | | |
 |---|---|
 | **Dev server** | `https://pap-api.devwithpranav.in` (shared test data; not the final site) |
 | **Public API** | `/api/v1/` (read-only, no key, JSON) |
+| **Readers' ratings and messages** | `/api/v1/reader/` (our own website only; sending needs a one-time code) |
 | **Staff API** | `/staff/v1/` (sign-in required) |
 | **Health checks** | `/health/`, `/health/ready/` |
 | **Answer format** | JSON, UTF-8, in one fixed envelope ([section 3](#3-the-answer-envelope)) |
 | **Schema version** | `1.0.0` (in every answer as `schema_version`) |
-| **Last checked against the code** | 20 December 2026 |
+| **Last checked against the code** | 23 December 2026 |
 
 ### About the examples
 
@@ -26,6 +27,21 @@ PAP is an open, neutral record of who represents every place in India, what they
 ## API changes
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
+
+### Unreleased (branch `feat/reader-feedback`, 23 December 2026)
+
+Readers can rate works and send private messages; staff answer by email. Full description: [section 25](#25-readers-ratings-and-messages) and [section 36](#36-readers-messages-and-switches). It is off (`503`) until the server sets `PAP_READER_ENABLED`. **Database:** alter `0025_reader_feedback.sql`; apply it before deploying.
+
+- **Breaking: `POST /api/v1/reports` is gone.** It answers `410 gone`. Anonymous reports ended: a reader now proves an email (or phone) first and sends the report with `POST /api/v1/reader/messages`, so that staff can answer.
+  - `description` is now `text`, and `suggested_url` is now `document_url`.
+  - `type: "error"` is new and required. `issue_kind` keeps its values.
+- **New `GET /api/v1/works/{id}/rating`:** the average score and the number of ratings, `1` to `10`, from the first rating. It is public opinion: never part of the work's own answer, its status or any total.
+- **New `/api/v1/reader/`:** `settings`, `codes`, `codes/confirm`, `me`, `sign-out`, `works/{id}/rating` and `messages`. The session is an httpOnly cookie, and no other website can call these addresses from a browser.
+- **New on staff reports:** each report has `sender` (masked email, blocked, deleted, who they say they are) and `replies`. The list accepts `type` and `offset`, and answers `total`. New type `comment`.
+- **New `POST /staff/v1/reports/{reference}/reply`** and **`…/replies/{reply_id}/send`:** answer a reader by email, and try a failed email again.
+- **New ways to close a report:** `answered` and `rejected`. They leave nothing public. A `comment` can be closed only these two ways. `corrected` and `explained` still put a note on the record's page.
+- **New `POST /staff/v1/readers/{id}/block` and `/unblock`** (admin).
+- **New `GET` and `PATCH /staff/v1/settings/features`:** every staff role sees the switches, an admin changes them. Phone verification starts **off**; everything else starts **on**.
 
 ### 23 December 2026
 
@@ -142,7 +158,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 22. [Search](#22-search)
 23. [Change log](#23-change-log)
 24. [Overview](#24-overview)
-25. [Report an error](#25-report-an-error)
+25. [Readers: ratings and messages](#25-readers-ratings-and-messages)
 
 **Part 3: Staff API (`/staff/v1/`)**
 
@@ -156,7 +172,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 33. [Files: documents, images, boundaries](#33-files-documents-images-boundaries)
 34. [Person merges](#34-person-merges)
 35. [Reference lists](#35-reference-lists)
-36. [Readers' reports](#36-readers-reports)
+36. [Readers' messages and switches](#36-readers-messages-and-switches)
 37. [RTI register](#37-rti-register)
 38. [Data sheet upload](#38-data-sheet-upload)
 
@@ -391,14 +407,17 @@ IDs are stable, never reused and never numbers. Use an ID exactly as an answer g
 A person who was merged into another keeps working: their old ID answers with the kept person, whose own `id` is in the answer. Redirect the page to that `id`.
 
 ### Cross-origin calls (CORS)
-- **Public API:** open to every origin.
+- **Public API:** open to every origin, for reading.
+- **Readers' addresses (`/api/v1/reader/`):** no CORS headers at all, although they are under `/api/v1/`. They hold private messages, so only our own website may use them, through its own server. A write from another origin gets `403 origin_not_allowed`.
 - **Staff API (`/staff/v1/`):** open to the origins the server lists in `PAP_STAFF_ALLOWED_ORIGINS` (`*` on dev).
 - **Sign-in calls (`/staff/v1/auth/`):** open only to the console origins in `PAP_AUTH_ALLOWED_ORIGINS`, with credentials (cookies). On dev that is `http://localhost:3000`. Any other origin gets `403 origin_not_allowed`.
 
 ### Rate limits
 | What | Limit | Answer when exceeded |
 |---|---|---|
-| Error reports (`POST /api/v1/reports`) | 10 an hour per connection | `429 too_many_requests` |
+| Reader codes (`/api/v1/reader/codes`, `/codes/confirm`) | 60 an hour per connection; to one email or phone: one a minute, 5 an hour, 10 a day | `429 too_many_requests` |
+| Reader codes, over everyone | 250 emails and 200 text messages in 24 hours (server settings) | `503 daily_limit` |
+| Other reader calls | 300 an hour per connection; 10 messages an hour per reader | `429 too_many_requests` |
 | Sign-in (`/auth/login`, `/auth/login/mfa`) | 10 a minute per connection, 20 an hour per account name | `429 too_many_requests` |
 | Staff writes (`POST`, `PUT`, `PATCH`, `DELETE` on `/staff/v1/`) | 600 an hour per connection | `429 too_many_requests` |
 | Data sheet uploads | 60 an hour per connection | `429 too_many_requests` |
@@ -425,11 +444,12 @@ Error text never contains stack traces, SQL or server names.
 |---|---|---|
 | 400 | `bad_request` | A parameter or the body was refused. The message says which. |
 | 401 | `unauthorised`, `token_invalid`, `session_ended` | Staff only: not signed in, or the token or session is no longer valid. |
-| 403 | `forbidden` and others | You may not do this. The staff codes are in [section 27](#27-roles-and-permissions). |
+| 403 | `forbidden` and others | You may not do this. The staff codes are in [section 27](#27-roles-and-permissions), the reader codes in [section 25](#25-readers-ratings-and-messages). |
 | 404 | `not_found` | No record with that ID, or no such address. |
 | 405 | `method_not_allowed` | Wrong method, such as `POST` to a read-only list. `details.allowed` lists the methods that work. |
 | 409 | `shared_slug` | `GET /people/{key}`: more than one person has this slug; `details.people` lists their IDs. |
 | 409 | various | Staff only: the change clashes with the current data ([section 29](#29-records-find-read-add-correct-withdraw)). |
+| 410 | `gone` | This address was retired. The message says what replaced it. |
 | 413 | `too_large` | Staff uploads: the file is too large. |
 | 415 | `unsupported_media_type` | Staff uploads: the file type is not accepted. |
 | 422 | various | Staff only: the change would break a rule. |
@@ -632,11 +652,11 @@ Wherever a page lists documents ("Sources", "Evidence", a work's paper trail), e
 
 ## 8. Who uses the platform: roles
 
-Six kinds of people touch PAP. Only four of them sign in.
+Six kinds of people touch PAP. Only four of them have staff accounts.
 
 | Role | Signs in? | What they do | 2FA |
 |---|---|---|---|
-| **Reader** | No | The public. Reads the website and the public API, and reports an error with `POST /api/v1/reports`. | n/a |
+| **Reader** | Only to send | The public. Reading needs nothing. To rate a work or send a private message, a reader proves an email (and a phone, when that is switched on) with a one-time code ([section 25](#25-readers-ratings-and-messages)). This is not a staff account and holds no role. | n/a |
 | **Collector** | No | A research team member who fills the data collection workbook (Excel) from official documents. They never use the platform directly. | n/a |
 | **Extractor** | Yes | Uploads a filled workbook to the platform (the data sheet upload, [section 38](#38-data-sheet-upload)). The loaded values go live with a **?**. | optional |
 | **Checker** | Yes | Reviews what was loaded, with its source, and clicks **Verified** on each record ([section 30](#30-verified)). The **?** then drops. | optional |
@@ -656,7 +676,7 @@ flowchart LR
     V --> R
 ```
 
-- **Nobody can sign up.** The database manager creates the first admin. Admins create every other account and grant its roles.
+- **Nobody can sign up for staff work.** The database manager creates the first admin. Admins create every other account and grant its roles.
 - **One person may hold several roles.** For example, a checker who is also an extractor. The platform does not stop a person from verifying their own upload. Keep the roles separate by team practice if that matters.
 - **Roles are granted per state.** An editor for Kerala (`kl`) can change only Kerala records. National records (parties, fronts, state `in`) are open to every holder of the role. Only an admin can be national.
 - **Statuses cannot be set by anyone.** No role can type a promise or work status or a total. They are always computed from the evidence.
@@ -697,11 +717,14 @@ There are two frontends. The **public website** uses only the public API. The **
 | Source page | `GET /api/v1/records/{hash12}` |
 | Constituency overview | `GET /api/v1/overview?place={id}` |
 | "What changed" page and feeds | `GET /api/v1/changes?since=` |
-| "Report an error" form | `POST /api/v1/reports` |
+| Work page, "Public opinion" box | `GET /api/v1/works/{id}/rating`; hide the box when `shown` is false |
+| Rate, comment, report an error, right of reply | `GET /api/v1/reader/settings` first, then the calls in [section 25](#25-readers-ratings-and-messages) |
+| "My messages" | `GET /api/v1/reader/messages` |
 | Any empty state | `coverage` on `GET /api/v1/places/{id}` says whether a topic is "not added yet" |
 
 **On every public page:**
 - Show each fact's source, the "as of" date (`as_of`), and a **?** on unverified values.
+- Keep ratings in their own box, labelled "Public opinion, not official record", away from the status and the figures.
 - Link the "report an error" button to the form, passing the page path and the record's ID.
 - Offer the same page in the other language (`en` and `ml`).
 - Never rank, score or colour parties. Lists come in alphabetical or official order; keep that order.
@@ -788,18 +811,22 @@ flowchart LR
     D -- 422 rejected / checks_failed --> FIX
 ```
 
-**Handle a reader's error report.**
+**Handle a reader's message.**
 
 ```mermaid
 flowchart LR
-    R[Reader: POST /api/v1/reports] --> Q[Staff: GET /staff/v1/reports]
+    R[Reader: POST /api/v1/reader/messages] --> Q["Staff: GET /staff/v1/reports?type="]
     Q --> O[GET /reports/ref]
-    O --> CK[POST /reports/ref/check]
-    CK --> FX{Is the reader right?}
-    FX -- yes --> ED[Correct the record<br/>PATCH /records/id] --> CL["POST /reports/ref/close<br/>resolution: corrected + claim_id"]
-    FX -- no --> CL2["POST /reports/ref/close<br/>resolution: explained + note"]
+    O --> W{What is it?}
+    W -- an error, and the reader is right --> ED[Correct the record<br/>PATCH /records/id] --> CL["POST /reports/ref/close<br/>resolution: corrected + claim_id"]
+    W -- an error, but the record is right --> CL2["POST /reports/ref/close<br/>resolution: explained + note"]
     CL --> N[A dated public note appears on the record's page]
     CL2 --> N
+    W -- a comment, or a right of reply --> RP[POST /reports/ref/reply<br/>emailed to the reader] --> CL3["POST /reports/ref/close<br/>resolution: answered"]
+    W -- spam or abuse --> CL4["POST /reports/ref/close<br/>resolution: rejected"]
+    CL3 --> Z[Nothing public]
+    CL4 --> Z
+    O -.-> RP
     O -.-> SRC[POST /reports/ref/sources<br/>keep the reader's link as a source]
 ```
 
@@ -830,7 +857,7 @@ flowchart LR
 
 # Part 2: Public API (`/api/v1/`)
 
-Everything here is read-only, needs no key or sign-in, and is open to every origin. The one write is the readers' error report ([section 25](#25-report-an-error)).
+Everything here is read-only, needs no key or sign-in, and is open to every origin. The one write is the readers' error report ([section 25](#25-readers-ratings-and-messages)).
 
 ## 10. Health checks
 
@@ -5158,6 +5185,31 @@ Cache-Control: public, max-age=60, stale-while-revalidate=300
 }
 ```
 
+### `GET /api/v1/works/{id}/rating`
+What residents think of the work: the average of their scores (1 to 10) and how many people rated. It is worked out on every call and never stored.
+
+> **Rule:** this is public opinion, not the official record. It never changes the work's status or figures, and it is not part of `GET /api/v1/works/{id}`. Show it in its own box, labelled so. People and parties are never rated.
+
+Response `200`, the `data` part (test data):
+
+```json
+{
+  "average": 7.0,
+  "count": 1,
+  "out_of": 10,
+  "shown": true
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `shown` | `false` when ratings are switched off: hide the box. `average` and `count` are then null. |
+| `average` | One decimal, or `null` when nobody has rated. Show "No ratings yet", never "0 out of 10". |
+| `count` | How many people rated. One person counts once. |
+| `out_of` | Always `10`. |
+
+`404 not_found` when the work does not exist or is not published. Giving a score is in [section 25](#25-readers-ratings-and-messages).
+
 ## 19. Field observations
 
 A **field observation** is something our team saw: a work site check or a ward sabha (ward meeting) visit.
@@ -5787,126 +5839,209 @@ etag: "6ec73db75aed8e06cca7533fde7afa85"
 }
 ```
 
-## 25. Report an error
+## 25. Readers: ratings and messages
 
-### `POST /api/v1/reports`
-A reader reports a wrong or missing fact. The answer is a reference the reader can quote, such as `RPT-2026-0001`.
+A reader can **rate a public work** from 1 to 10, or send one of three **private messages**: a comment on a work, an error report, or a right of reply. Only staff read messages. Staff answer by email.
 
-**Body (JSON):**
+**Example.** Anu opens "Ward 12 road repair", types an email address, gets a 6-digit code and types it in. Anu gives 7 out of 10 and writes "The road broke again after one month." The page now shows "7.0 out of 10, from 1 person". The comment is not shown anywhere: a staff member reads it and replies to Anu's email.
+
+```mermaid
+sequenceDiagram
+    participant R as Reader
+    participant W as Website (its own server)
+    participant A as API /api/v1/reader
+    W->>A: GET settings  (which forms to show)
+    R->>W: email, "I accept"
+    W->>A: POST codes {channel, contact, consent}
+    A-->>R: email with a 6-digit code
+    R->>W: the code
+    W->>A: POST codes/confirm {challenge_id, code}
+    A-->>W: 200 + Set-Cookie: pap_reader (httpOnly)
+    alt data.missing is not empty
+        W->>R: ask for the missing contact, with the same two calls
+    end
+    W->>A: PUT works/{id}/rating {score}  or  POST messages {type, text, …}
+```
+
+### Rules for these addresses
+
+- **Only our own website may call them.** They send no CORS headers and refuse a write from another origin (`403 origin_not_allowed`). The browser calls the website's own address, and the website's server passes the call on.
+- **The website's server sends two headers** so that limits count each reader and not the website: `X-Pap-Client-Address` (the reader's IP address) and `X-Pap-Proxy-Key` (a secret shared with this server, `PAP_READER_PROXY_KEY`). Never put the key in browser code. Without the right key the address is ignored.
+- **The session is the cookie `pap_reader`:** httpOnly, Secure, `SameSite=Lax`, path `/api/v1/reader/`, 30 days. Script cannot read it. It means nothing on `/staff/v1/`, and a staff token means nothing here.
+- **Answers are never cached** (`Cache-Control: no-store`).
+- **What is stored:** the email encrypted, and only a keyed hash of a phone number. Neither is ever sent back in full.
+- **Everything answers `503 unavailable`** when `PAP_READER_ENABLED` is off or the server is not set up for it.
+
+### `GET /api/v1/reader/settings`
+Which features are on. Call it before showing any form. No sign-in needed.
+
+```json
+{
+  "channels": [
+    "email"
+  ],
+  "consent_version": "2026-12",
+  "features": {
+    "comments": true,
+    "email_verification": true,
+    "error_reports": true,
+    "phone_verification": false,
+    "ratings": true,
+    "right_of_reply": true
+  },
+  "open": true
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `channels` | What a reader must prove: `email`, `phone`, or both. |
+| `open` | `false` when both verifications are off: nobody can send anything. Verification is never skipped. |
+| `features` | Hide the form of a feature that is `false`. Sending to it answers `409 feature_off`. |
+| `consent_version` | The version of the privacy note the reader accepts. |
+
+### `POST /api/v1/reader/codes`
+Sends a one-time code. The same call opens a new account and signs an old one in, and the answer never says which, so nobody can find out who has an account.
 
 | Field | Required | Meaning |
 |---|---|---|
-| `issue_kind` | yes | One of `number_wrong`, `wrong_person_or_party`, `out_of_date`, `record_missing`, `translation`, `other`. |
-| `description` | yes | What is wrong, up to 2,000 characters. Text with an email address or a phone number is refused, to protect the reader. |
-| `page_path` | no | The site path, such as `/en/kl/ac/2008/77`. Query and `#` parts are dropped. |
-| `target_id` | no | The ID of the record that is wrong. It must exist (`400` otherwise). |
-| `suggested_url` | no | A link to the right source (`http://` or `https://`, up to 500 characters). |
-| `lang` | no | `en` (default) or `ml`: the language the reader wrote in. |
-| `submission_key` | no | A UUID the form generates once. Sending the same key again returns the first report's reference instead of making a second report (safe retries). |
+| `channel` | yes | `email` or `phone`; it must be switched on. |
+| `contact` | yes | The email address, or an Indian mobile number (`98470 12345` or `+91…`). |
+| `consent` | yes, unless signed in | `true`: the reader is 18 or over and accepts the privacy note. |
+| `lang` | no | `en` (default) or `ml`: the language of the email. |
 
-Any other field is refused. There is **no email field** on purpose: readers' contact details are not collected.
+Response `201`:
 
-| Answer | Meaning |
-|---|---|
-| `201` | A new report: `{"reference", "status": "received"}`. |
-| `200` | The same `submission_key` again: the first report's reference. |
-| `400` | A field was refused; `message` says which. |
-| `429` | More than 10 reports an hour from this connection. |
-
-```js
-const key = crypto.randomUUID(); // once per form, reused on retry
-const res = await fetch(`${BASE}/api/v1/reports`, {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({
-    issue_kind: "number_wrong",
-    description: "The turnout shown is 70.1%, the Form 20 says 71.2%.",
-    page_path: location.pathname,
-    target_id: "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
-    submission_key: key,
-    lang: "en",
-  }),
-});
+```json
+{
+  "challenge_id": "01a2a231-2446-791b-bc3c-21079de471f0",
+  "channel": "email",
+  "expires_in_seconds": 600,
+  "resend_after_seconds": 60
+}
 ```
 
-Request (test data):
+A signed-in reader uses the same call to add a contact listed in `missing`.
+
+### `POST /api/v1/reader/codes/confirm`
+Body: `{"challenge_id": "…", "code": "123456"}`. A code lasts 10 minutes, works once, allows 5 tries, and stops working when a newer one is asked for. The answer is the same as `GET me`, and it sets the session cookie:
+
+```json
+{
+  "blocked": false,
+  "email": "a***@example.com",
+  "lang": "en",
+  "missing": [],
+  "signed_in": true,
+  "verified": {
+    "email": true,
+    "phone": false
+  }
+}
+```
+
+`missing` lists contacts still to prove before sending. For example, when phone verification is switched on later, someone who proved only an email gets `["phone"]`.
+
+A wrong code answers `400`:
+
+```json
+{
+  "code": "code_wrong",
+  "details": {
+    "tries_left": 4
+  },
+  "message": "That code is not right."
+}
+```
+
+### `GET /api/v1/reader/me`, `POST /api/v1/reader/sign-out`, `DELETE /api/v1/reader/me`
+
+- **`GET me`** answers the object above, or `{"signed_in": false}` with `200`. Being signed out is not an error.
+- **`POST sign-out`** ends this session on the server and removes the cookie.
+- **`DELETE me`** deletes the reader's email, phone hash and ratings, and signs them out everywhere. Messages stay with staff, without a contact. An account not used for 12 months is deleted the same way.
+
+### `GET`, `PUT`, `DELETE /api/v1/reader/works/{id}/rating`
+The reader's own score. `PUT` with `{"score": 7}`, a whole number from 1 to 10 (`7.5` and `"7"` are refused). Rating again replaces the score. `DELETE` takes it back. All three answer the new state, so the page needs no second call:
+
+```json
+{
+  "average": 7.0,
+  "count": 1,
+  "mine": 7,
+  "out_of": 10
+}
+```
+
+`mine` is `null` when the reader has not rated.
+
+### `POST /api/v1/reader/messages`
+Sends a private message. The answer is a reference to quote.
+
+| Field | Used by | Required | Meaning |
+|---|---|---|---|
+| `type` | all | yes | `error`, `comment` or `right_of_reply`. |
+| `text` | all | yes | Up to 2,000 characters, stored as plain text. Text with an email address or a phone number is refused. |
+| `target_id` | all | `comment` and `right_of_reply` | The record it is about. A comment is about a **work**; a right of reply is about a **person or party**; an error report is about any record, or none. |
+| `issue_kind` | `error` | yes | `number_wrong`, `wrong_person_or_party`, `out_of_date`, `record_missing`, `translation`, `other`. |
+| `sender_role` | `right_of_reply` | yes | `representative`, `authorised_person` or `party_office`. Staff check who it is before acting. |
+| `document_url` | `error`, `right_of_reply` | `right_of_reply` | A plain `http://` or `https://` link to the document. |
+| `page_path` | all | no | The site path, such as `/en/kl/ac/2008/77`. Query and `#` parts are dropped. |
+| `lang` | all | no | `en` (default) or `ml`. The reply email uses it too. |
+| `submission_key` | all | no | A UUID the form makes once. Sending it again answers `200` with the first reference and stores nothing new. |
+
+Any other field is refused.
 
 ```http
-POST /api/v1/reports
+POST /api/v1/reader/messages
 Content-Type: application/json
 
 {
-  "issue_kind": "record_missing",
-  "description": "No order"
+  "type": "comment",
+  "target_id": "pap-work:kl/road",
+  "text": "The road broke again after one month.",
+  "submission_key": "0f0e7d6c-5b4a-4398-8877-665544332211"
 }
 ```
 
 Response `201`:
 
-```http
-Cache-Control: no-store
-Allow: POST, OPTIONS
-```
-
 ```json
 {
-  "as_of": "2026-12-19",
-  "data": {
-    "reference": "RPT-2026-0001",
-    "status": "received"
-  },
-  "error": null,
-  "has_error": false,
-  "links": {
-    "self": "/api/v1/reports"
-  },
-  "meta": {
-    "lang": "en"
-  },
-  "schema_version": "1.0.0",
-  "status": 201
+  "reference": "RPT-2026-0001",
+  "status": "received"
 }
 ```
 
-A refused report:
+### `GET /api/v1/reader/messages`
+The reader's own messages, newest first (up to 100), with `reference`, `type`, `issue_kind`, `text`, `page_path`, `document_url`, `record_id`, `state` (`received`, `checked`, `closed`), `sent_at` and `replies` (`[{"text", "sent_at"}]`). Staff names are never included. Nobody else can read them.
 
-Request (test data):
+### Reader error codes
 
-```http
-POST /api/v1/reports
-Content-Type: application/json
+| HTTP | `code` | Meaning | What to do |
+|---|---|---|---|
+| 400 | `bad_request` | A field was refused; `message` says which. | Show the message by the field. |
+| 400 | `consent_needed` | `consent` was not `true`. | Ask the reader to accept. |
+| 400 | `code_wrong` | Wrong code. `details.tries_left`. | Let them type it again. |
+| 400 | `code_expired` | Too old, used, replaced, or out of tries. | Offer a new code. |
+| 401 | `sign_in_needed` | No session, or it ended. | Open the verify step; keep the text the reader typed. |
+| 403 | `verification_needed` | `details.missing` lists the contact still to prove. | Open the verify step for it. |
+| 403 | `blocked` | An admin blocked this reader. | Show the message. |
+| 403 | `origin_not_allowed` | The call came from another website. | n/a |
+| 409 | `feature_off`, `channel_off`, `sending_closed` | Switched off, perhaps while the form was open. | Show the message, load `settings` again. |
+| 409 | `already_verified`, `contact_in_use` | The contact is proved already, or belongs to another account. | Show the message. |
+| 409 | `exists` | The `submission_key` was used by someone else. | Make a new key. |
+| 429 | `too_many_requests` | `details.retry_after_seconds` when known. | Wait. |
+| 503 | `not_sent`, `daily_limit` | The code could not be sent, or today's limit is reached. | Show the message. |
+| 503 | `unavailable` | The feature is off on this server. | Hide the forms. |
 
-{
-  "issue_kind": "other",
-  "description": "call 9847012345"
-}
-```
-
-Response `400`:
-
-```http
-Cache-Control: no-store
-Allow: POST, OPTIONS
-```
+### `POST /api/v1/reports` (retired)
+The old anonymous form. It answers `410`:
 
 ```json
 {
-  "as_of": "2026-12-19",
-  "data": null,
-  "error": {
-    "code": "bad_request",
-    "details": null,
-    "message": "description contains a phone number; personal contact details are never stored. Please remove it."
-  },
-  "has_error": true,
-  "links": {
-    "self": "/api/v1/reports"
-  },
-  "meta": {
-    "lang": "en"
-  },
-  "schema_version": "1.0.0",
-  "status": 400
+  "code": "gone",
+  "details": null,
+  "message": "Reports are now sent from the site after verifying your email (POST /api/v1/reader/messages)."
 }
 ```
 
@@ -6510,7 +6645,8 @@ Every staff route needs a role. Admin may do everything, in every state.
 | Own account: `/auth/me`, own password, own 2FA, sign out | ✓ | ✓ | ✓ | ✓ |
 | Add, correct, withdraw, restore records; clear a field; official IDs; observation documents | ✓ | ✓ | | |
 | Reference lists (topics, labels, local body types, coverage) | ✓ | ✓ | | |
-| Readers' reports, RTI requests | ✓ | ✓ | | |
+| Readers' messages (check, reply, close), RTI requests | ✓ | ✓ | | |
+| Block or unblock a reader; change the reader switches | ✓ | | | |
 | Person merges and the merge queue | ✓ | ✓ | | |
 | Document, image and boundary uploads | ✓ | ✓ | | |
 | Verified | ✓ | | ✓ | |
@@ -10532,62 +10668,67 @@ Response `200` (`data` only):
 }
 ```
 
-## 36. Readers' reports
+## 36. Readers' messages and switches
 
-Reports come from the public form ([section 25](#25-report-an-error)). Here staff work through them. A report moves **received → checked → closed**, and is closed once.
+Messages come from the public forms ([section 25](#25-readers-ratings-and-messages)): error reports, comments on works and rights of reply. All are private. A message moves **received → checked → closed**, and is closed once. A reply can be written at any time, also after closing.
 
-### `GET /staff/v1/reports?state=`
-Reports, newest first. `state` narrows to `received`, `checked` or `closed`.
+### `GET /staff/v1/reports?state=&type=&offset=`
+Newest first, 100 at a time; `total` counts them all.
 
-Request (test data):
+- `state`: `received`, `checked` or `closed`.
+- `type`: `comment`, `right_of_reply`, or one of the error kinds (`correction`, `missing_source`, …).
 
-```http
-GET /staff/v1/reports?state=received
-```
-
-Response `200`:
-
-```http
-Allow: GET, HEAD, OPTIONS
-Cache-Control: no-store
-```
+Response `200`, the `data` part (test data):
 
 ```json
 {
-  "as_of": "2032-01-01",
-  "data": {
-    "reports": [
-      {
-        "claim_id": null,
-        "closed_at": null,
-        "description": {
-          "en": "The seat's name is misspelt"
-        },
-        "issue": "number_wrong",
-        "page_path": "/en/kl/ac/2008/77",
-        "received_at": "2026-12-18T19:06:36.131862+00:00",
-        "record_id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
-        "reference": "RPT-2032-0001",
-        "resolution": null,
-        "sources": [],
-        "state": "received",
-        "suggested_url": null,
-        "type": "correction"
-      }
-    ]
-  },
-  "error": null,
-  "has_error": false,
-  "links": {
-    "self": "/staff/v1/reports?state=received"
-  },
-  "meta": {
-    "lang": "en"
-  },
-  "schema_version": "1.0.0",
-  "status": 200
+  "reports": [
+    {
+      "claim_id": null,
+      "closed_at": null,
+      "description": {
+        "en": "The road broke again after one month."
+      },
+      "issue": null,
+      "page_path": null,
+      "received_at": "2026-12-23T09:17:38.990377+00:00",
+      "record_id": "pap-work:kl/road",
+      "reference": "RPT-2026-0001",
+      "replies": [
+        {
+          "attempts": 1,
+          "delivery": "sent",
+          "id": "01a2a231-250f-7656-98fc-a82f2e699da6",
+          "sent_at": "2026-12-23T09:17:38.990377+00:00",
+          "text": "Thank you. We passed this to the panchayat.",
+          "written_at": "2026-12-23T09:17:38.990377+00:00",
+          "written_by": "Test Admin"
+        }
+      ],
+      "resolution": null,
+      "sender": {
+        "blocked": false,
+        "deleted": false,
+        "email": "a***@example.com",
+        "id": "01a2a231-2461-7edc-9cf3-9802404f304d",
+        "says_they_are": null
+      },
+      "sources": [],
+      "state": "received",
+      "suggested_url": null,
+      "type": "comment"
+    }
+  ],
+  "total": 1
 }
 ```
+
+| Field | Meaning |
+|---|---|
+| `sender` | Who sent it, or `null` for an anonymous report from before 23 December 2026. The email is masked; the phone is never shown. |
+| `sender.says_they_are` | Right of reply only: `representative`, `authorised_person` or `party_office`. **Nobody has checked this.** Confirm who it is before acting. |
+| `sender.deleted` | The reader deleted their account, so a reply cannot be emailed. |
+| `replies[].delivery` | `sent`, `failed` (send it again), `sending`, `pending`, or `no_email` (no address: shown only in the reader's "My messages"). |
 
 ### `GET /staff/v1/reports/{reference}`
 One report (`RPT-2026-0001`).
@@ -10644,7 +10785,7 @@ Cache-Control: no-store
 |---|---|---|
 | `check` | `{reason}` | A reviewer has read the report and checked it against the record (received → checked). |
 | `sources` | `{source, reason}` | Keeps a document that came with the report as a source. Answers `201`. |
-| `close` | `{resolution, note, claim_id or record_id, reason}` | Closes it as `corrected` (naming the claim of the staff edit that fixed it, made after the report came in) or `explained`. Closing puts a dated public note on the record's page. |
+| `close` | `{resolution, note, claim_id or record_id, reason}` | With a dated **public note** on the record's page: `corrected` (naming the claim of the staff edit that fixed it, made after the report came in) or `explained`. With **nothing public** and no `note`: `answered` (needs a reply first, else `409 no_reply`) or `rejected` (spam, abuse). A `comment` can only be `answered` or `rejected`. |
 
 Nothing reopens a closed report; a new report starts again.
 
@@ -10686,6 +10827,122 @@ Cache-Control: no-store
   },
   "schema_version": "1.0.0",
   "status": 200
+}
+```
+
+### `POST /staff/v1/reports/{reference}/reply`
+Answers the reader (editor or admin). The reply is saved first and emailed after, so a mail failure never loses it.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `text` | yes | Up to 4,000 characters. No phone numbers or email addresses. |
+| `reply_key` | yes | A UUID made once per form. The same key again never sends a second email. |
+| `seen_replies` | no | How many replies were on screen. If a colleague has replied meanwhile, the answer is `409 changed_meanwhile`. |
+
+```http
+POST /staff/v1/reports/RPT-2026-0001/reply
+Content-Type: application/json
+
+{
+  "text": "Thank you. We passed this to the panchayat.",
+  "reply_key": "6c0f7a52-9f3e-4a55-8f0b-3a1f2f1f9c11",
+  "seen_replies": 0
+}
+```
+
+Response `201` (`200` for a repeated key):
+
+```json
+{
+  "added": true,
+  "changed": true,
+  "check": false,
+  "delivery": "sent",
+  "reference": "RPT-2026-0001",
+  "reply_id": "01a2a231-250f-7656-98fc-a82f2e699da6",
+  "saved": true
+}
+```
+
+`409 no_sender` means the report was sent without an account.
+
+### `POST /staff/v1/reports/{reference}/replies/{reply_id}/send`
+Tries the email again after `failed`. Answers `{"delivery": "sent", "changed": true}`. A reply that was sent is never sent twice (`changed: false`), and `409 sending` means another try is under way.
+
+### `POST /staff/v1/readers/{id}/block` and `/unblock`
+Admin only; `id` is `sender.id`. Blocking signs the reader out, refuses anything new and stops counting their ratings. Unblocking counts them again.
+
+### `GET` and `PATCH /staff/v1/settings/features`
+Every staff role may read the switches; only an admin may change them. Send only what changes, such as `{"ratings": false}`. The change works at once, without a deployment, and each one is kept with who and when.
+
+```json
+{
+  "check": false,
+  "features": [
+    {
+      "changed_at": null,
+      "changed_by": null,
+      "code": "email_verification",
+      "is_on": true,
+      "label": "Email verification",
+      "set_up": true
+    },
+    {
+      "changed_at": null,
+      "changed_by": null,
+      "code": "phone_verification",
+      "is_on": false,
+      "label": "Phone verification",
+      "set_up": false
+    },
+    {
+      "changed_at": "2026-12-23T09:17:38.990377+00:00",
+      "changed_by": "Test Admin",
+      "code": "ratings",
+      "is_on": false,
+      "label": "Ratings",
+      "set_up": true
+    },
+    {
+      "changed_at": null,
+      "changed_by": null,
+      "code": "comments",
+      "is_on": true,
+      "label": "Comments",
+      "set_up": true
+    },
+    {
+      "changed_at": null,
+      "changed_by": null,
+      "code": "error_reports",
+      "is_on": true,
+      "label": "Report an error",
+      "set_up": true
+    },
+    {
+      "changed_at": null,
+      "changed_by": null,
+      "code": "right_of_reply",
+      "is_on": true,
+      "label": "Right of reply",
+      "set_up": true
+    }
+  ],
+  "open": true,
+  "saved": true,
+  "sending_possible": true
+}
+```
+
+- **`open`** is the server's own master switch (`PAP_READER_ENABLED`). When false, the public side is closed whatever the switches say.
+- **`sending_possible`** is false when both verifications are off. Warn the admin before that: nobody could send anything.
+- **`set_up`** is false when the server has no provider for it. Turning it on is refused:
+
+```json
+{
+  "code": "not_set_up",
+  "details": null,
+  "message": "Phone verification cannot be turned on yet: this server has no text message provider."
 }
 ```
 
@@ -11266,7 +11523,19 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `GET` | `/api/v1/search` | public | [22](#22-search) |
 | `GET` | `/api/v1/changes` | public | [23](#23-change-log) |
 | `GET` | `/api/v1/overview` | public | [24](#24-overview) |
-| `POST` | `/api/v1/reports` | public | [25](#25-report-an-error) |
+| `GET` | `/api/v1/works/{work_id}/rating` | public | [18](#18-works) |
+| `GET` | `/api/v1/reader/settings` | public | [25](#25-readers-ratings-and-messages) |
+| `POST` | `/api/v1/reader/codes` | public | [25](#25-readers-ratings-and-messages) |
+| `POST` | `/api/v1/reader/codes/confirm` | public | [25](#25-readers-ratings-and-messages) |
+| `GET` | `/api/v1/reader/me` | public | [25](#25-readers-ratings-and-messages) |
+| `DELETE` | `/api/v1/reader/me` | verified reader | [25](#25-readers-ratings-and-messages) |
+| `POST` | `/api/v1/reader/sign-out` | public | [25](#25-readers-ratings-and-messages) |
+| `GET` | `/api/v1/reader/works/{work_id}/rating` | verified reader | [25](#25-readers-ratings-and-messages) |
+| `PUT` | `/api/v1/reader/works/{work_id}/rating` | verified reader | [25](#25-readers-ratings-and-messages) |
+| `DELETE` | `/api/v1/reader/works/{work_id}/rating` | verified reader | [25](#25-readers-ratings-and-messages) |
+| `GET` | `/api/v1/reader/messages` | verified reader | [25](#25-readers-ratings-and-messages) |
+| `POST` | `/api/v1/reader/messages` | verified reader | [25](#25-readers-ratings-and-messages) |
+| `POST` | `/api/v1/reports` | retired (`410`) | [25](#25-readers-ratings-and-messages) |
 | `POST` | `/staff/v1/auth/login` | public (sign-in) | [26](#26-signing-in) |
 | `POST` | `/staff/v1/auth/login/mfa` | public (sign-in) | [26](#26-signing-in) |
 | `POST` | `/staff/v1/auth/logout` | public (sign-in) | [26](#26-signing-in) |
@@ -11340,9 +11609,14 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `PATCH` | `/staff/v1/topics/{code}` | editor | [35](#35-reference-lists) |
 | `POST` | `/staff/v1/topics/{code}/organisations` | editor | [35](#35-reference-lists) |
 | `DELETE` | `/staff/v1/topics/{code}/organisations/{ref}` | editor | [35](#35-reference-lists) |
-| `GET` | `/staff/v1/reports` | staff | [36](#36-readers-reports) |
-| `GET` | `/staff/v1/reports/{reference}` | staff | [36](#36-readers-reports) |
-| `POST` | `/staff/v1/reports/{reference}/{check\|sources\|close}` | editor | [36](#36-readers-reports) |
+| `GET` | `/staff/v1/reports` | staff | [36](#36-readers-messages-and-switches) |
+| `GET` | `/staff/v1/reports/{reference}` | staff | [36](#36-readers-messages-and-switches) |
+| `POST` | `/staff/v1/reports/{reference}/{check\|sources\|close}` | editor | [36](#36-readers-messages-and-switches) |
+| `POST` | `/staff/v1/reports/{reference}/reply` | editor | [36](#36-readers-messages-and-switches) |
+| `POST` | `/staff/v1/reports/{reference}/replies/{pk}/send` | editor | [36](#36-readers-messages-and-switches) |
+| `POST` | `/staff/v1/readers/{pk}/{block\|unblock}` | admin | [36](#36-readers-messages-and-switches) |
+| `GET` | `/staff/v1/settings/features` | staff | [36](#36-readers-messages-and-switches) |
+| `PATCH` | `/staff/v1/settings/features` | admin | [36](#36-readers-messages-and-switches) |
 | `GET` | `/staff/v1/rti-requests` | staff | [37](#37-rti-register) |
 | `POST` | `/staff/v1/rti-requests` | editor | [37](#37-rti-register) |
 | `PATCH` | `/staff/v1/rti-requests/{pk}` | editor | [37](#37-rti-register) |
@@ -12062,6 +12336,8 @@ declare function goToFirstSignInStep(code: string): void;
 - **Government statements** about a place or a manifesto are stored but not shown; only statements about a promise appear (on the promise page).
 - **District role scopes** are stored but not enforced per record.
 - **Search:** no paging (`limit` only) and no search inside documents.
+- **Text messages:** phone verification is built, but no provider is chosen, so it cannot be switched on yet.
+- **Files with a right of reply:** a link only. Uploads from the public wait for virus scanning.
 - **OpenAPI file and contract tests:** this document is the contract for now.
 - **Portrait licence and credit:** portraits are stored with licence `unknown` and are not marked publishable. The dev server shows them (an owner decision for dev); production waits for the photo permission decision.
 - **`updated_at` format:** sent as `"YYYY-MM-DD HH:MM:SS.ffffff+00:00"` (UTC, with a space before the time). Replace the space with `T` before parsing in older browsers.
