@@ -10388,6 +10388,12 @@ GRANT SELECT ON TABLE public.person_current TO pap_read;
 GRANT SELECT ON TABLE public.person_link TO pap_read;
 
 --
+-- Name: TABLE person_redirect; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.person_redirect TO pap_read;
+
+--
 -- Name: TABLE place_current; Type: ACL; Schema: public; Owner: -
 --
 
@@ -10514,3 +10520,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0020', 'sta
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0021', 'party_role', '61ff491244a50ce484b0213bca64f9c33b1ee47531a9ba923dd02b9d94df754e');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0022', 'coverage_period_read', '62bea1366ab5b8e05a528f489d4419898c7dd6ab2ecb886b3eba80577f7e974a');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0023', 'verify_shown_claim', 'ba6ffb528feeba8503e40913ae93ebb9aac1902451e8e06411fbdf89789d7952');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0024', 'merged_people_read', '062003fd2a0a6abca42f5e4fdf0ebd0e22e4b917fd7cf9134ddac21c14b0e0af');

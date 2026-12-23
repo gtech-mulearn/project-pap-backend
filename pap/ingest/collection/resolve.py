@@ -252,7 +252,23 @@ class Resolver:
     # ------------------------------------------------------------ parties, fronts, schemes
 
     def party(self, label: Any) -> Ref | None:
-        return self._named("party", label, ids.party(text.code(str(label or "x"))))
+        """By ID, short name, full name or a listed other spelling. A short bracket is part of
+        the name: KEC, KEC(J) and KEC(M) are three parties."""
+        found = self._named("party", label, ids.party(text.code(str(label or "x"))))
+        if found is not None or not label:
+            return found
+        wanted = name_key(label)
+        rows = self._rows(
+            "SELECT DISTINCT c.entity_id, c.public_id, c.short_name->>'en' FROM party_current c "
+            "JOIN claim o ON o.entity_id = c.entity_id AND o.state_code = 'in' "
+            "AND o.field_key = 'other_spellings' AND jsonb_typeof(o.value) = 'array' "
+            "CROSS JOIN LATERAL jsonb_array_elements_text(o.value) AS s(spelling) "
+            "WHERE trim(regexp_replace(lower(s.spelling), '[^a-z0-9]+', ' ', 'g')) = %s",
+            (wanted,),
+        )
+        if len(rows) != 1:
+            return None
+        return Ref(UUID(str(rows[0][0])), rows[0][1], "party", rows[0][2] or "")
 
     def front(self, label: Any) -> Ref | None:
         short = re.sub(r"\s*\(.*\)\s*$", "", str(label or ""))
@@ -263,7 +279,10 @@ class Resolver:
         found = self.entity(guess)
         if found is not None:
             return Ref(found, guess, kind, str(label))
-        wanted = name_key(re.sub(r"\s*\(.*\)\s*$", "", str(label or "")))
+        # "UDF (United Democratic Front)" is UDF; "KEC(J)" is not KEC.
+        note = r"\s*\([^()]{4,}\)\s*$" if kind == "party" else r"\s*\(.*\)\s*$"
+        exact = name_key(label)
+        wanted = {exact, name_key(re.sub(note, "", str(label or "")))} - {""}
         rows = [
             r
             for r in self._rows(
@@ -272,7 +291,7 @@ class Resolver:
                 "WHERE e.entity_type_code = %s",
                 (kind,),
             )
-            if wanted in (name_key(r[2]), name_key(r[3]))
+            if wanted & {name_key(r[2]), name_key(r[3])}
         ]
         if len(rows) != 1:
             return None
@@ -378,6 +397,37 @@ class Resolver:
         if len(found) != 1:
             return None
         r = found[0]
+        return UUID(str(r[0])), r[1], UUID(str(r[2])), r[3]
+
+    def candidacy_titled(
+        self, contest_id: UUID, title: str | None, age: Any
+    ) -> tuple[UUID, str, UUID, str] | None:
+        """The one candidate of the declared age whose full ballot name stands in the title of
+        the affidavit's own source ('Form 26 affidavit, Manoj Moothedan, 74 Perumbavoor'), for
+        an affidavit signed with initials only ('Manoj M P')."""
+        if not title or age is None:
+            return None
+        wanted = f" {name_key(title)} "
+        rows = self._rows(
+            "SELECT cd.id, e.public_id, cd.person_id, pe.public_id, "
+            "(SELECT value #>> '{}' FROM claim WHERE entity_id = cd.id "
+            " AND field_key = 'name_on_ballot' ORDER BY chain_seq DESC LIMIT 1), "
+            "(SELECT value #>> '{}' FROM claim WHERE entity_id = cd.id "
+            " AND field_key = 'age_at_election' ORDER BY chain_seq DESC LIMIT 1) "
+            "FROM candidacy cd JOIN entity e ON e.id = cd.id "
+            "JOIN entity pe ON pe.id = cd.person_id WHERE cd.contest_id = %s",
+            (contest_id,),
+        )
+        matches = [
+            r
+            for r in rows
+            if _same_age(r[5], age)
+            and len(name_words(r[4] or "")) > 1
+            and f" {name_key(r[4])} " in wanted
+        ]
+        if len(matches) != 1:
+            return None
+        r = matches[0]
         return UUID(str(r[0])), r[1], UUID(str(r[2])), r[3]
 
     def candidacy_declared(
