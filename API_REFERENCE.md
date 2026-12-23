@@ -29,6 +29,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 ### 23 December 2026
 
+- **Fixed: `GET /promises`, `GET /manifestos` and `GET /people/{id}` answered `500` on a newly built database.** The public database login could not read the table of merged person IDs (alter `0024`). The shape of the answers is unchanged.
 - **Added: the step `completion_report` on a work's paper trail.** The MPLADS portal's "Works Completed" entries are recorded as `event_type_code: "completion_report"`. It is not a completion certificate, so on its own it leaves the work `in_progress`, never `completed`. The staff `money_event` kind accepts it too.
 - **Changed: works without a known Assembly seat are loaded.** They appear on `GET /api/v1/works` without a place, and no seat's list or total counts them until an editor or a later sheet adds the seat.
 - **Changed: affidavit cases without a readable case number are loaded.** Such a case has no `case_number`.
