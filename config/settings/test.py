@@ -11,6 +11,9 @@ os.environ.setdefault("POSTGRES_PASSWORD", "pap")
 # Throwaway sign-in keys for tests only (pap/accounts/).
 os.environ.setdefault("PAP_JWT_SIGNING_KEY", "test-only-jwt-signing-key-not-secret-0123456789")
 os.environ.setdefault("PAP_MFA_KEY", "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=")
+os.environ.setdefault("PAP_READER_KEY", "MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE=")
+os.environ.setdefault("PAP_READER_DATABASE", "default")
+os.environ.setdefault("PAP_READER_ENABLED", "true")
 os.environ.setdefault("PAP_AUTH_DATABASE", "default")
 os.environ.setdefault("PAP_AUTH_ALLOWED_ORIGINS", "https://console.example.org")
 

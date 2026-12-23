@@ -26,6 +26,14 @@ BEGIN
 END
 $$;
 
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'reader_intake') THEN
+        CREATE ROLE reader_intake NOLOGIN;
+    END IF;
+END
+$$;
+
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
@@ -1404,6 +1412,25 @@ COMMENT ON COLUMN public.external_id.retired_at IS 'When staff retired this mapp
 COMMENT ON COLUMN public.external_id.retired_reason IS 'Why it was retired: a language map.';
 
 --
+-- Name: feature_switch; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.feature_switch (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    code text NOT NULL,
+    is_on boolean NOT NULL,
+    CONSTRAINT feature_switch_code_check CHECK ((code = ANY (ARRAY['email_verification'::text, 'phone_verification'::text, 'ratings'::text, 'comments'::text, 'error_reports'::text, 'right_of_reply'::text])))
+);
+
+--
+-- Name: TABLE feature_switch; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.feature_switch IS 'Append-only. Each time an admin turned a reader feature on or off; the latest row of a code is its state now.';
+
+--
 -- Name: field_observation; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2573,6 +2600,108 @@ CREATE TABLE public.publish_outbox (
 COMMENT ON TABLE public.publish_outbox IS 'Durable queue of refreshes for a changed record and its dependent pages.';
 
 --
+-- Name: reader; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.reader (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    email_enc text,
+    email_hmac text,
+    phone_hmac text,
+    lang text DEFAULT 'en'::text NOT NULL,
+    consent_version text NOT NULL,
+    consented_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    blocked_at timestamp with time zone,
+    blocked_by uuid,
+    erased_at timestamp with time zone,
+    CONSTRAINT reader_blocked_check CHECK (((blocked_at IS NULL) = (blocked_by IS NULL))),
+    CONSTRAINT reader_contact_check CHECK (((erased_at IS NOT NULL) OR (email_hmac IS NOT NULL) OR (phone_hmac IS NOT NULL))),
+    CONSTRAINT reader_email_check CHECK (((email_enc IS NULL) OR (email_hmac IS NOT NULL))),
+    CONSTRAINT reader_erased_check CHECK (((erased_at IS NULL) OR (email_enc IS NULL))),
+    CONSTRAINT reader_hmac_check CHECK (((email_hmac ~ '^[0-9a-f]{64}$'::text) AND (phone_hmac ~ '^[0-9a-f]{64}$'::text)))
+);
+
+--
+-- Name: TABLE reader; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.reader IS 'Private. One member of the public who proved an email or phone with a one-time code. Never granted to pap_read.';
+
+--
+-- Name: COLUMN reader.email_enc; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.reader.email_enc IS 'Email address, encrypted by the application (Fernet, PAP_READER_KEY). Only used to send codes and replies.';
+
+--
+-- Name: COLUMN reader.phone_hmac; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.reader.phone_hmac IS 'Keyed hash of the phone number. The number itself is never stored.';
+
+--
+-- Name: COLUMN reader.erased_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.reader.erased_at IS 'The reader deleted their details (or did not use them for a year). A blocked reader keeps the hashes, so the block holds.';
+
+--
+-- Name: reader_challenge; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.reader_challenge (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    channel_code text NOT NULL,
+    contact_hmac text NOT NULL,
+    email_enc text,
+    reader_id uuid,
+    lang text NOT NULL,
+    consent_version text,
+    code_hash text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    closed_at timestamp with time zone,
+    CONSTRAINT reader_challenge_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT reader_challenge_channel_code_check CHECK ((channel_code = ANY (ARRAY['email'::text, 'phone'::text]))),
+    CONSTRAINT reader_challenge_email_check CHECK (((channel_code = 'email'::text) OR (email_enc IS NULL))),
+    CONSTRAINT reader_challenge_expires_check CHECK ((expires_at > created_at))
+);
+
+--
+-- Name: TABLE reader_challenge; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.reader_challenge IS 'Private. A one-time code sent to an email or phone: keyed hash only, few tries, short life. Rows are deleted after two days.';
+
+--
+-- Name: COLUMN reader_challenge.reader_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.reader_challenge.reader_id IS 'Set when a signed-in reader adds a second contact; empty for a sign-in.';
+
+--
+-- Name: reader_session; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.reader_session (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    reader_id uuid NOT NULL,
+    token_hash text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT reader_session_expires_check CHECK ((expires_at > created_at))
+);
+
+--
+-- Name: TABLE reader_session; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.reader_session IS 'Private. One reader sign-in; only the SHA-256 of the token. Signing out deletes the row. Unrelated to staff sessions (user_session).';
+
+--
 -- Name: report; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2596,13 +2725,17 @@ CREATE TABLE public.report (
     workflow_state_code text NOT NULL,
     resolution_code text,
     closed_at timestamp with time zone,
+    reader_id uuid,
+    sender_role_code text,
     CONSTRAINT report_check1 CHECK (((target_claim_id IS NULL) = (target_claim_state_code IS NULL))),
     CONSTRAINT report_check2 CHECK (((workflow_state_code = 'closed'::text) = ((closed_at IS NOT NULL) AND (resolution_code IS NOT NULL)))),
+    CONSTRAINT report_comment_check CHECK (((report_type_code <> 'comment'::text) OR (resolution_code IS NULL) OR (resolution_code = ANY (ARRAY['answered'::text, 'rejected'::text])))),
     CONSTRAINT report_issue_kind_code_check CHECK ((issue_kind_code ~ '^[a-z][a-z0-9_]*$'::text)),
     CONSTRAINT report_page_path_check CHECK ((page_path ~ '^/[^?#]*$'::text)),
     CONSTRAINT report_public_reference_check CHECK ((public_reference ~ '^RPT-[0-9]{4}-[0-9]{4,}$'::text)),
-    CONSTRAINT report_report_type_code_check CHECK ((report_type_code = ANY (ARRAY['correction'::text, 'missing_source'::text, 'record_submission'::text, 'right_of_reply'::text]))),
-    CONSTRAINT report_resolution_code_check CHECK ((resolution_code = ANY (ARRAY['corrected'::text, 'explained'::text]))),
+    CONSTRAINT report_report_type_code_check CHECK ((report_type_code = ANY (ARRAY['correction'::text, 'missing_source'::text, 'record_submission'::text, 'right_of_reply'::text, 'comment'::text]))),
+    CONSTRAINT report_resolution_code_check CHECK ((resolution_code = ANY (ARRAY['corrected'::text, 'explained'::text, 'answered'::text, 'rejected'::text]))),
+    CONSTRAINT report_sender_role_code_check CHECK (((sender_role_code IS NULL) OR ((report_type_code = 'right_of_reply'::text) AND (sender_role_code = ANY (ARRAY['representative'::text, 'authorised_person'::text, 'party_office'::text]))))),
     CONSTRAINT report_workflow_state_code_check CHECK ((workflow_state_code = ANY (ARRAY['received'::text, 'checked'::text, 'closed'::text])))
 );
 
@@ -2610,7 +2743,41 @@ CREATE TABLE public.report (
 -- Name: TABLE report; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.report IS 'Private intake for a correction, missing document, record submission or right of reply. No reporter contact details.';
+COMMENT ON TABLE public.report IS 'Private reader messages: corrections, missing documents, rights of reply and comments. The sender is reader_id (empty on reports sent before 23 Dec 2026); no contact details here.';
+
+--
+-- Name: COLUMN report.sender_role_code; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.report.sender_role_code IS 'Right of reply only: who the sender says they are. Not proof: staff confirm it before acting.';
+
+--
+-- Name: report_reply; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.report_reply (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone,
+    report_id uuid NOT NULL,
+    reply_key uuid NOT NULL,
+    body text NOT NULL,
+    delivery_code text DEFAULT 'pending'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    last_attempt_at timestamp with time zone,
+    sent_at timestamp with time zone,
+    CONSTRAINT report_reply_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT report_reply_delivery_code_check CHECK ((delivery_code = ANY (ARRAY['pending'::text, 'sending'::text, 'sent'::text, 'failed'::text, 'no_email'::text]))),
+    CONSTRAINT report_reply_sent_check CHECK (((delivery_code = 'sent'::text) = (sent_at IS NOT NULL)))
+);
+
+--
+-- Name: TABLE report_reply; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.report_reply IS 'Private. What staff answered a reader, shown under "My messages" and emailed. reply_key makes a repeated click one reply.';
 
 --
 -- Name: report_source; Type: TABLE; Schema: public; Owner: -
@@ -3258,6 +3425,33 @@ CREATE TABLE public.work_place (
 COMMENT ON TABLE public.work_place IS 'Documented location link for a work.';
 
 --
+-- Name: work_rating; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.work_rating (
+    id uuid DEFAULT public.pap_uuidv7() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    work_id uuid NOT NULL,
+    reader_id uuid NOT NULL,
+    score smallint NOT NULL,
+    is_counted boolean DEFAULT true NOT NULL,
+    CONSTRAINT work_rating_score_check CHECK (((score >= 1) AND (score <= 10)))
+);
+
+--
+-- Name: TABLE work_rating; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.work_rating IS 'Public opinion, not record data: one reader''s score (1 to 10) of a public work. Never a claim, never part of a status, total or open-data release. Works only: people and parties are never rated.';
+
+--
+-- Name: COLUMN work_rating.is_counted; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.work_rating.is_counted IS 'False while the reader is blocked: the score is left out of the average.';
+
+--
 -- Name: adapter_run adapter_run_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3648,6 +3842,13 @@ ALTER TABLE ONLY public.evidence_link
 
 ALTER TABLE ONLY public.external_id
     ADD CONSTRAINT external_id_pkey PRIMARY KEY (id);
+
+--
+-- Name: feature_switch feature_switch_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.feature_switch
+    ADD CONSTRAINT feature_switch_pkey PRIMARY KEY (id);
 
 --
 -- Name: field_observation field_observation_key; Type: CONSTRAINT; Schema: public; Owner: -
@@ -4224,6 +4425,48 @@ ALTER TABLE ONLY public.publish_outbox
     ADD CONSTRAINT publish_outbox_pkey PRIMARY KEY (id);
 
 --
+-- Name: reader_challenge reader_challenge_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reader_challenge
+    ADD CONSTRAINT reader_challenge_pkey PRIMARY KEY (id);
+
+--
+-- Name: reader reader_email_hmac_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reader
+    ADD CONSTRAINT reader_email_hmac_key UNIQUE (email_hmac);
+
+--
+-- Name: reader reader_phone_hmac_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reader
+    ADD CONSTRAINT reader_phone_hmac_key UNIQUE (phone_hmac);
+
+--
+-- Name: reader reader_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reader
+    ADD CONSTRAINT reader_pkey PRIMARY KEY (id);
+
+--
+-- Name: reader_session reader_session_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reader_session
+    ADD CONSTRAINT reader_session_pkey PRIMARY KEY (id);
+
+--
+-- Name: reader_session reader_session_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reader_session
+    ADD CONSTRAINT reader_session_token_hash_key UNIQUE (token_hash);
+
+--
 -- Name: report report_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4236,6 +4479,20 @@ ALTER TABLE ONLY public.report
 
 ALTER TABLE ONLY public.report
     ADD CONSTRAINT report_public_reference_key UNIQUE (public_reference);
+
+--
+-- Name: report_reply report_reply_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report_reply
+    ADD CONSTRAINT report_reply_pkey PRIMARY KEY (id);
+
+--
+-- Name: report_reply report_reply_reply_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report_reply
+    ADD CONSTRAINT report_reply_reply_key_key UNIQUE (reply_key);
 
 --
 -- Name: report_source report_source_key; Type: CONSTRAINT; Schema: public; Owner: -
@@ -4532,6 +4789,20 @@ ALTER TABLE ONLY public.work_place
     ADD CONSTRAINT work_place_pkey PRIMARY KEY (id);
 
 --
+-- Name: work_rating work_rating_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work_rating
+    ADD CONSTRAINT work_rating_key UNIQUE (reader_id, work_id);
+
+--
+-- Name: work_rating work_rating_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work_rating
+    ADD CONSTRAINT work_rating_pkey PRIMARY KEY (id);
+
+--
 -- Name: adapter_run_health_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -4776,6 +5047,18 @@ CREATE INDEX external_id_lookup_idx ON public.external_id USING btree (system_co
 --
 
 CREATE INDEX external_id_source_record_id_idx ON public.external_id USING btree (source_record_id);
+
+--
+-- Name: feature_switch_code_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX feature_switch_code_idx ON public.feature_switch USING btree (code, id DESC);
+
+--
+-- Name: feature_switch_created_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX feature_switch_created_by_idx ON public.feature_switch USING btree (created_by);
 
 --
 -- Name: field_observation_source_source_record_id_idx; Type: INDEX; Schema: public; Owner: -
@@ -5216,10 +5499,58 @@ CREATE INDEX publish_outbox_entity_id_idx ON public.publish_outbox USING btree (
 CREATE INDEX publish_outbox_pending_idx ON public.publish_outbox USING btree (available_at) WHERE (processed_at IS NULL);
 
 --
+-- Name: reader_blocked_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX reader_blocked_by_idx ON public.reader USING btree (blocked_by);
+
+--
+-- Name: reader_challenge_contact_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX reader_challenge_contact_idx ON public.reader_challenge USING btree (contact_hmac, created_at);
+
+--
+-- Name: reader_challenge_created_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX reader_challenge_created_at_idx ON public.reader_challenge USING btree (created_at);
+
+--
+-- Name: reader_challenge_reader_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX reader_challenge_reader_id_idx ON public.reader_challenge USING btree (reader_id);
+
+--
+-- Name: reader_last_used_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX reader_last_used_at_idx ON public.reader USING btree (last_used_at) WHERE (erased_at IS NULL);
+
+--
+-- Name: reader_session_reader_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX reader_session_reader_id_idx ON public.reader_session USING btree (reader_id);
+
+--
 -- Name: report_open_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX report_open_idx ON public.report USING btree (workflow_state_code, created_at);
+
+--
+-- Name: report_reader_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX report_reader_id_idx ON public.report USING btree (reader_id);
+
+--
+-- Name: report_reply_report_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX report_reply_report_id_idx ON public.report_reply USING btree (report_id);
 
 --
 -- Name: report_scope_place_id_idx; Type: INDEX; Schema: public; Owner: -
@@ -5382,6 +5713,12 @@ CREATE INDEX work_current_scheme_id_idx ON ONLY public.work_current USING btree 
 --
 
 CREATE INDEX work_place_place_id_idx ON public.work_place USING btree (place_id);
+
+--
+-- Name: work_rating_work_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX work_rating_work_id_idx ON public.work_rating USING btree (work_id) WHERE is_counted;
 
 --
 -- Name: adapter_run adapter_run_audit; Type: TRIGGER; Schema: public; Owner: -
@@ -5796,6 +6133,12 @@ CREATE TRIGGER external_id_retire_only BEFORE UPDATE ON public.external_id FOR E
 --
 
 CREATE TRIGGER external_id_source_type BEFORE INSERT OR UPDATE ON public.external_id FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
+
+--
+-- Name: feature_switch feature_switch_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER feature_switch_append_only BEFORE DELETE OR UPDATE ON public.feature_switch FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
 
 --
 -- Name: field_observation field_observation_audit; Type: TRIGGER; Schema: public; Owner: -
@@ -6470,6 +6813,12 @@ CREATE TRIGGER publish_outbox_audit BEFORE UPDATE ON public.publish_outbox FOR E
 CREATE TRIGGER report_audit BEFORE UPDATE ON public.report FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
 
 --
+-- Name: report_reply report_reply_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER report_reply_audit BEFORE UPDATE ON public.report_reply FOR EACH ROW EXECUTE FUNCTION public.pap_audit_update();
+
+--
 -- Name: report_source report_source_audit; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -6726,6 +7075,12 @@ CREATE TRIGGER work_place_entity_types BEFORE INSERT OR UPDATE ON public.work_pl
 --
 
 CREATE TRIGGER work_place_own_entity BEFORE INSERT OR UPDATE ON public.work_place FOR EACH ROW EXECUTE FUNCTION public.pap_check_own_entity('work_place', 'state_code');
+
+--
+-- Name: work_rating work_rating_entity_types; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER work_rating_entity_types BEFORE INSERT OR UPDATE OF work_id ON public.work_rating FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('work_id', 'work');
 
 --
 -- Name: adapter_run adapter_run_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -7734,6 +8089,13 @@ ALTER TABLE ONLY public.external_id
 
 ALTER TABLE ONLY public.external_id
     ADD CONSTRAINT external_id_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: feature_switch feature_switch_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.feature_switch
+    ADD CONSTRAINT feature_switch_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
 
 --
 -- Name: field_observation field_observation_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -9388,11 +9750,60 @@ ALTER TABLE ONLY public.publish_outbox
     ADD CONSTRAINT publish_outbox_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
 
 --
+-- Name: reader reader_blocked_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reader
+    ADD CONSTRAINT reader_blocked_by_fkey FOREIGN KEY (blocked_by) REFERENCES public."user"(id);
+
+--
+-- Name: reader_challenge reader_challenge_reader_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reader_challenge
+    ADD CONSTRAINT reader_challenge_reader_id_fkey FOREIGN KEY (reader_id) REFERENCES public.reader(id);
+
+--
+-- Name: reader_session reader_session_reader_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reader_session
+    ADD CONSTRAINT reader_session_reader_id_fkey FOREIGN KEY (reader_id) REFERENCES public.reader(id);
+
+--
 -- Name: report report_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.report
     ADD CONSTRAINT report_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: report report_reader_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report
+    ADD CONSTRAINT report_reader_id_fkey FOREIGN KEY (reader_id) REFERENCES public.reader(id);
+
+--
+-- Name: report_reply report_reply_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report_reply
+    ADD CONSTRAINT report_reply_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: report_reply report_reply_report_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report_reply
+    ADD CONSTRAINT report_reply_report_id_fkey FOREIGN KEY (report_id) REFERENCES public.report(id);
+
+--
+-- Name: report_reply report_reply_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.report_reply
+    ADD CONSTRAINT report_reply_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
 
 --
 -- Name: report report_scope_place_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -9969,6 +10380,20 @@ ALTER TABLE ONLY public.work_place
     ADD CONSTRAINT work_place_work_id_fkey FOREIGN KEY (work_id) REFERENCES public.entity(id);
 
 --
+-- Name: work_rating work_rating_reader_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work_rating
+    ADD CONSTRAINT work_rating_reader_id_fkey FOREIGN KEY (reader_id) REFERENCES public.reader(id);
+
+--
+-- Name: work_rating work_rating_work_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.work_rating
+    ADD CONSTRAINT work_rating_work_id_fkey FOREIGN KEY (work_id) REFERENCES public.entity(id);
+
+--
 -- Name: work work_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10025,7 +10450,7 @@ COMMENT ON POLICY claim_public_read ON public.claim IS 'The public read login se
 --
 
 GRANT USAGE ON SCHEMA public TO pap_read;
-GRANT USAGE ON SCHEMA public TO report_intake;
+GRANT USAGE ON SCHEMA public TO reader_intake;
 
 --
 -- Name: TABLE affidavit; Type: ACL; Schema: public; Owner: -
@@ -10265,19 +10690,46 @@ GRANT SELECT ON TABLE public.entity TO pap_read;
 -- Name: COLUMN entity.id; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT(id) ON TABLE public.entity TO report_intake;
+GRANT SELECT(id) ON TABLE public.entity TO reader_intake;
 
 --
 -- Name: COLUMN entity.public_id; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT(public_id) ON TABLE public.entity TO report_intake;
+GRANT SELECT(public_id) ON TABLE public.entity TO reader_intake;
+
+--
+-- Name: COLUMN entity.entity_type_code; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(entity_type_code) ON TABLE public.entity TO reader_intake;
 
 --
 -- Name: TABLE evidence_link; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.evidence_link TO pap_read;
+
+--
+-- Name: COLUMN feature_switch.id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(id) ON TABLE public.feature_switch TO reader_intake;
+GRANT SELECT(id) ON TABLE public.feature_switch TO pap_read;
+
+--
+-- Name: COLUMN feature_switch.code; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(code) ON TABLE public.feature_switch TO reader_intake;
+GRANT SELECT(code) ON TABLE public.feature_switch TO pap_read;
+
+--
+-- Name: COLUMN feature_switch.is_on; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(is_on) ON TABLE public.feature_switch TO reader_intake;
+GRANT SELECT(is_on) ON TABLE public.feature_switch TO pap_read;
 
 --
 -- Name: TABLE field_observation; Type: ACL; Schema: public; Owner: -
@@ -10430,10 +10882,52 @@ GRANT SELECT ON TABLE public.promise_current TO pap_read;
 GRANT SELECT ON TABLE public.promise_place TO pap_read;
 
 --
+-- Name: TABLE reader; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,UPDATE ON TABLE public.reader TO reader_intake;
+
+--
+-- Name: TABLE reader_challenge; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.reader_challenge TO reader_intake;
+
+--
+-- Name: TABLE reader_session; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE ON TABLE public.reader_session TO reader_intake;
+
+--
 -- Name: TABLE report; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT ON TABLE public.report TO report_intake;
+GRANT SELECT,INSERT ON TABLE public.report TO reader_intake;
+
+--
+-- Name: COLUMN report_reply.id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(id) ON TABLE public.report_reply TO reader_intake;
+
+--
+-- Name: COLUMN report_reply.created_at; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(created_at) ON TABLE public.report_reply TO reader_intake;
+
+--
+-- Name: COLUMN report_reply.report_id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(report_id) ON TABLE public.report_reply TO reader_intake;
+
+--
+-- Name: COLUMN report_reply.body; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(body) ON TABLE public.report_reply TO reader_intake;
 
 --
 -- Name: TABLE source_current; Type: ACL; Schema: public; Owner: -
@@ -10463,13 +10957,13 @@ GRANT SELECT ON TABLE public.topic TO pap_read;
 -- Name: COLUMN "user".id; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT(id) ON TABLE public."user" TO report_intake;
+GRANT SELECT(id) ON TABLE public."user" TO reader_intake;
 
 --
 -- Name: COLUMN "user".service_key; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT(service_key) ON TABLE public."user" TO report_intake;
+GRANT SELECT(service_key) ON TABLE public."user" TO reader_intake;
 
 --
 -- Name: TABLE vocabulary_term; Type: ACL; Schema: public; Owner: -
@@ -10484,10 +10978,46 @@ GRANT SELECT ON TABLE public.vocabulary_term TO pap_read;
 GRANT SELECT ON TABLE public.work_current TO pap_read;
 
 --
+-- Name: COLUMN work_current.entity_id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(entity_id) ON TABLE public.work_current TO reader_intake;
+
+--
+-- Name: COLUMN work_current.public_id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(public_id) ON TABLE public.work_current TO reader_intake;
+
+--
 -- Name: TABLE work_place; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.work_place TO pap_read;
+
+--
+-- Name: TABLE work_rating; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.work_rating TO reader_intake;
+
+--
+-- Name: COLUMN work_rating.work_id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(work_id) ON TABLE public.work_rating TO pap_read;
+
+--
+-- Name: COLUMN work_rating.score; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(score) ON TABLE public.work_rating TO pap_read;
+
+--
+-- Name: COLUMN work_rating.is_counted; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(is_counted) ON TABLE public.work_rating TO pap_read;
 
 --
 -- PostgreSQL database dump complete
@@ -10521,3 +11051,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0021', 'par
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0022', 'coverage_period_read', '62bea1366ab5b8e05a528f489d4419898c7dd6ab2ecb886b3eba80577f7e974a');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0023', 'verify_shown_claim', 'ba6ffb528feeba8503e40913ae93ebb9aac1902451e8e06411fbdf89789d7952');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0024', 'merged_people_read', '062003fd2a0a6abca42f5e4fdf0ebd0e22e4b917fd7cf9134ddac21c14b0e0af');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0025', 'reader_feedback', '6f809055151347150d2500b2b1fa1056474d0268de33bf8858af0be731630b58');

@@ -176,32 +176,3 @@ def test_etag_and_errors(client: Client, loaded: None) -> None:
         assert body["error"]["code"] == code
     assert client.post("/api/v1/places").json()["error"]["code"] == "method_not_allowed"
     assert client.get("/api/v1/reports").status_code == 405
-
-
-def test_report_intake(client: Client, loaded: None) -> None:
-    cache.clear()
-    payload = {
-        "issue_kind": "number_wrong",
-        "description": "Votes look wrong",
-        "page_path": "/en/kl/ac/2008/77?tab=1",
-        "target_id": AC77,
-        "submission_key": "0f0e7d6c-5b4a-4398-8877-665544332211",
-    }
-    first = client.post("/api/v1/reports", payload, content_type="application/json")
-    assert first.status_code == 201
-    reference = first.json()["data"]["reference"]
-    assert reference.startswith("RPT-")
-    retry = client.post("/api/v1/reports", payload, content_type="application/json")
-    assert retry.status_code == 200 and retry.json()["data"]["reference"] == reference
-    phone = client.post(
-        "/api/v1/reports",
-        {"issue_kind": "other", "description": "call 9847012345"},
-        content_type="application/json",
-    )
-    assert phone.status_code == 400
-    email = client.post(
-        "/api/v1/reports",
-        {"issue_kind": "other", "description": "x", "email": "a@b.c"},
-        content_type="application/json",
-    )
-    assert email.status_code == 400  # no email field (decision E10 open)

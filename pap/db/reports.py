@@ -19,9 +19,10 @@ class ServiceAccount(models.Model):
 
 
 class Report(models.Model):
-    """A reader's error report: private intake, no reporter contact details.
+    """A private message from a reader: a correction, right of reply or comment.
 
-    Written only by the report intake service account (see pap/api/reports/helpers.py).
+    Written only through pap/reader/inbox.py. No contact details: the sender is `reader`
+    (empty on the anonymous reports sent before alter 0025).
     """
 
     id = models.UUIDField(
@@ -47,6 +48,10 @@ class Report(models.Model):
     workflow_state_code = models.TextField()
     resolution_code = models.TextField(null=True)
     closed_at = models.DateTimeField(null=True)
+    reader = models.ForeignKey(
+        "db.Reader", models.DO_NOTHING, null=True, related_name="+", db_column="reader_id"
+    )
+    sender_role_code = models.TextField(null=True)
 
     class Meta:
         managed = False

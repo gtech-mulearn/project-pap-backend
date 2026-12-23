@@ -2,6 +2,7 @@
 
 GET /works         works (?place= ?status= ?fund= ?fy= ?category=), with the total sanctioned
 GET /works/{id}    one work with its paper trail and places
+GET /works/{id}/rating   what readers think of it: average out of 10 and how many rated
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from django.db.models.fields.json import KeyTextTransform
 from rest_framework import generics
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from pap.api.common.constants import STATUS_CODES
 from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
@@ -22,6 +24,8 @@ from pap.api.places.helpers import descendant_ids, get_place
 from pap.api.works import serializers as s
 from pap.api.works.helpers import WorkRow, money_totals, work_rows, works_in
 from pap.db.models import FundSchemeCurrent, WorkCurrent
+from pap.reader.switches import ratings_shown
+from pap.util.opinion import summary
 from pap.util.response import bad_request, not_found
 
 
@@ -84,3 +88,17 @@ class WorkDetailView(ApiViewMixin, generics.RetrieveAPIView):
         if work is None:
             raise not_found("work")
         return work_rows([work])[0]
+
+
+class WorkRatingView(NoHistoryMixin, ApiViewMixin, APIView):
+    """Public opinion, kept apart from the work's own answer: no source, no claim, and it never
+    changes the status. Never part of an open-data release."""
+
+    def get(self, request: Request, work_id: str) -> Response:
+        work = WorkCurrent.objects.filter(public_id=work_id).values_list("entity_id", flat=True)
+        found = work.first()
+        if found is None:
+            raise not_found("work")
+        if not ratings_shown():
+            return Response({"shown": False, "average": None, "count": None, "out_of": 10})
+        return Response({"shown": True, **summary(found)})
