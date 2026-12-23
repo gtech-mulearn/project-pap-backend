@@ -28,9 +28,9 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
-### Unreleased (branch `feat/reader-feedback`, 23 December 2026)
+### 23 December 2026, readers' ratings and messages (dev server, commit `0e3cd25`)
 
-Readers can rate works and send private messages; staff answer by email. Full description: [section 25](#25-readers-ratings-and-messages) and [section 36](#36-readers-messages-and-switches). It is off (`503`) until the server sets `PAP_READER_ENABLED`. **Database:** alter `0025_reader_feedback.sql`; apply it before deploying.
+Readers can rate works and send private messages; staff answer by email. Full description: [section 25](#25-readers-ratings-and-messages) and [section 36](#36-readers-messages-and-switches). It is live and switched on on the dev server. On any other server it is off (`503`) until `PAP_READER_ENABLED` is set. **Database:** alter `0025_reader_feedback.sql`; apply it before deploying.
 
 - **Breaking: `POST /api/v1/reports` is gone.** It answers `410 gone`. Anonymous reports ended: a reader now proves an email (or phone) first and sends the report with `POST /api/v1/reader/messages`, so that staff can answer.
   - `description` is now `text`, and `suggested_url` is now `document_url`.
