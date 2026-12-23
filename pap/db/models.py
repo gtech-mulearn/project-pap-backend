@@ -31,6 +31,14 @@ from .people import (
 )
 from .places import PlaceCurrent, PlaceOverlap
 from .promises import EvidenceLink, Manifesto, Promise, PromiseCurrent, PromisePlace, Topic
+from .readers import (
+    FeatureSwitch,
+    Reader,
+    ReaderChallenge,
+    ReaderSession,
+    ReportReply,
+    WorkRating,
+)
 from .reports import Report, ServiceAccount
 from .sources import Claim, ClaimEvent, SourceCurrent, SourceRecord
 from .works import (
@@ -58,6 +66,7 @@ __all__ = [
     "ElectionCurrent",
     "Entity",
     "EvidenceLink",
+    "FeatureSwitch",
     "FieldObservation",
     "FieldObservationSource",
     "Front",
@@ -83,11 +92,16 @@ __all__ = [
     "Promise",
     "PromiseCurrent",
     "PromisePlace",
+    "Reader",
+    "ReaderChallenge",
+    "ReaderSession",
     "Report",
+    "ReportReply",
     "ServiceAccount",
     "SourceCurrent",
     "SourceRecord",
     "Topic",
     "WorkCurrent",
     "WorkPlace",
+    "WorkRating",
 ]

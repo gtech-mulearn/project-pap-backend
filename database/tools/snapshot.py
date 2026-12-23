@@ -45,7 +45,7 @@ def normalise(dump: str) -> str:
 def pg_dump_schema(dbname: str | None) -> str:
     command = shlex.split(os.environ.get("PAP_PG_DUMP", "pg_dump"))
     # Owners are environment-specific (database/roles/, P5). Grants are kept only for the
-    # zone logins (see keep_public_read_grants): the snapshot records alters 0011 and 0012 as
+    # zone logins (see keep_public_read_grants): the snapshot records alters 0011, 0012 and 0025 as
     # applied, so a database built from it must already have what they granted.
     command += ["--schema-only", "--no-owner"]
     if dbname:
@@ -64,10 +64,11 @@ def pg_dump_schema(dbname: str | None) -> str:
     return keep_public_read_grants(result.stdout)
 
 
-# Logins of the two zones that touch the tables: the public read login and the report intake
-# login. Each is created without login here (the database manager adds a password on hosted
-# databases); alters 0011 and 0012 grant them access.
-GRANTED_ROLES = ("pap_read", "report_intake")
+# Logins of the zones that touch the tables: the public read login and the reader login
+# (ratings and messages; it replaced report_intake in alter 0025, which keeps no access).
+# Each is created without login here (the database manager adds a password on hosted
+# databases); alters 0011, 0012 and 0025 grant them access.
+GRANTED_ROLES = ("pap_read", "report_intake", "reader_intake")
 
 
 def _create_roles() -> str:
@@ -90,7 +91,7 @@ def keep_public_read_grants(dump: str) -> str:
     """Drop every GRANT/REVOKE/default-privilege line except the grants to the zone logins.
 
     pg_dump writes each privilege statement on one line. The ones for owners and other
-    roles depend on the environment and are dropped; the ones for pap_read and report_intake
+    roles depend on the environment and are dropped; the ones for GRANTED_ROLES
     are kept, with the statements that create those roles put first.
     """
     kept: list[str] = []
