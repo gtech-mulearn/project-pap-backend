@@ -75,7 +75,7 @@ module = ["rest_framework", "rest_framework.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["pap.accounts.*", "pap.api.*", "pap.common.*", "pap.staff.*", "pap.util.*"]
+module = ["pap.accounts.*", "pap.api.*", "pap.common.*", "pap.reader.*", "pap.staff.*", "pap.util.*"]
 disallow_subclassing_any = false
 warn_unused_ignores = false
 

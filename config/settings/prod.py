@@ -1,14 +1,14 @@
 """Production: HTTPS only, strict security headers. Secrets come only from env / secrets manager."""
 
 from .base import *  # noqa: F403
-from .base import DATABASES, env, env_bool, env_list, with_importer
+from .base import DATABASES, env, env_bool, env_list, with_logins
 
 DEBUG = False
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS")  # no default: must be set
 CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS", "")
 
 if DATABASES:
-    DATABASES = with_importer(
+    DATABASES = with_logins(
         {
             "default": {
                 **DATABASES["default"],
@@ -39,6 +39,7 @@ X_FRAME_OPTIONS = "DENY"
 
 # The sign-in refresh cookie never travels over plain HTTP, whatever the environment says.
 AUTH_COOKIE_SECURE = True
+READER_COOKIE_SECURE = True
 
 # Error alerts (optional): nothing is sent unless SENTRY_DSN is set. Sentry is an outside
 # company, so a report carries the error and the code line only: no request body, cookies,

@@ -51,6 +51,7 @@ PAP_APPS = [
     "pap.ingest",
     "pap.api",
     "pap.accounts",
+    "pap.reader",
 ]
 
 INSTALLED_APPS = [
@@ -98,27 +99,31 @@ if env("PAP_PROCESS", "web") != "celery":
     }
 
 
-def with_importer(databases: dict[str, Any]) -> dict[str, Any]:
-    """Add the write-capable `importer` alias when its login is set.
+def with_logins(databases: dict[str, Any]) -> dict[str, Any]:
+    """Add the write-capable `importer` alias and the `reader` alias when their logins are set.
+
+    `reader` (alter 0025, reader_intake) can write only reader accounts, ratings and messages;
+    only pap/reader/ uses it.
 
     The public and staff APIs run in one process (owner decision, 22 Dec 2026). Public code
     reads through the read-only `default` alias; only /staff/v1/ uses this one, and every
     address there needs a signed-in staff member with the right role (both are tested in
     pap/staff/tests/test_permissions.py)."""
-    user = env("POSTGRES_IMPORTER_USER", "")
-    if databases and user:
-        default = databases["default"]
-        databases["importer"] = {
-            **default,
-            "USER": user,
-            "PASSWORD": env("POSTGRES_IMPORTER_PASSWORD"),
-            "CONN_MAX_AGE": 0,
-            "OPTIONS": {**default.get("OPTIONS", {}), "application_name": "pap-importer"},
-        }
+    for alias, prefix in (("importer", "POSTGRES_IMPORTER"), ("reader", "POSTGRES_READER")):
+        user = env(f"{prefix}_USER", "")
+        if databases and user:
+            default = databases["default"]
+            databases[alias] = {
+                **default,
+                "USER": user,
+                "PASSWORD": env(f"{prefix}_PASSWORD"),
+                "CONN_MAX_AGE": 0,
+                "OPTIONS": {**default.get("OPTIONS", {}), "application_name": f"pap-{alias}"},
+            }
     return databases
 
 
-DATABASES = with_importer(DATABASES)
+DATABASES = with_logins(DATABASES)
 
 # Upload of the v2 collection template from the website (POST /staff/v1/collection-uploads
 # and .../check). No sign-in (owner decision, 16 Dec 2026). Off (503) unless the database
@@ -171,6 +176,35 @@ AUTH_ALLOWED_ORIGINS = [
 ]
 ACCESS_TOKEN_MINUTES = int(env("PAP_ACCESS_TOKEN_MINUTES", "10"))
 SESSION_HOURS = int(env("PAP_SESSION_HOURS", "12"))
+
+# ------------------------------------------------------------------ readers
+# Ratings of works and private messages from the public (pap/reader/, /api/v1/reader/). Off (503)
+# unless PAP_READER_ENABLED is set; admins then switch each part on or off in the console.
+READER_ENABLED = env_bool("PAP_READER_ENABLED", False)
+READER_DATABASE = env("PAP_READER_DATABASE", "reader")
+# Fernet key that encrypts readers' emails and keys the hashes of emails, phones and codes.
+# Changing it loses every reader account. Different from PAP_MFA_KEY.
+READER_KEY = env("PAP_READER_KEY", "")
+# The website calls /api/v1/reader/ from its own server, so every reader would share one rate
+# limit. With this shared secret (32+ characters) the site also names the reader's address.
+READER_PROXY_KEY = env("PAP_READER_PROXY_KEY", "")
+READER_COOKIE_SECURE = env_bool("PAP_READER_COOKIE_SECURE", True)
+# Most codes sent in 24 hours, over all readers: the email plan's limit, and the SMS bill.
+READER_DAILY_EMAILS = int(env("PAP_READER_DAILY_EMAILS", "250"))
+READER_DAILY_SMS = int(env("PAP_READER_DAILY_SMS", "200"))
+
+# Email (codes and replies). Nobody reads the sender address; messages say so.
+EMAIL_BACKEND = env("PAP_EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
+EMAIL_HOST = env("PAP_EMAIL_HOST", "")
+EMAIL_PORT = int(env("PAP_EMAIL_PORT", "587"))
+EMAIL_HOST_USER = env("PAP_EMAIL_USER", "")
+EMAIL_HOST_PASSWORD = env("PAP_EMAIL_PASSWORD", "")
+EMAIL_USE_TLS = env_bool("PAP_EMAIL_USE_TLS", True)
+EMAIL_TIMEOUT = 8  # seconds: a slow provider must not hold the web workers
+DEFAULT_FROM_EMAIL = env("PAP_EMAIL_FROM", "noreply@localhost")
+# Text messages: dotted path of a function send(phone, code) of the chosen provider. Empty
+# (no provider yet): the phone switch cannot be turned on.
+SMS_BACKEND = env("PAP_SMS_BACKEND", "")
 
 SIMPLE_JWT = {
     "ALGORITHM": "HS256",
@@ -246,6 +280,10 @@ REST_FRAMEWORK = {
         # Sign-in steps (password, 2FA code) per connection and per account name.
         "sign_in": "10/minute",
         "sign_in_account": "20/hour",
+        # Readers (/api/v1/reader/), per connection. Mobile networks share addresses between many
+        # people, so these are loose; the limits per email, phone and reader are the tight ones.
+        "reader_codes": "60/hour",
+        "reader_writes": "300/hour",
     },
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }

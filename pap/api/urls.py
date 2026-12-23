@@ -6,6 +6,8 @@ from django.urls import include, path
 app_name = "api"
 
 urlpatterns = [
+    # What the public may send (ratings, private messages). First: no other route may take it.
+    path("reader/", include("pap.reader.urls")),
     path("", include("pap.api.elections.urls")),  # first: it owns places/{id}/elections
     path("", include("pap.api.places.urls")),
     path("", include("pap.api.people.urls")),
