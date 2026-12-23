@@ -10673,7 +10673,7 @@ Response `200` (`data` only):
 Messages come from the public forms ([section 25](#25-readers-ratings-and-messages)): error reports, comments on works and rights of reply. All are private. A message moves **received → checked → closed**, and is closed once. A reply can be written at any time, also after closing.
 
 ### `GET /staff/v1/reports?state=&type=&offset=`
-Newest first, 100 at a time; `total` counts them all.
+Newest first, 200 at a time; `total` counts them all.
 
 - `state`: `received`, `checked` or `closed`.
 - `type`: `comment`, `right_of_reply`, or one of the error kinds (`correction`, `missing_source`, …).
