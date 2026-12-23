@@ -116,6 +116,9 @@ class CollectionImporter:
         self.result = LoadResult()
         self._sheet_ids: dict[str, UUID] = {}
         self._checkers: dict[str, UUID | None] = {}
+        # The row that first used each money step's key in this run (w_money).
+        self._steps: dict[str, str] = {}
+        self._source_titles = {r.key: r.get("title") for r in found.ok("Sources")}
 
     # ------------------------------------------------------------ entry point
 
@@ -1597,6 +1600,8 @@ class CollectionImporter:
             )
         candidacy = self.resolve.candidacy_declared(
             contest, row.get("name_in_declaration"), row.get("age")
+        ) or self.resolve.candidacy_titled(
+            contest, self._source_titles.get(row.get("source_ref") or ""), row.get("age")
         )
         if candidacy is None:
             raise RowSkip(
@@ -1714,11 +1719,19 @@ class CollectionImporter:
         )
 
     def w_case(self, row: Row) -> Done:
+        # A case whose number could not be read is known by its row, and stays that record
+        # when the number is filled in later.
+        affidavit = self.ref_row("Affidavits", row.get("declaration_ref"))
+        line_key = f"row-{text.slugify(row.key)}"
+        if row.get("case_number") and (
+            self.resolve.entity(ids.affidavit_line(affidavit.public_id, "case", line_key)) is None
+        ):
+            line_key = text.slugify(row.get("case_number"))[:80]
         return self._affidavit_line(
             row,
             "case",
             "affidavit_case",
-            text.slugify(row.get("case_number"))[:80],
+            line_key,
             {
                 "case_number": row.get("case_number"),
                 "court.en": row.get("court"),
@@ -1753,18 +1766,23 @@ class CollectionImporter:
 
     def w_work(self, row: Row) -> Done:
         scheme = self.scheme(row)
-        seat = self.seat(row, "assembly_seat", ("ac",))
+        seat = self.seat(row, "assembly_seat", ("ac",)) if row.get("assembly_seat") else None
         order = row.get("order_reference")
         # Identity from keys a correction never changes: the official order number, else the
         # row's own key (never reused on the sheet). A corrected title, year or amount then
         # supersedes the old value on the same work instead of making a second work.
-        by_row = ids.work(
-            self.state, str(scheme.extra), f"row-{ids.key_hash(seat.public_id, row.key)}"
-        )
-        if order and self.resolve.entity(by_row) is None:
+        # A work first recorded without a seat keeps that key when its seat is filled in later.
+        by_row = [
+            ids.work(self.state, str(scheme.extra), f"row-{ids.key_hash(place, row.key)}")
+            for place in ([seat.public_id] if seat else []) + ["no-seat"]
+        ]
+        known = next((key for key in by_row if self.resolve.entity(key) is not None), None)
+        if known is not None:  # the work was first recorded before it had an order number
+            public_id = known
+        elif order:
             public_id = ids.work(self.state, str(scheme.extra), text.slugify(order)[:80])
-        else:  # no order number, or the work was first recorded before it had one
-            public_id = by_row
+        else:
+            public_id = by_row[0]
         entity_id = self.entity(public_id, "work", self.state, "work", {})
         if order:
             self.ledger.external_id(
@@ -1780,8 +1798,10 @@ class CollectionImporter:
             "proposed_by_name": row.get("proposed_by"),
             "is_multi_seat": row.get("is_multi_seat"),
         }
-        refs = self.claims(entity_id, self.state, values, self.when(row), row, seat.id)
-        places = [seat]
+        refs = self.claims(
+            entity_id, self.state, values, self.when(row), row, seat.id if seat else None
+        )
+        places = [seat] if seat else []
         if row.get("local_body"):
             body = self.resolve.local_body(row.get("local_body"))
             if body is None:
@@ -1837,6 +1857,11 @@ class CollectionImporter:
         anchor = name_key(row.get("order_reference")) or f"row:{row.key}"
         key = f"{row.get('event_type')}@{when.isoformat()}#{ids.key_hash(anchor)[:8]}"
         public_id = ids.money_event(work.public_id, key)
+        # A second payment under the same order on the same day is its own step.
+        if self._steps.setdefault(public_id, row.key) != row.key:
+            key = f"{row.get('event_type')}@{when.isoformat()}#"
+            key += ids.key_hash(f"{anchor}|row:{row.key}")[:8]
+            public_id = ids.money_event(work.public_id, key)
         entity_id = self.entity(
             public_id,
             "money_event",
@@ -1852,7 +1877,8 @@ class CollectionImporter:
             "order_reference": row.get("order_reference"),
             "stage_in_record_code": row.get("stage_in_record"),
         }
-        self.claims(entity_id, self.state, values, when, row, work.extra["seat"].id)
+        seat = work.extra["seat"]
+        self.claims(entity_id, self.state, values, when, row, seat.id if seat else None)
         return Done(entity_id, public_id)
 
     def _observation(

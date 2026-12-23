@@ -185,6 +185,7 @@ def test_an_affidavit_whose_name_fits_two_candidates_of_that_age_is_skipped(
 ) -> None:
     data = _affidavit_data("CANDIDATE T.", 51)
     data["Candidates"][1]["age"] = 51
+    data["Sources"][3]["title"] = "Affidavit, AC 77 Testac"  # names no candidate
     _load(factory.write(tmp_path / "c.xlsx", data))
     assert _value(AFFIDAVITS) == 0
 
@@ -245,3 +246,143 @@ def test_a_work_recommended_but_not_sanctioned_loads_without_a_year(tmp_path: Pa
         )
         == 1
     )
+
+
+# ---------------------------------------------------------------- 23 Dec 2026: nothing left out
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_an_affidavit_signed_with_initials_is_matched_by_its_source_title(tmp_path: Path) -> None:
+    data = _affidavit_data("Test X Y", 51)  # fits no ballot name; the source names the candidate
+    _load(factory.write(tmp_path / "c.xlsx", data))
+    assert _value(AFFIDAVITS) == 1
+    assert _value("SELECT name_in_affidavit FROM affidavit_current") == "Test X Y"
+    # Another age is another person, whatever the title says.
+    data["Affidavits"][0].update(age=30, filed_on=date(2031, 3, 21))
+    _load(factory.write(tmp_path / "d.xlsx", data))
+    assert _value(AFFIDAVITS) == 1
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_two_payments_under_one_order_on_one_day_are_both_kept(tmp_path: Path) -> None:
+    data = factory.rows()
+    for key, amount in (("MON-0003", 1732240), ("MON-0004", 71489), ("MON-0005", 71489)):
+        row = factory._money(key, "Other payment", date(2025, 9, 18), amount)
+        data["Work money"].append({**row, "order_reference": "TST-1/2025"})
+    output = _load(factory.write(tmp_path / "c.xlsx", data))
+    paid = _rows(
+        "SELECT (c.value #>> '{}')::bigint FROM claim c JOIN money_event m ON m.id = c.entity_id "
+        "WHERE c.field_key = 'amount_paise' AND m.event_key LIKE 'other_payment@%%' ORDER BY 1"
+    )
+    assert paid == [(7148900,), (173224000,)]  # the third row repeats the second
+    assert "same as row" in output
+    assert "uploading the same file again adds nothing" in output
+
+
+WORKS = "SELECT count(*) FROM work"
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_work_without_a_seat_loads_and_gets_its_seat_later(tmp_path: Path) -> None:
+    data = factory.rows()
+    data["Works"].append(
+        {
+            "row_ref": "WORK-0002",
+            "title_en": "Test light at the junction",
+            "fund_scheme": "Test Special Development Fund",
+            "source_ref": "SRC-0003",
+        }
+    )
+    row = factory._money("MON-0003", "Other payment", date(2025, 9, 18), 1000)
+    data["Work money"].append({**row, "project_ref": "WORK-0002"})
+    output = _load(factory.write(tmp_path / "c.xlsx", data))
+    assert "no Assembly seat on record" in output
+    assert _value(WORKS) == 2
+    assert _value("SELECT count(*) FROM money_event") == 3
+    linked = (
+        "SELECT count(*) FROM work_place wp JOIN work_current w ON w.entity_id = wp.work_id "
+        "WHERE w.title->>'en' = 'Test light at the junction'"
+    )
+    assert _value(linked) == 0
+    # The seat and the order number are found later: still the same work.
+    data["Works"][1].update(assembly_seat="77 Testac", order_reference="TST-9/2025")
+    _load(factory.write(tmp_path / "d.xlsx", data))
+    assert _value(WORKS) == 2
+    assert _value(linked) == 1
+    assert _value("SELECT count(*) FROM money_event") == 3
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_portal_completion_entry_is_a_report_not_a_certificate(tmp_path: Path) -> None:
+    data = factory.rows()
+    row = factory._money("MON-0003", "", date(2026, 1, 5), 0)
+    data["Work money"].append(
+        {**row, "event_type": None, "amount": None, "amount_basis": None}
+        | {"stage_in_record": "Completed"}
+    )
+    unknown = factory._money("MON-0004", "", date(2026, 1, 6), 10)
+    data["Work money"].append({**unknown, "event_type": None})  # says nothing: still skipped
+    _load(factory.write(tmp_path / "c.xlsx", data))
+    kinds = _rows(
+        "SELECT c.value #>> '{}' FROM claim c JOIN money_event m ON m.id = c.entity_id "
+        "WHERE c.field_key = 'event_type_code' ORDER BY 1"
+    )
+    assert ("completion_report",) in kinds
+    assert len(kinds) == 3
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_case_without_a_readable_number_loads_and_gets_it_later(tmp_path: Path) -> None:
+    data = factory.rows()
+    data["Criminal cases"] = [
+        {
+            "row_ref": f"CASE-000{n}",
+            "declaration_ref": "AFF-0001",
+            "declared_status": "Pending",
+            "source_ref": "SRC-0004",
+        }
+        for n in (1, 2)
+    ]
+    output = _load(factory.write(tmp_path / "c.xlsx", data))
+    assert "no readable case number" in output
+    cases = "SELECT count(*) FROM affidavit_case"
+    assert _value(cases) == 2
+    data["Criminal cases"][0]["case_number"] = "CC 100/2020"
+    _load(factory.write(tmp_path / "d.xlsx", data))
+    assert _value(cases) == 2
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_bracket_is_part_of_a_party_name(tmp_path: Path) -> None:
+    data = factory.rows()
+    source = data["Parties"][0]["source_ref"]
+    data["Parties"] += [
+        {"row_ref": "PTY-0002", "name_en": "Test Congress", "short_name": "TKC"},
+        {"row_ref": "PTY-0003", "name_en": "Test Congress (Jacob)", "short_name": "TKC(J)"},
+        {
+            "row_ref": "PTY-0004",
+            "name_en": "Test Unity Centre (Communist)",
+            "short_name": "TUC",
+            "other_spellings": "TUC(C)",
+        },
+    ]
+    for row in data["Parties"]:
+        row["source_ref"] = source
+    parties = "SELECT count(*) FROM party_current WHERE short_name->>'en' LIKE 'T%%'"
+    data["Candidates"][0]["party"] = "TKC(J)"
+    data["Candidates"][1]["party"] = "TUC(C)"
+    _load(factory.write(tmp_path / "c.xlsx", data))
+    chosen = _rows(
+        "SELECT p.short_name->>'en' FROM claim c JOIN party_current p "
+        "ON p.public_id = c.value #>> '{}' JOIN candidacy cd ON cd.id = c.entity_id ORDER BY 1"
+    )
+    assert ("TKC(J)",) in chosen
+    assert ("TUC",) in chosen
+    assert ("TKC",) not in chosen
+    assert _value(parties) == 4

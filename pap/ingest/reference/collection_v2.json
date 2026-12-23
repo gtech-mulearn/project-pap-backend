@@ -4363,6 +4363,7 @@
    "final bill": "final_bill",
    "other payment": "other_payment",
    "stop order": "stop_order",
+   "completion report": "completion_report",
    "completion certificate": "completion_certificate",
    "utilisation certificate": "utilisation_certificate",
    "cancellation": "cancellation"

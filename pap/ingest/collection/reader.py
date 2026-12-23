@@ -98,6 +98,17 @@ IDENTITY_COLUMNS: dict[str, tuple[str, ...]] = {
 }
 
 
+# Identity cells that may be empty: _settle_empty says what then happens to the row.
+SETTLED_WHEN_EMPTY = frozenset(
+    {
+        ("Works", "assembly_seat"),
+        ("Criminal cases", "case_number"),
+        ("Work money", "event_type"),
+    }
+)
+COMPLETION_REPORT = "completion_report"
+
+
 @dataclass(frozen=True)
 class Issue:
     level: str
@@ -352,6 +363,8 @@ def _read_tab(found: Collection, tab: Tab, ws: Any) -> None:
                 parsed = None
             row.values[column.key] = parsed
             if parsed is None and value is None and column.required and column.key != "row_ref":
+                if (tab.name, column.key) in SETTLED_WHEN_EMPTY:
+                    continue  # _settle_empty decides once the whole row is read
                 if blocking:
                     found.skip(row, "required cell is empty", column.key)
                 else:
@@ -362,6 +375,43 @@ def _read_tab(found: Collection, tab: Tab, ws: Any) -> None:
                         "required by the template but empty; loaded without it",
                         column.key,
                     )
+        if not row.skipped:
+            _settle_empty(found, row)
+
+
+def _settle_empty(found: Collection, row: Row) -> None:
+    """Rows the team left partly empty on purpose load with what the document does say
+    (SETTLED_WHEN_EMPTY). Nothing is guessed: the gap stays a gap and is reported."""
+    if row.tab == "Works" and row.get("assembly_seat") is None:
+        found.add(
+            "warn",
+            row.tab,
+            row.number,
+            "no Assembly seat on record; loaded without a place, so no seat counts it",
+            "assembly_seat",
+        )
+    elif row.tab == "Criminal cases" and row.get("case_number") is None:
+        found.add(
+            "warn",
+            row.tab,
+            row.number,
+            "no readable case number; loaded without it",
+            "case_number",
+        )
+    elif row.tab == "Work money" and row.get("event_type") is None:
+        # A portal's "Completed" entry is an official report of completion. It is not a
+        # completion certificate, so it never makes the status Completed (rule 6).
+        if row.get("stage_in_record") == "completed" and row.get("amount") is None:
+            row.values["event_type"] = COMPLETION_REPORT
+            found.add(
+                "info",
+                row.tab,
+                row.number,
+                "recorded as a completion report, not a completion certificate",
+                "event_type",
+            )
+        else:
+            found.skip(row, "required cell is empty", "event_type")
 
 
 def _blocking(tab: Tab, key: str) -> bool:
@@ -504,7 +554,8 @@ NATURAL_KEYS: dict[str, Callable[[Row], tuple[Any, ...]]] = {
     "Education": lambda r: (r.get("declaration_ref"), _norm(r.get("qualification")), r.get("year")),
     "Assets": lambda r: (r.get("declaration_ref"), _norm(r.get("line_key")), r.get("owner")),
     "Liabilities": lambda r: (r.get("declaration_ref"), _norm(r.get("line_key")), r.get("owner")),
-    "Criminal cases": lambda r: (r.get("declaration_ref"), _norm(r.get("case_number"))),
+    # Without a readable number each row is its own case.
+    "Criminal cases": lambda r: (r.get("declaration_ref"), _norm(r.get("case_number")) or r.key),
     "Case status checks": lambda r: (r.get("case_ref"), r.get("checked_on")),
     "Works": lambda r: (
         _norm(r.get("fund_scheme")),
@@ -512,13 +563,14 @@ NATURAL_KEYS: dict[str, Callable[[Row], tuple[Any, ...]]] = {
         _norm(r.get("assembly_seat")),
         _norm(r.get("order_reference") or r.get("title_en")),
     ),
-    # Same identity as the importer's: an order number names one step; without one, each
-    # row is its own step.
+    # An order number names one step; without one, each row is its own step. Two amounts under
+    # one order on one day are two payments (say, to the contractor and for tax).
     "Work money": lambda r: (
         r.get("project_ref"),
         r.get("event_type"),
         r.get("event_on"),
         _norm(r.get("order_reference")) or r.key,
+        r.get("amount"),
     ),
     "Site checks": lambda r: (r.get("project_ref"), r.get("checked_on")),
     "Fund totals": lambda r: (
@@ -678,6 +730,7 @@ def _check_consistency(found: Collection) -> None:
             "utilisation_certificate",
             "cancellation",
             "work_order",
+            COMPLETION_REPORT,
         ):
             found.add("warn", row.tab, row.number, "a money step without an amount", "amount")
     for row in found.ok("Promises"):

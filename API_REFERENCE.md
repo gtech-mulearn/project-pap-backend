@@ -27,6 +27,14 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 23 December 2026
+
+- **Added: the step `completion_report` on a work's paper trail.** The MPLADS portal's "Works Completed" entries are recorded as `event_type_code: "completion_report"`. It is not a completion certificate, so on its own it leaves the work `in_progress`, never `completed`. The staff `money_event` kind accepts it too.
+- **Changed: works without a known Assembly seat are loaded.** They appear on `GET /api/v1/works` without a place, and no seat's list or total counts them until an editor or a later sheet adds the seat.
+- **Changed: affidavit cases without a readable case number are loaded.** Such a case has no `case_number`.
+- **Fixed: parties whose short names differ only in brackets.** `KEC`, `KEC(J)` and `KEC(M)` are three parties; before, `KEC(J)` in a sheet could be recorded as `KEC`.
+- **Fixed: several payments under one order on one day.** Each amount is now its own step; before, only the first was loaded.
+
 ### 22 December 2026, later the same day
 
 - **Changed: the state is named Keralam (issue #62).** `name` of `ocd-division/country:in/state:kl` is now `{"en": "Keralam", "ml": "കേരളം"}`, with a claim and a source: the Kerala (Alteration of Name) Act, 2026 (18 of 2026), in force from 25 August 2026. Its slug is `keralam`. This is data, already live on the dev server. The ID and the code `kl` do not change. Names in documents and elections from before that date keep "Kerala" (for example "Kerala Assembly 2026").
@@ -11701,7 +11709,7 @@ Can be added here: yes.
 | Key | Label | Type | Required | Set once | Codes / points to |
 |---|---|---|:-:|:-:|---|
 | `work_id` | Work | `ref` | yes | yes | → `work` |
-| `event_type_code` | Step | `code` | yes | yes | `administrative_sanction`, `cancellation`, `completion_certificate`, `final_bill`, `other_payment`, `release`, `revised_order`, `running_bill`, `stop_order`, `technical_sanction`, `utilisation_certificate`, `work_order` |
+| `event_type_code` | Step | `code` | yes | yes | `administrative_sanction`, `cancellation`, `completion_certificate`, `completion_report`, `final_bill`, `other_payment`, `release`, `revised_order`, `running_bill`, `stop_order`, `technical_sanction`, `utilisation_certificate`, `work_order` |
 | `event_on` | Dated | `date` | yes | yes |  |
 | `order_reference` | Order number | `plain` |  | yes |  |
 | `amount_paise` | Amount (paise) | `paise` |  |  |  |
