@@ -20,7 +20,6 @@ from pap.db.models import Entity, Reader, Report, ReportReply, ServiceAccount
 from pap.reader import service, switches
 from pap.reader.constants import (
     INTAKE_SERVICE_KEY,
-    MAX_LISTED,
     MESSAGES_PER_HOUR,
     SENDER_ROLES,
     TARGETS,
@@ -28,7 +27,7 @@ from pap.reader.constants import (
     TYPE_ERROR,
     TYPE_RIGHT_OF_REPLY,
 )
-from pap.util.response import ApiError, bad_request, unavailable
+from pap.util.response import ApiError, bad_field, bad_request, unavailable
 
 _SWITCH = {
     TYPE_ERROR: switches.ERROR_REPORTS,
@@ -47,7 +46,7 @@ def _link(value: Any) -> str | None:
     link = checks.clean_url(value)
     # https://official-site@other-site/ opens other-site: refused, staff will click these.
     if link and ("@" in urlsplit(link).netloc or any(ch.isspace() for ch in link)):
-        raise bad_request("document_url is not a plain web link")
+        raise bad_field("document_url", "This is not a plain web link.")
     return link
 
 
@@ -56,23 +55,24 @@ def _clean(body: Any) -> dict[str, Any]:
     if not isinstance(body, dict):
         raise bad_request("send a JSON object")
     kind = body.get("type")
-    if kind not in _SWITCH:
-        raise bad_request(f"type must be one of {', '.join(_SWITCH)}")
+    if not isinstance(kind, str) or kind not in _SWITCH:
+        raise bad_field("type", f"type must be one of {', '.join(_SWITCH)}")
     if unknown := set(body) - _COMMON - _EXTRA[kind]:
-        raise bad_request(f"unknown field(s): {', '.join(sorted(unknown))}")
+        names = sorted(unknown)
+        raise bad_request(f"unknown field(s): {', '.join(names)}", {"fields": names})
     issue = checks.clean_issue_kind(body.get("issue_kind")) if kind == TYPE_ERROR else None
-    text = checks.clean_description(body.get("text"))
-    if "\x00" in text:
-        raise bad_request("the text has a character that cannot be stored")
+    text = checks.clean_text(body.get("text"))
     role = None
     if kind == TYPE_RIGHT_OF_REPLY:
         role = body.get("sender_role")
         if role not in SENDER_ROLES:
-            raise bad_request(f"sender_role must be one of {', '.join(SENDER_ROLES)}")
+            raise bad_field("sender_role", f"sender_role must be one of {', '.join(SENDER_ROLES)}")
         if not body.get("document_url"):
-            raise bad_request("A right of reply needs a link to an official document.")
+            raise bad_field(
+                "document_url", "A right of reply needs a link to an official document."
+            )
     if TARGETS[kind] and not body.get("target_id"):
-        raise bad_request("target_id is required: the record this is about")
+        raise bad_field("target_id", "target_id is required: the record this is about")
     return {
         "report_type_code": ISSUE_KINDS[issue] if issue else kind,
         "issue_kind_code": issue,
@@ -95,10 +95,12 @@ def _target(db: str, kind: str, public_id: Any) -> Entity | None:
         .first()
     )
     if found is None:
-        raise bad_request("target_id is not a record on this site")
+        raise bad_field("target_id", "target_id is not a record on this site")
     allowed = TARGETS[kind]
     if allowed and found.entity_type_code not in allowed:
-        raise bad_request(f"This kind of message is only about a {' or '.join(allowed)}.")
+        raise bad_field(
+            "target_id", f"This kind of message is only about a {' or '.join(allowed)}."
+        )
     return found
 
 
@@ -145,14 +147,13 @@ def send(reader: Reader, body: Any) -> tuple[dict[str, Any], bool]:
     return {"reference": reference, "status": "received"}, True
 
 
-def mine(reader: Reader) -> list[dict[str, Any]]:
-    """The reader's own messages, newest first, with the replies (no staff names)."""
+def mine(reader: Reader, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+    """One page of the reader's own messages, newest first, with the replies (no staff names),
+    and how many messages there are in all."""
     db = service.alias()
+    sent = Report.objects.using(db).filter(reader_id=reader.id)
     found = list(
-        Report.objects.using(db)
-        .filter(reader_id=reader.id)
-        .order_by("-created_at", "-id")
-        .values(
+        sent.order_by("-created_at", "-id").values(
             "id",
             "public_reference",
             "report_type_code",
@@ -163,7 +164,7 @@ def mine(reader: Reader) -> list[dict[str, Any]]:
             "target_entity__public_id",
             "workflow_state_code",
             "created_at",
-        )[:MAX_LISTED]
+        )[offset : offset + limit]
     )
     replies: dict[Any, list[dict[str, Any]]] = {}
     for report_id, body, at in (
@@ -173,7 +174,7 @@ def mine(reader: Reader) -> list[dict[str, Any]]:
         .values_list("report_id", "body", "created_at")
     ):
         replies.setdefault(report_id, []).append({"text": body, "sent_at": at.isoformat()})
-    return [
+    page = [
         {
             "reference": row["public_reference"],
             "type": row["report_type_code"]
@@ -190,3 +191,4 @@ def mine(reader: Reader) -> list[dict[str, Any]]:
         }
         for row in found
     ]
+    return page, sent.count()

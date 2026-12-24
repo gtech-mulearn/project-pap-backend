@@ -223,6 +223,16 @@ def test_the_malayalam_email() -> None:
 # ---------------------------------------------------------------- switches
 
 
+@pytest.mark.parametrize(
+    ("change", "field"),
+    [({"contact": "anu@"}, "contact"), ({"channel": "post"}, "channel"), ({"lang": "fr"}, "lang")],
+)
+def test_a_refused_field_is_named(change: dict[str, str], field: str) -> None:
+    answer = ask(Client(), **change)
+    assert answer.status_code == 400
+    assert answer.json()["error"]["details"] == {"field": field}
+
+
 def test_phone_is_off_until_switched_on() -> None:
     settings = data(Client().get(f"{BASE}/settings"))
     assert settings["channels"] == ["email"] and settings["features"]["phone_verification"] is False

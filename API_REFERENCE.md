@@ -13,7 +13,7 @@ PAP is an open, neutral record of who represents every place in India, what they
 | **Health checks** | `/health/`, `/health/ready/` |
 | **Answer format** | JSON, UTF-8, in one fixed envelope ([section 3](#3-the-answer-envelope)) |
 | **Schema version** | `1.0.0` (in every answer as `schema_version`) |
-| **Last checked against the code** | 23 December 2026 |
+| **Last checked against the code** | 24 December 2026 |
 
 ### About the examples
 
@@ -28,7 +28,18 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
-### Unreleased: the public map (`feat/public-map`, 23 December 2026)
+### 24 December 2026, readers' ratings and messages
+
+Four follow-ups from connecting the public site. No database change.
+
+- **New: a refused field is named.** On `/api/v1/reader/`, a `400 bad_request` about one field has `details.field`, such as `{"field": "document_url"}`. Fields that are not allowed are listed in `details.fields`. Before, `details` was always `null`. See [Reader error codes](#reader-error-codes).
+- **Fixed: errors about a message used the old field names.** They said `description` and `suggested_url`; now they say "your message" and "the link". Example: `description is required: tell us what is wrong` is now `Write your message.` The codes are unchanged.
+- **Fixed: `type` or `issue_kind` sent as a list or an object** answers `400`, not `500`.
+- **Changed: `GET /api/v1/works/{id}/rating` is cached for 10 seconds** (`public, max-age=10`), so other visitors see a new average sooner. Before, an old average could be shown for up to 6 minutes. Other public addresses keep their cache.
+- **Changed: `GET /api/v1/reader/messages` is paged** with `limit` (1 to 100, default 50) and `offset`, and answers `meta.total` and `links.next`. `data` is still a list. Without `limit` it now returns the newest 50, not 100.
+- **Documented, unchanged:** one reader has one rating per work, and can send many comments on the same work.
+
+### 23 December 2026: the public map
 
 People can find their area on a map. Full description: [section 39](#39-the-map). The map starts **off**; an admin turns it on in the console. **Database:** alter `0026_map.sql`; apply it before deploying.
 
@@ -391,7 +402,7 @@ The endpoints that list people (the directory, representatives, a party's holder
 - A term's years come from its term key. A council key is already a range (`2025-2030`). An Assembly or Lok Sabha key is the election year, and the term runs five years from it, so `2021` means 2021 to 2026.
 
 ### Caching
-Every successful public `GET` sends `Cache-Control: public, max-age=60, stale-while-revalidate=300` and an `ETag`. Send the ETag back in `If-None-Match`: when nothing changed, the answer is `304 Not Modified` with no body, so the page can reuse what it has. Staff, health, sign-in and error answers are `no-store`: never cache them.
+Every successful public `GET` sends `Cache-Control: public, max-age=60, stale-while-revalidate=300` and an `ETag`. One address is shorter: `GET /api/v1/works/{id}/rating` sends `public, max-age=10`. Send the ETag back in `If-None-Match`: when nothing changed, the answer is `304 Not Modified` with no body, so the page can reuse what it has. Staff, health, sign-in and error answers are `no-store`: never cache them.
 
 ### IDs in URLs
 IDs are stable, never reused and never numbers. Use an ID exactly as an answer gave it.
@@ -5200,7 +5211,7 @@ Cache-Control: public, max-age=60, stale-while-revalidate=300
 ```
 
 ### `GET /api/v1/works/{id}/rating`
-What residents think of the work: the average of their scores (1 to 10) and how many people rated. It is worked out on every call and never stored.
+What residents think of the work: the average of their scores (1 to 10) and how many people rated. The average is worked out from the ratings and never stored. The answer may be cached for 10 seconds (`Cache-Control: public, max-age=10`), so another visitor can see a new rating that much later. The reader who rated gets the new average at once, in the answer to `PUT`.
 
 > **Rule:** this is public opinion, not the official record. It never changes the work's status or figures, and it is not part of `GET /api/v1/works/{id}`. Show it in its own box, labelled so. People and parties are never rated.
 
@@ -5975,7 +5986,7 @@ A wrong code answers `400`:
 - **`DELETE me`** deletes the reader's email, phone hash and ratings, and signs them out everywhere. Messages stay with staff, without a contact. An account not used for 12 months is deleted the same way.
 
 ### `GET`, `PUT`, `DELETE /api/v1/reader/works/{id}/rating`
-The reader's own score. `PUT` with `{"score": 7}`, a whole number from 1 to 10 (`7.5` and `"7"` are refused). Rating again replaces the score. `DELETE` takes it back. All three answer the new state, so the page needs no second call:
+The reader's own score. `PUT` with `{"score": 7}`, a whole number from 1 to 10 (`7.5` and `"7"` are refused). **One reader has one rating per work:** rating again replaces the score and never adds a second one. `DELETE` takes it back. All three answer the new state, so the page needs no second call:
 
 ```json
 {
@@ -5989,12 +6000,12 @@ The reader's own score. `PUT` with `{"score": 7}`, a whole number from 1 to 10 (
 `mine` is `null` when the reader has not rated.
 
 ### `POST /api/v1/reader/messages`
-Sends a private message. The answer is a reference to quote.
+Sends a private message. The answer is a reference to quote. **A reader can send many messages about the same work**, one after another; each gets its own reference. The limit is 10 messages an hour. Make a new `submission_key` for each message: a repeated key means "the same message again" and stores nothing new.
 
 | Field | Used by | Required | Meaning |
 |---|---|---|---|
 | `type` | all | yes | `error`, `comment` or `right_of_reply`. |
-| `text` | all | yes | Up to 2,000 characters, stored as plain text. Text with an email address or a phone number is refused. |
+| `text` | all | yes | Up to 2,000 characters, stored as plain text. Text with an email address, a phone number, a PAN or an Aadhaar number is refused. |
 | `target_id` | all | `comment` and `right_of_reply` | The record it is about. A comment is about a **work**; a right of reply is about a **person or party**; an error report is about any record, or none. |
 | `issue_kind` | `error` | yes | `number_wrong`, `wrong_person_or_party`, `out_of_date`, `record_missing`, `translation`, `other`. |
 | `sender_role` | `right_of_reply` | yes | `representative`, `authorised_person` or `party_office`. Staff check who it is before acting. |
@@ -6027,13 +6038,13 @@ Response `201`:
 ```
 
 ### `GET /api/v1/reader/messages`
-The reader's own messages, newest first (up to 100), with `reference`, `type`, `issue_kind`, `text`, `page_path`, `document_url`, `record_id`, `state` (`received`, `checked`, `closed`), `sent_at` and `replies` (`[{"text", "sent_at"}]`). Staff names are never included. Nobody else can read them.
+The reader's own messages, newest first. **Paged** with `limit` (1 to 100, default 50) and `offset`; `meta.total` counts all of them. Each has `reference`, `type`, `issue_kind`, `text`, `page_path`, `document_url`, `record_id`, `state` (`received`, `checked`, `closed`), `sent_at` and `replies` (`[{"text", "sent_at"}]`). Staff names are never included. Nobody else can read them.
 
 ### Reader error codes
 
 | HTTP | `code` | Meaning | What to do |
 |---|---|---|---|
-| 400 | `bad_request` | A field was refused; `message` says which. | Show the message by the field. |
+| 400 | `bad_request` | Something sent was refused. `details.field` names the field; `details.fields` lists fields that are not allowed. `details` is `null` when no one field is to blame. | Show the message by the field, or under the form without one. |
 | 400 | `consent_needed` | `consent` was not `true`. | Ask the reader to accept. |
 | 400 | `code_wrong` | Wrong code. `details.tries_left`. | Let them type it again. |
 | 400 | `code_expired` | Too old, used, replaced, or out of tries. | Offer a new code. |
@@ -6047,6 +6058,20 @@ The reader's own messages, newest first (up to 100), with `reference`, `type`, `
 | 429 | `too_many_requests` | `details.retry_after_seconds` when known. | Wait. |
 | 503 | `not_sent`, `daily_limit` | The code could not be sent, or today's limit is reached. | Show the message. |
 | 503 | `unavailable` | The feature is off on this server. | Hide the forms. |
+
+For example, a right of reply without a link answers:
+
+```json
+{
+  "code": "bad_request",
+  "details": {
+    "field": "document_url"
+  },
+  "message": "A right of reply needs a link to an official document."
+}
+```
+
+`details.field` is always the name the request uses: `text`, `document_url`, `issue_kind`, `sender_role`, `type`, `lang`, `page_path`, `submission_key` or `target_id` for a message, `score` for a rating, and `contact`, `channel` or `lang` for a code.
 
 ### `POST /api/v1/reports` (retired)
 The old anonymous form. It answers `410`:

@@ -9,7 +9,7 @@
     GET    works/{id}/rating         my score, the average and the count
     PUT    works/{id}/rating         {score}
     DELETE works/{id}/rating
-    GET    messages                  my messages and the replies
+    GET    messages                  my messages and the replies (?limit=&offset=)
     POST   messages                  {type, text, target_id, ...} -> a reference to quote
 
 The session is an httpOnly cookie. These addresses send no CORS headers and refuse a write
@@ -26,12 +26,13 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from pap.api.common.pagination import read_paging
 from pap.db.models import Reader
 from pap.reader import inbox, ratings, service, switches
 from pap.reader.constants import CONSENT_VERSION, COOKIE, COOKIE_PATH
 from pap.reader.throttles import CodeThrottle, WriteThrottle
 from pap.util.constants import NO_STORE
-from pap.util.response import ApiError, bad_request
+from pap.util.response import ApiError, bad_request, ok, page_links
 
 
 class _ReaderView(APIView):
@@ -161,7 +162,14 @@ class RatingView(_ReaderView):
 
 class MessagesView(_ReaderView):
     def get(self, request: Request) -> Response:
-        return Response(inbox.mine(self.reader(request)))
+        reader = self.reader(request)
+        limit, offset = read_paging(request)
+        page, total = inbox.mine(reader, limit, offset)
+        return ok(
+            page,
+            meta={"total": total, "limit": limit, "offset": offset},
+            links=page_links(request, total, limit, offset),
+        )
 
     def post(self, request: Request) -> Response:
         receipt, created = inbox.send(self.reader(request), request.data)

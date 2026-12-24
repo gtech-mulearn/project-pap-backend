@@ -31,6 +31,7 @@ class ApiViewMixin:
 
     facts: Facts
     cache_reads = True
+    cache_control = CACHE_CONTROL
 
     def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
         if request.query_params.get("lang", DEFAULT_LANGUAGE) not in LANGUAGES:
@@ -57,7 +58,7 @@ class ApiViewMixin:
                 response.status_code = 304
                 response.content = b""
             response["ETag"] = etag
-            response["Cache-Control"] = CACHE_CONTROL
+            response["Cache-Control"] = self.cache_control
         return response
 
 
