@@ -25,6 +25,7 @@ from pap.api.works import serializers as s
 from pap.api.works.helpers import WorkRow, money_totals, work_rows, works_in
 from pap.db.models import FundSchemeCurrent, WorkCurrent
 from pap.reader.switches import ratings_shown
+from pap.util.constants import CACHE_CONTROL_SHORT
 from pap.util.opinion import summary
 from pap.util.response import bad_request, not_found
 
@@ -93,6 +94,8 @@ class WorkDetailView(ApiViewMixin, generics.RetrieveAPIView):
 class WorkRatingView(NoHistoryMixin, ApiViewMixin, APIView):
     """Public opinion, kept apart from the work's own answer: no source, no claim, and it never
     changes the status. Never part of an open-data release."""
+
+    cache_control = CACHE_CONTROL_SHORT
 
     def get(self, request: Request, work_id: str) -> Response:
         work = WorkCurrent.objects.filter(public_id=work_id).values_list("entity_id", flat=True)

@@ -44,6 +44,12 @@ def test_the_average_is_shown_from_the_first_rating(work: str) -> None:
     assert data(anu.get(f"{BASE}/works/{work}/rating"))["mine"] == 7
 
 
+def test_the_public_average_is_cached_only_briefly(work: str) -> None:
+    client = Client()
+    assert client.get(f"/api/v1/works/{work}/rating")["Cache-Control"] == "public, max-age=10"
+    assert "max-age=60" in client.get(f"/api/v1/works/{work}")["Cache-Control"]
+
+
 def test_rating_again_replaces_and_taking_back_leaves_no_zero(work: str) -> None:
     anu = reader_client()
     for score in (7, 7, 2):
@@ -56,7 +62,9 @@ def test_rating_again_replaces_and_taking_back_leaves_no_zero(work: str) -> None
 
 @pytest.mark.parametrize("score", [0, 11, -1, 7.5, 7.0, "7", True, None, [7]])
 def test_only_whole_numbers_from_one_to_ten(work: str, score: Any) -> None:
-    assert rate(reader_client(), work, score).status_code == 400
+    refused = rate(reader_client(), work, score)
+    assert refused.status_code == 400
+    assert refused.json()["error"]["details"] == {"field": "score"}
     assert WorkRating.objects.count() == 0
 
 

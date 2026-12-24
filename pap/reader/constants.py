@@ -23,7 +23,6 @@ CONSENT_VERSION = "2026-12"
 
 # ---------------------------------------------------------------- messages
 MESSAGES_PER_HOUR = 10  # from one reader
-MAX_LISTED = 100
 INTAKE_SERVICE_KEY = "report_intake"
 TYPE_ERROR = "error"
 TYPE_COMMENT = "comment"

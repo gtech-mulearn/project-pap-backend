@@ -80,31 +80,55 @@ def test_refusals() -> None:
         "target_id": seat,
         "document_url": DOCUMENT,
     }
-    cases: list[tuple[dict[str, Any], str]] = [
-        ({}, "type must be one of"),
-        ({"type": "praise"}, "type must be one of"),
-        ({**error_report, "issue_kind": "nope"}, "issue_kind must be one of"),
-        ({**error_report, "text": "   "}, "description is required"),
-        ({**error_report, "text": "x" * 2001}, "longer than 2000"),
-        ({**error_report, "text": "a\x00b"}, "cannot be stored"),
-        ({**error_report, "text": "call 9847012345"}, "phone number"),
-        ({**error_report, "text": "write to a@example.com"}, "email address"),
-        ({**error_report, "email": "a@example.com"}, "unknown field(s): email"),
-        ({**error_report, "document_url": "javascript:alert(1)"}, "http:// or https://"),
-        ({**error_report, "document_url": "https://eci.gov.in@evil.example/"}, "plain web link"),
-        ({**error_report, "target_id": "pap-nothing:1"}, "not a record on this site"),
-        ({**error_report, "lang": "fr"}, "lang must be en or ml"),
-        ({"type": "comment", "text": "x"}, "target_id is required"),
-        ({"type": "comment", "text": "x", "target_id": seat}, "only about a work"),
-        ({"type": "comment", "text": "x", "target_id": work, "document_url": DOCUMENT}, "unknown"),
-        ({**reply}, "only about a person or party"),
-        ({**reply, "sender_role": "friend"}, "sender_role must be one of"),
-        ({**reply, "document_url": None}, "needs a link to an official document"),
+    # What is sent, part of the message, and the field it is shown beside.
+    cases: list[tuple[dict[str, Any], str, str | list[str]]] = [
+        ({}, "type must be one of", "type"),
+        ({"type": "praise"}, "type must be one of", "type"),
+        ({**error_report, "issue_kind": "nope"}, "issue_kind must be one of", "issue_kind"),
+        ({**error_report, "text": "   "}, "Write your message.", "text"),
+        ({**error_report, "text": "x" * 2001}, "longer than 2,000 characters", "text"),
+        ({**error_report, "text": "a\x00b"}, "cannot be stored", "text"),
+        ({**error_report, "text": "call 9847012345"}, "phone number", "text"),
+        (
+            {**error_report, "text": "write to a@example.com"},
+            "Your message contains an email address. Please remove it: ",
+            "text",
+        ),
+        ({**error_report, "email": "a@example.com"}, "unknown field(s): email", ["email"]),
+        (
+            {**error_report, "document_url": "javascript:alert(1)"},
+            "http:// or https://",
+            "document_url",
+        ),
+        (
+            {**error_report, "document_url": "https://eci.gov.in@evil.example/"},
+            "plain web link",
+            "document_url",
+        ),
+        ({**error_report, "target_id": "pap-nothing:1"}, "not a record on this site", "target_id"),
+        ({**error_report, "type": ["error"]}, "type must be one of", "type"),
+        ({**error_report, "issue_kind": {}}, "issue_kind must be one of", "issue_kind"),
+        ({**error_report, "page_path": "x"}, "must be a site path", "page_path"),
+        ({**error_report, "submission_key": "x"}, "must be a UUID", "submission_key"),
+        ({**error_report, "lang": "fr"}, "lang must be en or ml", "lang"),
+        ({"type": "comment", "text": "x"}, "target_id is required", "target_id"),
+        ({"type": "comment", "text": "x", "target_id": seat}, "only about a work", "target_id"),
+        (
+            {"type": "comment", "text": "x", "target_id": work, "document_url": DOCUMENT},
+            "unknown",
+            ["document_url"],
+        ),
+        ({**reply}, "only about a person or party", "target_id"),
+        ({**reply, "sender_role": "friend"}, "sender_role must be one of", "sender_role"),
+        ({**reply, "document_url": None}, "needs a link to an official document", "document_url"),
     ]
-    for body, expected in cases:
+    for body, expected, field in cases:
         answer = post(client, **body)
         assert answer.status_code == 400, body
-        assert expected in answer.json()["error"]["message"], body
+        refused = answer.json()["error"]
+        assert expected in refused["message"], body
+        assert refused["details"] == {"fields" if isinstance(field, list) else "field": field}, body
+        assert "description" not in refused["message"] and "suggested" not in refused["message"]
     assert call(client, "POST", "messages", ["x"]).status_code == 400
     assert Report.objects.count() == 0
 
@@ -126,6 +150,31 @@ def test_html_is_kept_as_plain_text() -> None:
     listed = client.get(f"{BASE}/messages")
     assert data(listed)[0]["text"] == "<script>alert(1)</script>"
     assert listed["Content-Type"].startswith("application/json")
+
+
+def test_one_reader_can_comment_on_a_work_again_and_again() -> None:
+    work = add_work(Seed()).public_id
+    client = reader_client()
+    words = ["The road broke", "Still broken", "Still broken"]  # the same words twice are fine
+    sent = [send_message(client, "comment", target_id=work, text=text) for text in words]
+    listed = data(client.get(f"{BASE}/messages"))
+    assert [m["reference"] for m in listed] == sent[::-1] and len(set(sent)) == 3
+    assert [m["text"] for m in listed] == words[::-1]
+
+
+def test_my_messages_come_in_pages() -> None:
+    client = reader_client()
+    sent = [send_message(client) for _ in range(3)]
+    send_message(reader_client("biju@example.com"))  # never counted in Anu's total
+    first = client.get(f"{BASE}/messages?limit=2").json()
+    assert [m["reference"] for m in first["data"]] == [sent[2], sent[1]]
+    meta = first["meta"]
+    assert (meta["total"], meta["limit"], meta["offset"]) == (3, 2, 0)
+    rest = client.get(first["links"]["next"]).json()
+    assert [m["reference"] for m in rest["data"]] == [sent[0]] and "next" not in rest["links"]
+    assert client.get(f"{BASE}/messages").json()["meta"]["limit"] == 50
+    for wrong in ("limit=0", "limit=101", "offset=-1", "limit=x"):
+        assert client.get(f"{BASE}/messages?{wrong}").status_code == 400, wrong
 
 
 def test_people_see_only_their_own() -> None:

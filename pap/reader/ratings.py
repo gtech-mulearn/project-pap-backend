@@ -10,7 +10,7 @@ from django.utils import timezone
 from pap.db.models import Entity, Reader, WorkCurrent, WorkRating
 from pap.reader import service, switches
 from pap.util.opinion import summary
-from pap.util.response import bad_request, not_found
+from pap.util.response import bad_field, not_found
 
 LOWEST, HIGHEST = 1, 10
 
@@ -48,7 +48,7 @@ def rate(reader: Reader, public_id: str, score: Any) -> dict[str, Any]:
     db = service.alias()
     service.may_send(reader, switches.RATINGS)
     if type(score) is not int or not LOWEST <= score <= HIGHEST:
-        raise bad_request(f"score must be a whole number from {LOWEST} to {HIGHEST}")
+        raise bad_field("score", f"score must be a whole number from {LOWEST} to {HIGHEST}")
     work_id = _published(db, public_id)
     WorkRating.objects.using(db).bulk_create(
         [WorkRating(work_id=work_id, reader_id=reader.id, score=score, updated_at=timezone.now())],

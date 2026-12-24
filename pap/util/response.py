@@ -70,6 +70,11 @@ def bad_request(message: str, details: dict[str, Any] | None = None) -> ApiError
     return ApiError(400, "bad_request", message, details)
 
 
+def bad_field(field: str, message: str) -> ApiError:
+    """400 for one field of a form: `details.field` lets the site show the message beside it."""
+    return bad_request(message, {"field": field})
+
+
 def not_found(what: str) -> ApiError:
     return ApiError(404, "not_found", f"No {what} with this ID.")
 

@@ -39,7 +39,7 @@ from pap.reader.constants import (
     UNUSED_DAYS,
 )
 from pap.shared.constants import LANGUAGES
-from pap.util.response import ApiError, bad_request, unavailable
+from pap.util.response import ApiError, bad_field, unavailable
 
 BLOCKED = "This account can no longer send ratings or messages."
 
@@ -168,9 +168,9 @@ def request_code(
     """Send a one-time code. A signed-in reader adds a missing contact; anyone else signs in."""
     db = alias()
     if channel not in CHANNELS:
-        raise bad_request(f"channel must be one of {', '.join(CHANNELS)}")
+        raise bad_field("channel", f"channel must be one of {', '.join(CHANNELS)}")
     if lang not in LANGUAGES:
-        raise bad_request("lang must be en or ml")
+        raise bad_field("lang", "lang must be en or ml")
     if channel not in switches.channels_on(switches.states(db)):
         raise ApiError(409, "channel_off", f"Verification by {channel} is switched off for now.")
     address = contacts.clean(channel, contact)

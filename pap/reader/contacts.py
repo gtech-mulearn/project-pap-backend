@@ -16,7 +16,7 @@ from django.conf import settings
 
 from pap.reader.constants import CHANNEL_EMAIL
 from pap.util.emails import is_email
-from pap.util.response import bad_request, unavailable
+from pap.util.response import bad_field, unavailable
 
 MAX_EMAIL = 254
 _INDIAN_MOBILE = re.compile(r"(?:\+?91|0)?([6-9][0-9]{9})")
@@ -47,12 +47,12 @@ def clean(channel: str, value: object) -> str:
     if channel == CHANNEL_EMAIL:
         text = value.strip().lower() if isinstance(value, str) else ""
         if not text or len(text) > MAX_EMAIL or not is_email(text) or ".." in text:
-            raise bad_request("Enter a valid email address, like name@example.com.")
+            raise bad_field("contact", "Enter a valid email address, like name@example.com.")
         return text
     digits = re.sub(r"[\s()-]", "", value) if isinstance(value, str) else ""
     match = _INDIAN_MOBILE.fullmatch(digits)
     if match is None or not digits.isascii():
-        raise bad_request("Enter a 10-digit Indian mobile number.")
+        raise bad_field("contact", "Enter a 10-digit Indian mobile number.")
     return f"+91{match[1]}"
 
 
