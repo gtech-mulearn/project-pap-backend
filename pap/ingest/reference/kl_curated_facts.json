@@ -1,0 +1,1066 @@
+{
+ "about": "Sourced facts that no collection sheet carries. `manage.py load_curated_facts` adds the ones missing from a database; load_collection runs it after every upload.",
+ "state": "kl",
+ "delimitation_year": 2025,
+ "heads_reason": "Head or deputy head of the local body added from its official website, on the owner's instruction, 22 Dec 2026 (issue #61)",
+ "state_names": [
+  {
+   "id": "ocd-division/country:in/state:kl",
+   "field": "name.en",
+   "value": "Keralam",
+   "valid_from": "2026-08-25",
+   "reason": "State renamed Keralam from 25 August 2026: Act 18 of 2026, section 3, in force by notification S.O. 4712(E) (https://egazette.gov.in/WriteReadData/2026/275738.pdf). Entered on the owner's instruction, 22 Dec 2026 (issue #62)",
+   "source": {
+    "url": "https://egazette.gov.in/WriteReadData/2026/275472.pdf",
+    "title": "The Kerala (Alteration of Name) Act, 2026 (No. 18 of 2026)",
+    "publisher": "Gazette of India, Ministry of Law and Justice",
+    "record_type": "gazette"
+   }
+  },
+  {
+   "id": "ocd-division/country:in/state:kl",
+   "field": "name.ml",
+   "value": "കേരളം",
+   "reason": "Malayalam name of the state, as the state government's site prints it, on the owner's instruction, 22 Dec 2026 (issue #62)",
+   "source": {
+    "url": "https://kerala.gov.in",
+    "title": "Government of Kerala, official website",
+    "publisher": "Government of Kerala",
+    "record_type": "web_page"
+   }
+  }
+ ],
+ "local_body_heads": [
+  {
+   "local_body": "gp:221041",
+   "role": "president",
+   "ward": 9,
+   "name": "Viji Jolly",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://alangadpanchayat.lsgkerala.gov.in/en",
+    "title": "Official website, Alangad Grama Panchayat",
+    "publisher": "Alangad Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/Qy6Z02JXKE",
+     "title": "Elected members 2025: Alangad Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221041",
+   "role": "vice_president",
+   "ward": 3,
+   "name": "V B Jabbar",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://alangadpanchayat.lsgkerala.gov.in/en",
+    "title": "Official website, Alangad Grama Panchayat",
+    "publisher": "Alangad Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/Qy6Z02JXKE",
+     "title": "Elected members 2025: Alangad Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221044",
+   "role": "president",
+   "ward": 3,
+   "name": "Viju Chullikad",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://varapuzhapanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Varapuzha Grama Panchayat",
+    "publisher": "Varapuzha Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/D20XkKoXg9",
+     "title": "Elected members 2025: Varapuzha Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221044",
+   "role": "vice_president",
+   "ward": 7,
+   "name": "Mercy Johny",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://varapuzhapanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Varapuzha Grama Panchayat",
+    "publisher": "Varapuzha Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/D20XkKoXg9",
+     "title": "Elected members 2025: Varapuzha Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221054",
+   "role": "president",
+   "ward": 20,
+   "name": "Lissy Varyath",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://cheranalloorpanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Cheranalloor Grama Panchayat",
+    "publisher": "Cheranalloor Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/E14XoWyXJr",
+     "title": "Elected members 2025: Cheranalloor Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221054",
+   "role": "vice_president",
+   "ward": 2,
+   "name": "Shimmy Francis",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://cheranalloorpanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Cheranalloor Grama Panchayat",
+    "publisher": "Cheranalloor Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/E14XoWyXJr",
+     "title": "Elected members 2025: Cheranalloor Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221055",
+   "role": "president",
+   "ward": 3,
+   "name": "M S Antony",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://kadamakudypanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Kadamakkudy Grama Panchayat",
+    "publisher": "Kadamakkudy Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/k3bZJgeBN9",
+     "title": "Elected members 2025: Kadamakkudy Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221055",
+   "role": "vice_president",
+   "ward": 9,
+   "name": "Shyja Biju",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://kadamakudypanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Kadamakkudy Grama Panchayat",
+    "publisher": "Kadamakkudy Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/k3bZJgeBN9",
+     "title": "Elected members 2025: Kadamakkudy Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221076",
+   "role": "president",
+   "ward": 8,
+   "name": "Juby (Juban Jhon)",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://udayamperoorpanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Udayamperoor Grama Panchayat",
+    "publisher": "Udayamperoor Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/k3bZJglBN9",
+     "title": "Elected members 2025: Udayamperoor Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221076",
+   "role": "vice_president",
+   "ward": 9,
+   "name": "Jaya Keshavadas",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://udayamperoorpanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Udayamperoor Grama Panchayat",
+    "publisher": "Udayamperoor Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/k3bZJglBN9",
+     "title": "Elected members 2025: Udayamperoor Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221085",
+   "role": "president",
+   "ward": 3,
+   "name": "Jessy Augustine",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://chellanampanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Chellanam Grama Panchayat",
+    "publisher": "Chellanam Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/a91BnddLwD",
+     "title": "Elected members 2025: Chellanam Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221085",
+   "role": "vice_president",
+   "ward": 12,
+   "name": "Peter Shin",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://chellanampanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Chellanam Grama Panchayat",
+    "publisher": "Chellanam Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/a91BnddLwD",
+     "title": "Elected members 2025: Chellanam Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221096",
+   "role": "president",
+   "ward": 1,
+   "name": "Geetha",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://kunnukarapanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Kunnukara Grama Panchayat",
+    "publisher": "Kunnukara Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/K6zLwoVLRV",
+     "title": "Elected members 2025: Kunnukara Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221096",
+   "role": "vice_president",
+   "ward": 13,
+   "name": "Jabbar",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://kunnukarapanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Kunnukara Grama Panchayat",
+    "publisher": "Kunnukara Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/K6zLwoVLRV",
+     "title": "Elected members 2025: Kunnukara Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221099",
+   "role": "president",
+   "ward": 8,
+   "name": "Prasanna K C",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://puthenvelikkarapanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Puthenvelikkara Grama Panchayat",
+    "publisher": "Puthenvelikkara Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/AVnBWRoZ5r",
+     "title": "Elected members 2025: Puthenvelikkara Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221099",
+   "role": "vice_president",
+   "ward": 7,
+   "name": "Antony",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://puthenvelikkarapanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Puthenvelikkara Grama Panchayat",
+    "publisher": "Puthenvelikkara Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/AVnBWRoZ5r",
+     "title": "Elected members 2025: Puthenvelikkara Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221101",
+   "role": "president",
+   "ward": 17,
+   "name": "N K Sabu",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://chittattukarapanchayat.lsgkerala.gov.in/en",
+    "title": "Official website, Chittattukara Grama Panchayat",
+    "publisher": "Chittattukara Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/27mXe0vBOg",
+     "title": "Elected members 2025: Chittattukara Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221101",
+   "role": "vice_president",
+   "ward": 11,
+   "name": "Sindhu Sunilkumar",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://chittattukarapanchayat.lsgkerala.gov.in/en",
+    "title": "Official website, Chittattukara Grama Panchayat",
+    "publisher": "Chittattukara Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/27mXe0vBOg",
+     "title": "Elected members 2025: Chittattukara Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221103",
+   "role": "president",
+   "ward": 19,
+   "name": "Prasheela",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://kottuvallypanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Kottuvally Grama Panchayat",
+    "publisher": "Kottuvally Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/b3KXlalL8g",
+     "title": "Elected members 2025: Kottuvally Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221103",
+   "role": "vice_president",
+   "ward": 16,
+   "name": "Jamal",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://kottuvallypanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Kottuvally Grama Panchayat",
+    "publisher": "Kottuvally Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/b3KXlalL8g",
+     "title": "Elected members 2025: Kottuvally Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221117",
+   "role": "president",
+   "ward": 2,
+   "name": "Sajith K A",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://edavanakkadpanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Edavanakkad Grama Panchayat",
+    "publisher": "Edavanakkad Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/cpi_m",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/PMOZ4GgLAD",
+     "title": "Elected members 2025: Edavanakkad Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221117",
+   "role": "vice_president",
+   "ward": 6,
+   "name": "Maria Rosmi",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://edavanakkadpanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Edavanakkad Grama Panchayat",
+    "publisher": "Edavanakkad Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/cpi_m",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/PMOZ4GgLAD",
+     "title": "Elected members 2025: Edavanakkad Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221118",
+   "role": "president",
+   "ward": 22,
+   "name": "Bernard Benny",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://elankunnapuzhapanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Elamkunnapuzha Grama Panchayat",
+    "publisher": "Elamkunnapuzha Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/GWALN6zLK6",
+     "title": "Elected members 2025: Elamkunnapuzha Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221118",
+   "role": "vice_president",
+   "ward": 14,
+   "name": "Saumini (Soumya Rajesh)",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://elankunnapuzhapanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Elamkunnapuzha Grama Panchayat",
+    "publisher": "Elamkunnapuzha Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/GWALN6zLK6",
+     "title": "Elected members 2025: Elamkunnapuzha Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221119",
+   "role": "president",
+   "ward": 2,
+   "name": "Liji Thadevoos",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://kuzhuppillypanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Kuzhuppilly Grama Panchayat",
+    "publisher": "Kuzhuppilly Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/Rb5X8MrLq1",
+     "title": "Elected members 2025: Kuzhuppilly Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221119",
+   "role": "vice_president",
+   "ward": 3,
+   "name": "M M Pramukhan",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://kuzhuppillypanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Kuzhuppilly Grama Panchayat",
+    "publisher": "Kuzhuppilly Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/Rb5X8MrLq1",
+     "title": "Elected members 2025: Kuzhuppilly Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221120",
+   "role": "president",
+   "ward": 14,
+   "name": "Akwaalin Loppas",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://mulavukadpanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Mulavukad Grama Panchayat",
+    "publisher": "Mulavukad Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/dq7ZPobLVY",
+     "title": "Elected members 2025: Mulavukad Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221120",
+   "role": "vice_president",
+   "ward": 8,
+   "name": "Shaisan (Shaison Albert)",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://mulavukadpanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Mulavukad Grama Panchayat",
+    "publisher": "Mulavukad Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/dq7ZPobLVY",
+     "title": "Elected members 2025: Mulavukad Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221121",
+   "role": "president",
+   "ward": 12,
+   "name": "Jobi Varghese",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://nayarambalampanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Nayarambalam Grama Panchayat",
+    "publisher": "Nayarambalam Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/O2VZAj9Bqe",
+     "title": "Elected members 2025: Nayarambalam Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221121",
+   "role": "vice_president",
+   "ward": 17,
+   "name": "Jisha Sreeraj",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://nayarambalampanchayat.lsgkerala.gov.in/en/members-list",
+    "title": "Governing body members, Nayarambalam Grama Panchayat",
+    "publisher": "Nayarambalam Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/O2VZAj9Bqe",
+     "title": "Elected members 2025: Nayarambalam Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221122",
+   "role": "president",
+   "ward": 4,
+   "name": "Asha Paulose (Asha Tony)",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://njarakkalpanchayat.lsgkerala.gov.in/en",
+    "title": "Official website, Njarakkal Grama Panchayat",
+    "publisher": "Njarakkal Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/JanZbeML65",
+     "title": "Elected members 2025: Njarakkal Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221122",
+   "role": "vice_president",
+   "ward": 12,
+   "name": "K P Sunil Dath",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://njarakkalpanchayat.lsgkerala.gov.in/en",
+    "title": "Official website, Njarakkal Grama Panchayat",
+    "publisher": "Njarakkal Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/cpi_m",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/JanZbeML65",
+     "title": "Elected members 2025: Njarakkal Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221123",
+   "role": "president",
+   "ward": 9,
+   "name": "E K Jayan",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://pallippurampanchayat.lsgkerala.gov.in/en",
+    "title": "Official website, Pallippuram Grama Panchayat",
+    "publisher": "Pallippuram Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/cpi_m",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/eMVLzNqLgA",
+     "title": "Elected members 2025: Pallippuram Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "gp:221123",
+   "role": "vice_president",
+   "ward": 22,
+   "name": "Ramani Ajayan",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://pallippurampanchayat.lsgkerala.gov.in/en",
+    "title": "Official website, Pallippuram Grama Panchayat",
+    "publisher": "Pallippuram Grama Panchayat",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/cpi_m",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/eMVLzNqLgA",
+     "title": "Elected members 2025: Pallippuram Grama Panchayat",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "mty:252215",
+   "role": "chairperson",
+   "ward": 22,
+   "name": "Remesh D Kurup",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://northparavurmunicipality.lsgkerala.gov.in/en/members",
+    "title": "Governing body members, North Paravur Municipality",
+    "publisher": "North Paravur Municipality",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/jQNL716BEG",
+     "title": "Elected members 2025: North Paravur Municipality",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "mty:252215",
+   "role": "vice_chairperson",
+   "ward": 5,
+   "name": "Laiji Biju",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://northparavurmunicipality.lsgkerala.gov.in/en/members",
+    "title": "Governing body members, North Paravur Municipality",
+    "publisher": "North Paravur Municipality",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/jQNL716BEG",
+     "title": "Elected members 2025: North Paravur Municipality",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "mty:252218",
+   "role": "chairperson",
+   "ward": 32,
+   "name": "Laiji Sajeevan",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://eloormunicipality.lsgkerala.gov.in/en",
+    "title": "Official website, Eloor Municipality",
+    "publisher": "Eloor Municipality",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/cpi_m",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/k3bZJ4AXN9",
+     "title": "Elected members 2025: Eloor Municipality",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "mty:252218",
+   "role": "vice_chairperson",
+   "ward": 28,
+   "name": "Leela Babu",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://eloormunicipality.lsgkerala.gov.in/en",
+    "title": "Official website, Eloor Municipality",
+    "publisher": "Eloor Municipality",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "independent",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/k3bZJ4AXN9",
+     "title": "Elected members 2025: Eloor Municipality",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "mty:252226",
+   "role": "chairperson",
+   "ward": 13,
+   "name": "Ajitha Nandakumar",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://maradumunicipality.lsgkerala.gov.in/en/members",
+    "title": "Governing body members, Maradu Municipality",
+    "publisher": "Maradu Municipality",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/dq7ZP5NBVY",
+     "title": "Elected members 2025: Maradu Municipality",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "mty:252226",
+   "role": "vice_chairperson",
+   "ward": 18,
+   "name": "Jinson Peter",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://maradumunicipality.lsgkerala.gov.in/en/members",
+    "title": "Governing body members, Maradu Municipality",
+    "publisher": "Maradu Municipality",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/dq7ZP5NBVY",
+     "title": "Elected members 2025: Maradu Municipality",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "mty:252227",
+   "role": "chairperson",
+   "ward": 28,
+   "name": "P L Babu",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://thrippunithuramunicipality.lsgkerala.gov.in/en/members",
+    "title": "Governing body members, Thripunithura Municipality",
+    "publisher": "Thripunithura Municipality",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/bjp",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/8o7LEovB2e",
+     "title": "Elected members 2025: Thripunithura Municipality",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "mty:252227",
+   "role": "vice_chairperson",
+   "ward": 36,
+   "name": "Radhika Varma Teacher",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://thrippunithuramunicipality.lsgkerala.gov.in/en",
+    "title": "Official website, Thripunithura Municipality",
+    "publisher": "Thripunithura Municipality",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/bjp",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/8o7LEovB2e",
+     "title": "Elected members 2025: Thripunithura Municipality",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "mty:259708",
+   "role": "chairperson",
+   "ward": 22,
+   "name": "Rashid Ullampilly",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://thrikkakaramunicipality.lsgkerala.gov.in/en/members",
+    "title": "Governing body members, Thrikkakara Municipality",
+    "publisher": "Thrikkakara Municipality",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/E14XoyWZJr",
+     "title": "Elected members 2025: Thrikkakara Municipality",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "mty:259708",
+   "role": "vice_chairperson",
+   "ward": 39,
+   "name": "Shereena Shukkoor",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://thrikkakaramunicipality.lsgkerala.gov.in/en/members",
+    "title": "Governing body members, Thrikkakara Municipality",
+    "publisher": "Thrikkakara Municipality",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "independent",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrw/E14XoyWZJr",
+     "title": "Elected members 2025: Thrikkakara Municipality",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "mcorp:252220",
+   "role": "mayor",
+   "ward": 33,
+   "name": "Minimol V K",
+   "term": "2025-2030",
+   "source": {
+    "url": "https://kochicorporation.lsgkerala.gov.in/en",
+    "title": "Official website, Kochi Corporation",
+    "publisher": "Kochi Corporation",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrlb/O2VZAwXqej/C",
+     "title": "Elected members 2025: Kochi Corporation",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   },
+   "start_on": {
+    "value": "2025-12-26",
+    "source": {
+     "url": "https://www.onmanorama.com/news/kerala/2025/12/26/udf-councillor-vk-minimol-new-kochi-mayor.html",
+     "title": "VK Minimol elected Kochi Mayor",
+     "publisher": "Onmanorama",
+     "record_type": "web_page"
+    }
+   }
+  },
+  {
+   "local_body": "mcorp:252220",
+   "role": "deputy_mayor",
+   "ward": 21,
+   "name": "V. R. Sudheer",
+   "term": "2025-2030",
+   "term_key": "2025-2030-2",
+   "source": {
+    "url": "https://kochicorporation.lsgkerala.gov.in/en",
+    "title": "Official website, Kochi Corporation",
+    "publisher": "Kochi Corporation",
+    "record_type": "web_page"
+   },
+   "party": {
+    "value": "pap-party:in/inc",
+    "source": {
+     "url": "https://www.sec.kerala.gov.in/public/wyrlb/O2VZAwXqej/C",
+     "title": "Elected members 2025: Kochi Corporation",
+     "publisher": "State Election Commission, Kerala",
+     "record_type": "web_page"
+    }
+   },
+   "start_on": {
+    "value": "2026-07-29",
+    "source": {
+     "url": "https://www.onmanorama.com/news/kerala/2026/07/29/udf-s-vr-sudheer-elected-new-kochi-deputy-mayor-wins-election-by-comfortable-margin.html",
+     "title": "UDF's VR Sudheer elected new Kochi Deputy Mayor",
+     "publisher": "Onmanorama",
+     "record_type": "web_page"
+    }
+   }
+  }
+ ]
+}

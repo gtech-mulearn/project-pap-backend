@@ -28,6 +28,17 @@ docker compose ps
 
 Stop the local containers with `docker compose down`.
 
+## Rebuild a database without losing facts
+
+Some sourced facts are in no collection sheet: the state's name, and the heads and deputies of 23 local bodies. They are kept in `pap/ingest/reference/kl_curated_facts.json`. `load_collection` adds the missing ones after every upload. If you built the database another way, add them yourself. The command never changes a value that is already there.
+
+```sh
+docker compose exec web python manage.py load_curated_facts --check
+docker compose exec web python manage.py load_curated_facts
+```
+
+Corrections typed in the staff console are only in the database. Take a `pg_dump` before you replace it.
+
 ## Run tests
 
 Create `pap_test` from `template0` and load `database/dev.sql`, then `database/seeds/bootstrap.sql`, through the PostgreSQL GUI. Run the checks from the dev container.
