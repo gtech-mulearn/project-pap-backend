@@ -28,7 +28,9 @@ from pathlib import Path
 from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
+from django.db import DEFAULT_DB_ALIAS
 
+from pap.ingest import curated
 from pap.ingest.collection.reader import Collection
 from pap.ingest.collection.upload import Upload, upload
 from pap.ingest.photos import PhotoFile, read_photos
@@ -84,6 +86,18 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING("check only: everything was rolled back"))
         else:
             self.stdout.write(self.style.SUCCESS(f"{path.name}: loaded"))
+            self._curated(found.state_code)
+
+    def _curated(self, state: str | None) -> None:
+        """Add the sourced facts kept in the repository that this database lacks (the state's
+        name, heads of local bodies), so building a database again does not lose them."""
+        if not state:
+            return
+        result = curated.apply(DEFAULT_DB_ALIAS, state)
+        if result.added:
+            self.stdout.write(f"Added {len(result.added)} fact(s) kept in the repository")
+        for line in result.problems:
+            self.stdout.write(self.style.WARNING(f"  not added: {line}"))
 
     # ---------------------------------------------------- output
 

@@ -190,13 +190,17 @@ def test_correct_the_start_date_with_a_source(client: Client, loaded: None) -> N
 
 @override_settings(**ON)
 def test_a_term_edit_queues_the_term_the_person_and_the_seat(client: Client, loaded: None) -> None:
+    def queue() -> set[tuple[str, str]]:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT o.event_key, e.public_id FROM publish_outbox o "
+                "JOIN entity e ON e.id = o.entity_id WHERE o.event_key LIKE 'staff:%%'"
+            )
+            return set(cursor.fetchall())
+
+    before = queue()  # the load queues the state, whose name it adds (pap/ingest/curated.py)
     assert edit(client, MLA, {"portfolio.en": "Testing"}).status_code == 200
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT e.public_id FROM publish_outbox o JOIN entity e ON e.id = o.entity_id "
-            "WHERE o.event_key LIKE 'staff:%%'"
-        )
-        queued = {r[0] for r in cursor.fetchall()}
+    queued = {public_id for _, public_id in queue() - before}
     assert queued == {MLA, person_id("Test Candidate One"), AC77}
 
 

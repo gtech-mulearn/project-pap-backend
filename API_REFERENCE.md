@@ -13,7 +13,7 @@ PAP is an open, neutral record of who represents every place in India, what they
 | **Health checks** | `/health/`, `/health/ready/` |
 | **Answer format** | JSON, UTF-8, in one fixed envelope ([section 3](#3-the-answer-envelope)) |
 | **Schema version** | `1.0.0` (in every answer as `schema_version`) |
-| **Last checked against the code** | 24 December 2026 |
+| **Last checked against the code** | 27 December 2026 |
 
 ### About the examples
 
@@ -27,6 +27,13 @@ PAP is an open, neutral record of who represents every place in India, what they
 ## API changes
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
+
+### 27 December 2026, state name and local body heads
+
+No change to addresses or fields.
+
+- **Fixed: `GET /api/v1/places/ocd-division/country:in/state:kl` answered `404` on a newly built database.** It answers `200` again, with `name` = `{"en": "Keralam", "ml": "കേരളം"}`, a claim and a source (issue #62). The state is also back in `GET /api/v1/places`.
+- **Restored: the head and deputy of 23 local bodies**, Kochi Corporation included (issue #61). Heads are in `representatives`, in `head` on the list rows, and in `GET /api/v1/people?level=local_body_head`. Deputies are in `GET /api/v1/places/{id}/representatives?level=local_body_deputy`. New values are unverified until a checker verifies them.
 
 ### 24 December 2026, readers' ratings and messages
 

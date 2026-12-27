@@ -23,6 +23,7 @@ them in its claim's locator (`kept`), so a restore can put them back.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
@@ -564,9 +565,13 @@ class Projector:
         are kept as the row has them; the claims give the name, reservation, parent seat,
         districts and dates. The MP and MLA workbook writes some of those with no claim (a
         seat's parent, a ward with no name): a field never claimed keeps the row's value.
-        A place with no row to start from is left alone (the loaders write it first)."""
+        A place with no row to start from is left alone (the loaders write it first), except
+        a state: it comes from bootstrap.sql and no sheet row describes it, so a name claim is
+        enough to give it a page."""
         if not kept.get("place_type_code"):
-            return
+            if not (_STATE_ID.fullmatch(public_id) and "name.en" in claims):
+                return
+            kept = {**kept, "place_type_code": "state"}
         row = {column: kept.get(column) for column in PLACE_COLUMNS}
         row["name"] = _json_map(row["name"]) or None
         for column in ("effective_from", "effective_to"):
@@ -1072,6 +1077,9 @@ PLACE_COLUMNS = (
     "effective_to",
 )
 _PANCHAYAT = " Grama Panchayat"
+
+
+_STATE_ID = re.compile(r"ocd-division/country:in/state:[a-z]{2}")
 
 
 def _place_slug(row: dict[str, Any]) -> str | None:
