@@ -14,7 +14,7 @@ from uuid import UUID
 
 from django.db.models import Q, QuerySet
 
-from pap.api.changes.constants import NEWEST, OLDEST, PERSON, SINCE_LENGTH
+from pap.api.changes.constants import NEWEST, OLDEST, PERSON, RECORD_KINDS, SINCE_LENGTH
 from pap.api.common.merged import kept_id, merged_ids
 from pap.db.models import Claim, Entity, SourceCurrent, SourceRecord
 from pap.util.response import bad_request, not_found
@@ -114,7 +114,7 @@ def change_queryset(filters: Filters) -> QuerySet[Claim]:
     if filters.record:
         claims = claims.filter(entity_id__in=record_ids(filters.record))
     if filters.type:
-        if not Entity.objects.filter(entity_type_code=filters.type).exists():
+        if filters.type not in RECORD_KINDS:
             raise bad_request("type must be a kind of record, such as person, work or ward")
         claims = claims.filter(entity__entity_type_code=filters.type)
     if filters.corrections:

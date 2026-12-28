@@ -52,7 +52,7 @@ No database change.
 - **New: `pin_search` in `GET /api/v1/map/config` when the map is off**, so the website can show the PIN box without a map.
 - **New: `pin_coverage` in `GET /staff/v1/settings/map`**: how many PIN codes are loaded, and how many wards have one.
 - **Changed: sign-in limits count each visitor** (issue #76). A server that calls the API for its visitors, such as the staff console, sends `X-Pap-Client-Address` and `X-Pap-Proxy-Key`, as the reader pages do. **The console must send them (project-pap#108); until then all its users still share one sign-in limit.** Renewing a session no longer counts as a sign-in try: it has its own limit of 120 a minute.
-- **Server only:** the dev server cleans readers' old codes, sessions and unused accounts every day (issue #78).
+- **Server only:** the dev server cleans readers' old codes, sessions and unused accounts every day (issue #78), also while the reader pages are switched off.
 
 ### 28 December 2026, contests without a recorded winner
 
@@ -5739,7 +5739,7 @@ Every published value recorded on or after a date, **oldest first**. Use it to b
 |---|---|
 | `since` | A date (`2026-12-01`) or timestamp; read as midnight UTC of that day, that day included. |
 | `id` | One record, by its public ID: only its own changes. For a person, the changes of every ID merged into them are included, whichever of those IDs you send. Records that belong to it, such as a person's office terms, have their own IDs. Unknown, or nothing public: `404`. |
-| `type` | One kind of record, as in `type` of each item: `person`, `work`, `ward`, `office_term` and so on. Unknown: `400`. |
+| `type` | One kind of record, as in `type` of each item: `person`, `work`, `ward`, `office_term` and so on. A kind with no changes yet answers `200` with an empty list. Unknown: `400`. |
 | `corrections` | `true`: only changes that replaced an earlier value. Default `false`. |
 | `order` | `oldest` (default) or `newest` first. Mirrors should keep the default. |
 | `after` | A `claim_id` from this log: only the changes that follow it in the chosen order. `links.next` sets it for you and keeps the filters. |

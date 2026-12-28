@@ -54,6 +54,11 @@ def alias() -> str:
     return name
 
 
+def has_login() -> bool:
+    """Whether this server has the reader_intake login, with the feature on or off."""
+    return settings.READER_DATABASE in settings.DATABASES
+
+
 def lock(db: str, key: str) -> None:
     """One at a time for `key`, until the transaction ends."""
     with connections[db].cursor() as cur:
@@ -360,8 +365,10 @@ def erase(db: str, reader_id: UUID) -> None:
 
 
 def clean_up() -> dict[str, int]:
-    """Daily: old codes, ended sessions, and accounts nobody used for a year."""
-    db = alias()
+    """Daily: old codes, ended sessions, and accounts nobody used for a year.
+    Also when the feature is off: details already given are still deleted on time."""
+    off_with_login = has_login() and not settings.READER_ENABLED
+    db = str(settings.READER_DATABASE) if off_with_login else alias()
     now = timezone.now()
     codes = (
         ReaderChallenge.objects.using(db)

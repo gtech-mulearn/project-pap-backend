@@ -6,9 +6,12 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
+from django.db import connection
 from django.test import Client
 
+from pap.api.changes.constants import RECORD_KINDS
 from pap.api.works.tests.seed import Item, Seed
+from pap.db.models import Entity
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
 
@@ -161,6 +164,30 @@ def test_one_kind(client: Client, seed: Seed) -> None:
     for kind in ("work", "money_event"):
         assert {r["type"] for r in call(client, type=kind).json()["data"]} == {kind}
     assert call(client, type="nonsense").status_code == 400
+
+
+def test_a_kind_with_no_records_yet_is_an_empty_list(client: Client, seed: Seed) -> None:
+    seed.work("w1")
+    assert not Entity.objects.filter(entity_type_code="loan").exists()
+    answer = call(client, type="loan")
+    assert answer.status_code == 200
+    assert answer.json()["data"] == [] and answer.json()["meta"]["total"] == 0
+
+
+def test_the_kinds_are_those_of_the_database() -> None:
+    with connection.cursor() as cur:
+        cur.execute(
+            "SELECT p.proname, encode(t.tgargs, 'escape') FROM pg_trigger t"
+            " JOIN pg_proc p ON p.oid = t.tgfoid"
+            " WHERE p.proname IN ('pap_check_own_entity', 'pap_check_boundary')"
+        )
+        rows = cur.fetchall()
+    # Arguments end in a zero byte each; the first one is the kind. Boundary has its own check.
+    kinds = {
+        "boundary" if name == "pap_check_boundary" else args.split("\\000")[0]
+        for name, args in rows
+    }
+    assert kinds == RECORD_KINDS
 
 
 @pytest.mark.parametrize("order", ["oldest", "newest"])

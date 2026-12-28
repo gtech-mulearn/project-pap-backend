@@ -395,11 +395,40 @@ def test_a_daily_run_is_noted_only_when_it_worked(
 
     with monkeypatch.context() as patch:
         patch.setattr(clean_readers, "clean_up", broken)
-        assert clean_readers.run_once() == 60 * 60
+        assert clean_readers.run_once() == 20  # the deploy is waiting for the first run
     assert health.cleaner_age_seconds() is None
     assert clean_readers.run_once() == 24 * 60 * 60
     age_now = health.cleaner_age_seconds()
     assert age_now is not None and age_now < 60
+    with monkeypatch.context() as patch:
+        patch.setattr(clean_readers, "clean_up", broken)
+        assert clean_readers.run_once() == 60 * 60
+
+
+def test_the_daily_run_cleans_while_the_feature_is_off(
+    settings: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings.CLEANER_STAMP_FILE = str(tmp_path / "stamp")
+    monkeypatch.setattr("django.db.connections.close_all", lambda: None)
+    monkeypatch.setattr(clean_readers, "close_old_connections", lambda: None)
+    reader_client()
+    Reader.objects.update(last_used_at=F("last_used_at") - timedelta(days=366))
+    settings.READER_ENABLED = False
+    assert clean_readers.run_once() == 24 * 60 * 60
+    assert not Reader.objects.filter(erased_at=None).exists()
+
+
+def test_the_daily_run_without_a_reader_login(
+    settings: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings.CLEANER_STAMP_FILE = str(tmp_path / "stamp")
+    monkeypatch.setattr("django.db.connections.close_all", lambda: None)
+    monkeypatch.setattr(clean_readers, "close_old_connections", lambda: None)
+    settings.READER_DATABASE = "missing"
+    assert clean_readers.run_once() == 20  # switched on but not set up: the deploy must stop
+    assert health.cleaner_age_seconds() is None
+    settings.READER_ENABLED = False
+    assert clean_readers.run_once() == 24 * 60 * 60  # no readers here, nothing to clean
 
 
 # ---------------------------------------------------------------- other sites, other sign-ins
