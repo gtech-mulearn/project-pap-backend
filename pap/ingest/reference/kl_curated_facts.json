@@ -30,6 +30,177 @@
    }
   }
  ],
+ "districts_reason": "A district of the state, added so that places can name their district, on the owner's instruction, 28 Dec 2026 (issue #75)",
+ "districts": [
+  {
+   "lgd_code": "554",
+   "name_en": "Alappuzha",
+   "name_ml": "ആലപ്പുഴ",
+   "source": {
+    "url": "https://www.wikidata.org/wiki/Q928959",
+    "title": "Wikidata: Alappuzha district (LGD code, P12746)",
+    "publisher": "Wikidata",
+    "kind": "community_data",
+    "record_type": "web_page"
+   }
+  },
+  {
+   "lgd_code": "555",
+   "name_en": "Ernakulam",
+   "name_ml": "എറണാകുളം",
+   "source": {
+    "url": "https://www.wikidata.org/wiki/Q1356097",
+    "title": "Wikidata: Ernakulam district (LGD code, P12746)",
+    "publisher": "Wikidata",
+    "kind": "community_data",
+    "record_type": "web_page"
+   }
+  },
+  {
+   "lgd_code": "556",
+   "name_en": "Idukki",
+   "name_ml": "ഇടുക്കി",
+   "source": {
+    "url": "https://www.wikidata.org/wiki/Q301821",
+    "title": "Wikidata: Idukki district (LGD code, P12746)",
+    "publisher": "Wikidata",
+    "kind": "community_data",
+    "record_type": "web_page"
+   }
+  },
+  {
+   "lgd_code": "557",
+   "name_en": "Kannur",
+   "name_ml": "കണ്ണൂർ",
+   "source": {
+    "url": "https://www.wikidata.org/wiki/Q2980652",
+    "title": "Wikidata: Kannur district (LGD code, P12746)",
+    "publisher": "Wikidata",
+    "kind": "community_data",
+    "record_type": "web_page"
+   }
+  },
+  {
+   "lgd_code": "558",
+   "name_en": "Kasaragod",
+   "name_ml": "കാസർഗോഡ്",
+   "source": {
+    "url": "https://www.wikidata.org/wiki/Q1419703",
+    "title": "Wikidata: Kasaragod district (LGD code, P12746)",
+    "publisher": "Wikidata",
+    "kind": "community_data",
+    "record_type": "web_page"
+   }
+  },
+  {
+   "lgd_code": "559",
+   "name_en": "Kollam",
+   "name_ml": "കൊല്ലം",
+   "source": {
+    "url": "https://www.wikidata.org/wiki/Q1356124",
+    "title": "Wikidata: Kollam district (LGD code, P12746)",
+    "publisher": "Wikidata",
+    "kind": "community_data",
+    "record_type": "web_page"
+   }
+  },
+  {
+   "lgd_code": "560",
+   "name_en": "Kottayam",
+   "name_ml": "കോട്ടയം",
+   "source": {
+    "url": "https://www.wikidata.org/wiki/Q1353354",
+    "title": "Wikidata: Kottayam district (LGD code, P12746)",
+    "publisher": "Wikidata",
+    "kind": "community_data",
+    "record_type": "web_page"
+   }
+  },
+  {
+   "lgd_code": "561",
+   "name_en": "Kozhikode",
+   "name_ml": "കോഴിക്കോട്",
+   "source": {
+    "url": "https://www.wikidata.org/wiki/Q1142979",
+    "title": "Wikidata: Kozhikode district (LGD code, P12746)",
+    "publisher": "Wikidata",
+    "kind": "community_data",
+    "record_type": "web_page"
+   }
+  },
+  {
+   "lgd_code": "562",
+   "name_en": "Malappuram",
+   "name_ml": "മലപ്പുറം",
+   "source": {
+    "url": "https://www.wikidata.org/wiki/Q1030918",
+    "title": "Wikidata: Malappuram district (LGD code, P12746)",
+    "publisher": "Wikidata",
+    "kind": "community_data",
+    "record_type": "web_page"
+   }
+  },
+  {
+   "lgd_code": "563",
+   "name_en": "Palakkad",
+   "name_ml": "പാലക്കാട്",
+   "source": {
+    "url": "https://www.wikidata.org/wiki/Q1535742",
+    "title": "Wikidata: Palakkad district (LGD code, P12746)",
+    "publisher": "Wikidata",
+    "kind": "community_data",
+    "record_type": "web_page"
+   }
+  },
+  {
+   "lgd_code": "564",
+   "name_en": "Pathanamthitta",
+   "name_ml": "പത്തനംതിട്ട",
+   "source": {
+    "url": "https://www.wikidata.org/wiki/Q634935",
+    "title": "Wikidata: Pathanamthitta district (LGD code, P12746)",
+    "publisher": "Wikidata",
+    "kind": "community_data",
+    "record_type": "web_page"
+   }
+  },
+  {
+   "lgd_code": "565",
+   "name_en": "Thiruvananthapuram",
+   "name_ml": "തിരുവനന്തപുരം",
+   "source": {
+    "url": "https://www.wikidata.org/wiki/Q162612",
+    "title": "Wikidata: Thiruvananthapuram district (LGD code, P12746)",
+    "publisher": "Wikidata",
+    "kind": "community_data",
+    "record_type": "web_page"
+   }
+  },
+  {
+   "lgd_code": "566",
+   "name_en": "Thrissur",
+   "name_ml": "തൃശ്ശൂർ",
+   "source": {
+    "url": "https://www.wikidata.org/wiki/Q2429655",
+    "title": "Wikidata: Thrissur district (LGD code, P12746)",
+    "publisher": "Wikidata",
+    "kind": "community_data",
+    "record_type": "web_page"
+   }
+  },
+  {
+   "lgd_code": "567",
+   "name_en": "Wayanad",
+   "name_ml": "വയനാട്",
+   "source": {
+    "url": "https://www.wikidata.org/wiki/Q1364427",
+    "title": "Wikidata: Wayanad district (LGD code, P12746)",
+    "publisher": "Wikidata",
+    "kind": "community_data",
+    "record_type": "web_page"
+   }
+  }
+ ],
  "local_body_heads": [
   {
    "local_body": "gp:221041",

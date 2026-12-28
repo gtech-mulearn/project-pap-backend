@@ -18,7 +18,7 @@ from pap.ingest import curated
 
 
 class Command(BaseCommand):
-    help = "Add the missing sourced facts kept in pap/ingest/reference (state name, body heads)."
+    help = "Add the missing sourced facts kept in pap/ingest/reference (state, districts, heads)."
 
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("--state", default="kl")
@@ -37,6 +37,9 @@ class Command(BaseCommand):
         )
         for line in result.problems:
             self.stdout.write(self.style.WARNING(f"  not added: {line}"))
+        for what, count, wanted in curated.district_counts(options["database"], options["state"]):
+            style = self.style.SUCCESS if count >= wanted else self.style.WARNING
+            self.stdout.write(style(f"  {what}: {count} of {wanted}"))
         if options["check"]:
             self.stdout.write(self.style.WARNING("check only: nothing was written"))
         if result.problems:

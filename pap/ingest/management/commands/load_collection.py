@@ -98,6 +98,9 @@ class Command(BaseCommand):
             self.stdout.write(f"Added {len(result.added)} fact(s) kept in the repository")
         for line in result.problems:
             self.stdout.write(self.style.WARNING(f"  not added: {line}"))
+        for what, count, wanted in curated.district_counts(DEFAULT_DB_ALIAS, state):
+            style = self.style.SUCCESS if count >= wanted else self.style.WARNING
+            self.stdout.write(style(f"  {what}: {count} of {wanted}"))
 
     # ---------------------------------------------------- output
 

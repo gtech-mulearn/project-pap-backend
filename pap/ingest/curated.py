@@ -1,5 +1,6 @@
 """Sourced facts that no collection sheet carries (reference/<state>_curated_facts.json): the
-state's name (issue #62) and the heads and deputies of local bodies (issue #61).
+state's name (issue #62), its districts (issue #75) and the heads and deputies of local bodies
+(issue #61).
 
 They were first typed straight into the dev database and were lost when it was built again, so
 they are kept in the repository. `apply` adds only what is missing and never changes a value:
@@ -41,8 +42,13 @@ def facts(state: str = "kl") -> dict[str, Any] | None:
     return data
 
 
-def apply(using: str, state: str = "kl", *, check: bool = False) -> Applied:
-    """Add the missing facts in one transaction. `check` rolls everything back."""
+def apply(
+    using: str, state: str = "kl", *, check: bool = False, only_districts: bool = False
+) -> Applied:
+    """Add the missing facts in one transaction. `check` rolls everything back.
+
+    An upload adds the districts first (`only_districts`), because the sheet names the
+    district of each seat and local body and links only to one that is already there."""
     # The staff app imports pap.ingest, so it is imported when it is needed.
     from pap.staff.edits import EditError, Editor
 
@@ -53,18 +59,42 @@ def apply(using: str, state: str = "kl", *, check: bool = False) -> Applied:
     connection = connections[using]
     with transaction.atomic(using=using), connection.cursor() as cursor:
         editor = Editor(cursor, connection.connection, "importer")
-        work = [(_state_name, row) for row in data["state_names"]]
-        work += [(_head, row) for row in data["local_body_heads"]]
+        work = [(_district, row) for row in data["districts"]]
+        if not only_districts:
+            work += [(_state_name, row) for row in data["state_names"]]
+            work += [(_head, row) for row in data["local_body_heads"]]
         for add, row in work:
             try:
                 with transaction.atomic(using=using):
                     add(editor, data, row, result)
             except EditError as exc:
-                what = row.get("id") or f"{row['local_body']} {row['role']}"
+                what = row.get("id") or row.get("name_en") or f"{row['local_body']} {row['role']}"
                 result.problems.append(f"{what}: {exc.message} {exc.details or ''}".rstrip())
         if check:
             transaction.set_rollback(True, using=using)
     return result
+
+
+def district_counts(using: str, state: str = "kl") -> list[tuple[str, int, int]]:
+    """What a rebuilt database must show (issue #75): (what, how many are there, how many
+    there should be) for the districts and for the places that name their district."""
+    data = facts(state)
+    with connections[using].cursor() as cursor:
+        cursor.execute(
+            "SELECT count(*) FILTER (WHERE place_type_code = 'district'), "
+            "count(*) FILTER (WHERE place_type_code = 'local_body' AND district_ids IS NOT NULL), "
+            "count(*) FILTER (WHERE place_type_code = 'local_body'), "
+            "count(*) FILTER (WHERE seat_type_code IN ('ac', 'pc') AND district_ids IS NOT NULL), "
+            "count(*) FILTER (WHERE seat_type_code IN ('ac', 'pc')) "
+            "FROM place_current WHERE state_code = %s",
+            (state,),
+        )
+        districts, bodies, all_bodies, seats, all_seats = cursor.fetchone()
+    return [
+        ("districts", districts, len(data["districts"]) if data else districts),
+        ("local bodies that name their district", bodies, all_bodies),
+        ("seats that name their district", seats, all_seats),
+    ]
 
 
 def _state_name(editor: Any, data: dict[str, Any], row: dict[str, Any], result: Applied) -> None:
@@ -82,6 +112,31 @@ def _state_name(editor: Any, data: dict[str, Any], row: dict[str, Any], result: 
     editor.lock(record)
     editor.patch(record, body)
     result.added.append(f"{row['id']} {row['field']} = {row['value']}")
+
+
+def _district(editor: Any, data: dict[str, Any], row: dict[str, Any], result: Applied) -> None:
+    from pap.staff import registry
+
+    public_id = ids.district(data["state"], row["lgd_code"])
+    # Registered counts, shown or not: a district an editor withdrew stays withdrawn.
+    if editor.ledger.fetchone("SELECT 1 FROM entity WHERE public_id = %s", (public_id,)):
+        result.already += 1
+        return
+    values = {
+        "lgd_code": row["lgd_code"],
+        "name.en": row["name_en"],
+        "name.ml": row["name_ml"],
+    }
+    editor.create(
+        registry.KINDS["district"],
+        {
+            "state": data["state"],
+            "values": values,
+            "source": row["source"],
+            "reason": data["districts_reason"],
+        },
+    )
+    result.added.append(f"{public_id} {row['name_en']}")
 
 
 def _head(editor: Any, data: dict[str, Any], row: dict[str, Any], result: Applied) -> None:

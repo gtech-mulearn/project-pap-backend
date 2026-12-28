@@ -28,6 +28,10 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 28 December 2026: the 14 districts are back, with their places
+
+- **Data: `GET /api/v1/places?type=district` returns the 14 districts of the state again** (issue #75), each with its official LGD code in the ID, such as `.../state:kl/district:555` for Ernakulam. All 32 seats and 31 local bodies name their district again in `districts`, so `?within={district}` lists them: Ernakulam has 14 Assembly seats, 4 Lok Sabha seats and 31 local bodies. A Lok Sabha seat can name two districts (Chalakudy: Ernakulam and Thrissur). Its `district` is then null, so read `districts`.
+
 ### 28 December 2026: unknown filters refused, topic words in search, faster works list
 
 No database change.
@@ -674,7 +678,7 @@ These are the fixed codes the API sends and accepts. Always show a label for a c
 | `assembly_constituency` | An Assembly (state legislature) seat |
 | `local_body` | A panchayat, municipality or corporation. `local_body_type` gives which: `gp` grama panchayat, `bp` block panchayat, `dp` district panchayat, `mty` municipality, `mcorp` municipal corporation |
 | `ward` | A ward of a local body |
-| `district` | A revenue district (not loaded on dev yet) |
+| `district` | A revenue district |
 
 **Levels** (who holds an office, `level` on a holding; used by `?level=`):
 `chief_minister`, `minister`, `mp`, `mla`, `local_body_head` (president, chairperson, mayor), `local_body_deputy` (vice president, vice chairperson, deputy mayor), `ward_member` (ward member or councillor), `other`. The directory and the representatives strip use `mp`, `mla`, `local_body_head` and `ward_member`.
@@ -5665,7 +5669,7 @@ Each result has `type`, `subtype` (for example the place type), `id`, `name`, `s
 curl "https://pap-api.devwithpranav.in/api/v1/search?q=kalam&limit=5"
 ```
 
-Response `200`:
+Response `200` (shortened: 2 of its 5 results):
 
 ```http
 allow: GET, HEAD, OPTIONS
@@ -5675,8 +5679,22 @@ etag: "bd9a5fedfbc37e832c53f13387f964a7"
 
 ```json
 {
-  "as_of": "2026-12-19",
+  "as_of": "2026-12-28",
   "data": [
+    {
+      "id": "ocd-division/country:in/state:kl",
+      "name": {
+        "en": "Keralam",
+        "ml": "കേരളം"
+      },
+      "photo": null,
+      "roles": null,
+      "score": 0.4,
+      "slug": "keralam",
+      "subtype": "state",
+      "type": "place",
+      "url": null
+    },
     {
       "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
       "name": {
@@ -5687,20 +5705,6 @@ etag: "bd9a5fedfbc37e832c53f13387f964a7"
       "roles": null,
       "score": 0.3846154,
       "slug": "kalamassery",
-      "subtype": "assembly_constituency",
-      "type": "place",
-      "url": null
-    },
-    {
-      "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:69",
-      "name": {
-        "en": "Kaipamangalam",
-        "ml": "കയ്പമംഗലം"
-      },
-      "photo": null,
-      "roles": null,
-      "score": 0.33333334,
-      "slug": "kaipamangalam",
       "subtype": "assembly_constituency",
       "type": "place",
       "url": null
@@ -5715,15 +5719,15 @@ etag: "bd9a5fedfbc37e832c53f13387f964a7"
     "counts": {
       "election": 0,
       "party": 0,
-      "person": 0,
-      "place": 2,
+      "person": 4,
+      "place": 4,
       "promise": 0,
-      "source": 0,
-      "work": 0
+      "source": 49,
+      "work": 6
     },
     "lang": "en",
     "limit": 5,
-    "total": 2
+    "total": 63
   },
   "schema_version": "1.0.0",
   "status": 200
@@ -12961,7 +12965,7 @@ declare function goToFirstSignInStep(code: string): void;
 ## Appendix D: What is not built yet
 
 - **History (`?on=`):** answers `501` wherever it is not supported. Values are always as of today.
-- **District data:** no district rows are loaded yet, so district pages and `district` fields are empty.
+- **District data:** the 14 districts are loaded. Only the seats and local bodies on record name theirs, so most districts still have no children.
 - **Local body elections:** not loaded yet, so `election_type=local_body` returns no elections.
 - **Field observations on dev:** none loaded yet. Observation photos are not served until faces of private individuals are blurred.
 - **Government statements** about a place or a manifesto are stored but not shown; only statements about a promise appear (on the promise page).
