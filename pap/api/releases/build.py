@@ -26,7 +26,7 @@ from django.contrib.postgres.fields import ArrayField
 from django.db import connections, models, transaction
 from django.utils import timezone
 
-from pap.api.changes.helpers import public_claims
+from pap.api.changes.helpers import is_correction, public_claims
 from pap.api.common.facts import live, published_facts, verified_claim_ids
 from pap.api.releases.constants import (
     ATTRIBUTION,
@@ -252,11 +252,12 @@ def _changes(ids: dict[UUID, str], cutoff: datetime, since: datetime | None) -> 
     rows: list[list[Any]] = []
     if since is not None:
         found = public_claims().filter(created_at__gt=since, created_at__lte=cutoff)
+        found = found.annotate(corrects=is_correction())
         for c in found.order_by("id"):
             if c.field_key == WITHDRAWN:
                 kind = "retired" if c.value in (True, "true") else "restored"
             else:
-                kind = "changed" if c.supersedes_claim_id else "added"
+                kind = "changed" if c.corrects else "added"
             rows.append([kind, ids[c.entity_id], c.field_key, str(c.id), _cell(c.created_at)])
     return Table(
         "changes",

@@ -46,6 +46,10 @@ No database change.
 - **Faster: `GET /api/v1/works` without `status`** works out only the page asked for (issue #82). The answer has not changed.
 - **Loader: an English cell with no English letters is refused** and reported (issue #81). A new record whose name has no English letters gets its own ID as `slug`, never `item`. The records already named that way change when their names are corrected.
 
+### 28 December 2026: corrections are only real corrections
+
+- **Fixed: `corrections=true` on `GET /api/v1/changes`, and `corrected` in `GET /api/v1/contributions`,** also counted values that were recorded again without a change, such as those of a source the owner cleared. On the dev server that was 16,181 values; 1 was a real correction. Now only a public value replaced by a different one counts (issues #84 and #87).
+
 ### 28 December 2026: department filter, name matching, contributions, API description, open data releases
 
 No database change. Nothing that worked before works differently.
@@ -5786,7 +5790,7 @@ Every published value recorded on or after a date, **oldest first**. Use it to b
 | `since` | A date (`2026-12-01`) or timestamp; read as midnight UTC of that day, that day included. |
 | `id` | One record, by its public ID: only its own changes. For a person, the changes of every ID merged into them are included, whichever of those IDs you send. Records that belong to it, such as a person's office terms, have their own IDs. Unknown, or nothing public: `404`. |
 | `type` | One kind of record, as in `type` of each item: `person`, `work`, `ward`, `office_term` and so on. A kind with no changes yet answers `200` with an empty list. Unknown: `400`. |
-| `corrections` | `true`: only changes that replaced an earlier value. Default `false`. |
+| `corrections` | `true`: only changes that replaced a public value by a different one. The same value recorded again, and a value that was hidden before, are not corrections. Default `false`. |
 | `order` | `oldest` (default) or `newest` first. Mirrors should keep the default. |
 | `after` | A `claim_id` from this log: only the changes that follow it in the chosen order. `links.next` sets it for you and keeps the filters. |
 | `limit` | 1 to 100, default 50. |
@@ -12200,7 +12204,7 @@ What was done to the record: each published fact that was collected, corrected o
 
 | Param | Meaning |
 |---|---|
-| `action` | `collected` (a new fact), `corrected` (it replaced an earlier value) or `checked` (a checker clicked Verified). |
+| `action` | `collected` (a new fact), `corrected` (it replaced a public value by a different one, or took a record back) or `checked` (a checker clicked Verified). |
 | `since` | A date or timestamp, as in the [change log](#23-change-log). |
 | `order` | `newest` (default) or `oldest` first. |
 | `after` | An `id` from this list: only what follows it. `links.next` sets it for you. |

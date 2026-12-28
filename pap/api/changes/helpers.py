@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
-from django.db.models import Q, QuerySet
+from django.db.models import Exists, F, OuterRef, Q, QuerySet
 
 from pap.api.changes.constants import NEWEST, OLDEST, PERSON, RECORD_KINDS, SINCE_LENGTH
 from pap.api.common.merged import kept_id, merged_ids
@@ -63,6 +63,18 @@ def public_claims() -> QuerySet[Claim]:
     return Claim.objects.filter(
         publishable=True,
         source_record_id__in=SourceRecord.objects.filter(publishable=True).values("id"),
+    )
+
+
+def is_correction() -> Exists:
+    """The claim replaced a value that readers could see by a different one. Superseding alone
+    is not enough: a source that is cleared has its hidden values recorded again, unchanged,
+    and a newer document can give the same value."""
+    return Exists(
+        public_claims()
+        .filter(id=OuterRef("supersedes_claim_id"))
+        .annotate(new_value=OuterRef("value"))
+        .exclude(value=F("new_value"))
     )
 
 
@@ -118,7 +130,7 @@ def change_queryset(filters: Filters) -> QuerySet[Claim]:
             raise bad_request("type must be a kind of record, such as person, work or ward")
         claims = claims.filter(entity__entity_type_code=filters.type)
     if filters.corrections:
-        claims = claims.filter(supersedes_claim_id__isnull=False)
+        claims = claims.filter(is_correction())
     if filters.newest_first:
         return claims.order_by("-created_at", "-id")
     return claims.order_by("created_at", "id")
