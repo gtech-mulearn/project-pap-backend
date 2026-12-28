@@ -7,6 +7,7 @@ from decimal import Decimal
 from pap.api.elections.helpers import (
     as_int,
     contest_figures,
+    declared_results,
     margin_votes,
     percent,
     positions,
@@ -66,6 +67,19 @@ def test_no_winner_declared_gives_no_margin() -> None:
     fig = contest_figures([500, 300], [False, False], nota=0, electors=1000, polled=800)
     assert fig.margin_votes is None
     assert fig.margin_pct_points is None
+
+
+def test_no_recorded_result_is_unknown_not_lost() -> None:
+    assert declared_results([None, None, None]) == [None, None, None]
+    assert declared_results([]) == []
+
+
+def test_a_recorded_winner_means_the_others_did_not_win() -> None:
+    assert declared_results([None, "won", "lost"]) == [False, True, False]
+
+
+def test_a_recorded_loss_alone_says_nothing_about_the_others() -> None:
+    assert declared_results(["lost", None]) == [False, None]
 
 
 def test_one_candidate_has_no_margin() -> None:
