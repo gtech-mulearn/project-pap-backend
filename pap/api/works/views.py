@@ -1,6 +1,8 @@
 """Work endpoints (Django REST framework generic views and mixins).
 
-GET /works         works (?place= ?status= ?fund= ?fy= ?category=), with the total sanctioned
+GET /works         works (?place= ?status= ?fund= ?fy= ?category= ?department=), with the total
+                   sanctioned
+GET /works/departments   the departments that carry out works, with how many each has
 GET /works/{id}    one work with its paper trail and places
 GET /works/{id}/rating   what readers think of it: average out of 10 and how many rated
 """
@@ -22,6 +24,7 @@ from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
 from pap.api.common.pagination import read_paging
 from pap.api.places.helpers import descendant_ids, get_place
 from pap.api.works import serializers as s
+from pap.api.works.departments import listed, of_department
 from pap.api.works.helpers import WorkRow, list_totals, money_totals, work_rows, works_in
 from pap.db.models import FundSchemeCurrent, WorkCurrent
 from pap.reader.switches import ratings_shown
@@ -54,11 +57,15 @@ def work_queryset(params: Any, scope: set[UUID] | None) -> QuerySet[WorkCurrent]
         rows = rows.filter(sanction_financial_year_start=year)
     if params.get("category"):
         rows = rows.filter(category_code=params["category"])
+    if params.get("department"):
+        rows = of_department(rows, params["department"])
     return rows.order_by(KeyTextTransform("en", "title"), "public_id")
 
 
 class WorkListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
-    query_names = frozenset({"place", "local_body", "status", "fund", "fy", "category"})
+    query_names = frozenset(
+        {"place", "local_body", "status", "fund", "fy", "category", "department"}
+    )
     serializer_class = s.WorkSerializer
     totals: dict[str, Any]
 
@@ -87,6 +94,18 @@ class WorkListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
         response: Response = super().get_paginated_response(data)
         response.data["meta"]["totals"] = self.totals
         return response
+
+
+class WorkDepartmentsView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
+    """The departments and offices that carry out works, by name, with how many works each has."""
+
+    query_names = frozenset({"place", "local_body"})
+    serializer_class = s.DepartmentSerializer
+    pagination_class = None
+
+    def get_queryset(self) -> list[Any]:
+        params = self.request.query_params
+        return listed(work_queryset(params, work_scope(params)))
 
 
 class WorkDetailView(ApiViewMixin, generics.RetrieveAPIView):

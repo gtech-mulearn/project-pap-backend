@@ -151,6 +151,9 @@ STAFF_ALLOWED_ORIGINS = env_list("PAP_STAFF_ALLOWED_ORIGINS", ",".join(UPLOAD_AL
 # source documents, never listed or served. Empty means that upload answers 503.
 MEDIA_DIR = env("PAP_MEDIA_DIR", "")
 ARCHIVE_DIR = env("PAP_ARCHIVE_DIR", "")
+# The licence of the open data releases (pap/api/releases/). Empty = not decided, and
+# `manage.py build_release` refuses to publish.
+RELEASE_LICENCE = env("PAP_RELEASE_LICENCE", "")
 # Largest source document staff may upload, in MB (owner decision, 20 Dec 2026: 10 MB, or
 # lower). Kept on the server's disk in ARCHIVE_DIR until object storage replaces storage.py.
 MAX_DOCUMENT_MB = int(env("PAP_MAX_DOCUMENT_MB", "10"))

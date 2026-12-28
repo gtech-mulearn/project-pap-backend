@@ -46,6 +46,17 @@ No database change.
 - **Faster: `GET /api/v1/works` without `status`** works out only the page asked for (issue #82). The answer has not changed.
 - **Loader: an English cell with no English letters is refused** and reported (issue #81). A new record whose name has no English letters gets its own ID as `slug`, never `item`. The records already named that way change when their names are corrected.
 
+### 28 December 2026: department filter, name matching, contributions, API description, open data releases
+
+No database change. Nothing that worked before works differently.
+
+- **New: `department` on `GET /api/v1/works`, and `GET /api/v1/works/departments`** for the choices and their number of works (issue #86). See [section 18](#18-works).
+- **New: `GET` and `POST /api/v1/reconcile`** matches names and official codes to PAP IDs, also from OpenRefine (issue #88). See [section 40](#40-matching-names-and-codes).
+- **New: `lgd_code` and `eci_number` on `GET /api/v1/places`** (issue #88): find a place by its official code.
+- **New: `GET /api/v1/contributions`** lists each fact collected, corrected and checked, without names (issue #84). See [section 41](#41-contributions).
+- **New: `GET /api/v1/schema`** is the OpenAPI 3.1 file of the public API, for programs (issue #83). CI holds every answer in the tests against it. See [section 42](#42-the-openapi-file).
+- **New: `GET /api/v1/releases`** lists the open data releases (issue #77). **The list is empty** until the owner chooses the data licence and the first release is built. See [section 43](#43-open-data-releases).
+
 ### 28 December 2026: faster place lists, change log filters, PIN search without the map
 
 No database change.
@@ -241,6 +252,13 @@ Readers can rate works and send private messages; staff answer by email. Full de
 **Part 4: The map**
 
 39. [The map](#39-the-map)
+
+**Part 5: For other programs**
+
+40. [Matching names and codes](#40-matching-names-and-codes)
+41. [Contributions](#41-contributions)
+42. [The OpenAPI file](#42-the-openapi-file)
+43. [Open data releases](#43-open-data-releases)
 
 **Appendices**
 - [A. Every route at a glance](#appendix-a-every-route-at-a-glance)
@@ -1028,6 +1046,8 @@ Lists places. **Paged.**
 | `parent` | Only the places directly below this place, such as the local bodies of a district or the wards of a local body. |
 | `within` | Every place anywhere inside this place (not the place itself). |
 | `q` | The English or Malayalam name contains this text (case ignored). |
+| `lgd_code` | The place with this Local Government Directory code, exactly. |
+| `eci_number` | Seats with this Election Commission number. Add `type`: an Assembly and a Lok Sabha seat can share a number. |
 | `limit`, `offset` | Paging. |
 
 Order: place type, then seat or ward number, then English name. Each item is a card: `head` is the current head (MP, MLA, president, mayor or ward member) for list cards, and `local_body_count` and `ward_count` are counts for seats.
@@ -4973,6 +4993,7 @@ Works with their money and computed status. **Paged.**
 | `fund` | A fund scheme ID (`pap-scheme:in/mplads`) or a fund group (`mp_fund`). |
 | `fy` | The financial year of sanction: `2025` or `2025-26`. |
 | `category` | A work category code. |
+| `department` | An `id` from `GET /api/v1/works/departments`. Unknown: `400`. |
 | `limit`, `offset` | Paging. |
 
 `meta.totals.sanctioned_paise` is the sum of the known sanctioned amounts of every matching work (not just this page). It is `null` when no amount is known. Multi-seat works are left out, and a work in a place split between Assembly seats counts by the seat's share of the electors. `meta.totals.works_left_out` is the number of works with an amount that is not in the total: multi-seat works, and works in a split place whose electors are not on record. A work whose `is_multi_seat` is `null` counts as lying in one seat.
@@ -5291,6 +5312,27 @@ Response `200`, the `data` part (test data):
 | `out_of` | Always `10`. |
 
 `404 not_found` when the work does not exist or is not published. Giving a score is in [section 25](#25-readers-ratings-and-messages).
+
+### `GET /api/v1/works/departments`
+The offices and departments that carry out works, for a filter. Not paged. `place` (or `local_body`) counts only the works in that place.
+
+Each item: `id` (send it as `department` to `GET /api/v1/works`), `name`, and `works`, the number of works. A department that is on record as an organisation has its organisation ID. For the others the `id` is made from the name exactly as the source prints it, so two spellings are two departments until an editor joins them. A work whose source names no office is in none.
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/works/departments"
+```
+
+```json
+{
+  "data": [
+    {
+      "id": "ernakulam-district-collector-ernakulam-ida",
+      "name": {"en": "ERNAKULAM(DISTRICT COLLECTOR ERNAKULAM_IDA)"},
+      "works": 379
+    }
+  ]
+}
+```
 
 ## 19. Field observations
 
@@ -12109,6 +12151,96 @@ A refused publish:
 }
 ```
 
+# Part 5: For other programs
+
+## 40. Matching names and codes
+
+### `GET` and `POST /api/v1/reconcile`
+Give a list of names or official codes and get the PAP records they may be. It follows the [Reconciliation Service API 0.2](https://www.w3.org/community/reports/reconciliation/CG-FINAL-specs-0.2-20230410/), so in OpenRefine choose *Reconcile > Start reconciling > Add standard service* and enter `https://pap-api.devwithpranav.in/api/v1/reconcile`.
+
+> **Note:** this address answers in the shape that standard asks for: plain JSON, **without** the envelope. Errors are plain too: `{"code": ..., "message": ..., "details": ...}`.
+
+Without `queries` it says what it offers. With `queries` (a form field in `POST`, a parameter in `GET`) it answers up to 20 questions at a time:
+
+| In each query | Meaning |
+|---|---|
+| `query` | A name (any spelling that search knows), a PAP ID, or a code: `ac:77`, `pc:12`, or an LGD number such as `221041`. At most 200 characters. |
+| `type` | One type or a list: `place`, `person`, `party`, `election`, `promise`, `work`, or a kind of place such as `ward`. Default: places and people. |
+| `limit` | Matches to return, 1 to 25, default 5. |
+
+```bash
+curl "https://pap-api.devwithpranav.in/api/v1/reconcile" --data-urlencode 'queries={"q0": {"query": "ac:79"}}'
+```
+
+```json
+{
+  "q0": {
+    "result": [
+      {
+        "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:79",
+        "name": "Vypeen",
+        "type": [
+          {"id": "assembly_constituency", "name": "Assembly constituency"},
+          {"id": "place", "name": "Place"}
+        ],
+        "score": 100.0,
+        "match": true
+      }
+    ]
+  }
+}
+```
+
+**`match: true` means certain:** an ID, a code that one place has, or a name that exactly one record has. **A person found by name never gets it,** because two people can share a name: a person must look. The old ID of a merged person gives the person who was kept.
+
+## 41. Contributions
+
+### `GET /api/v1/contributions`
+What was done to the record: each published fact that was collected, corrected or checked.
+
+| Param | Meaning |
+|---|---|
+| `action` | `collected` (a new fact), `corrected` (it replaced an earlier value) or `checked` (a checker clicked Verified). |
+| `since` | A date or timestamp, as in the [change log](#23-change-log). |
+| `order` | `newest` (default) or `oldest` first. |
+| `after` | An `id` from this list: only what follows it. `links.next` sets it for you. |
+| `limit` | 1 to 100, default 50. |
+
+Each item: `id`, `action`, `record` (`id` and `type`), `field`, `claim_id`, and `on`, the day. `meta.counts` has the total of each action. **No names:** crediting people needs their consent, which is not decided. A fact whose source is link only is not listed.
+
+> **Dev server:** its `checked` entries are test marks from 23 December 2026, not real checks.
+
+```json
+{
+  "data": [
+    {
+      "id": "01a27da8-9c36-7202-9fa7-3df98eb2fe2b",
+      "action": "collected",
+      "record": {"id": "ocd-division/country:in/state:kl/delimitation:2008/ac:69", "type": "constituency"},
+      "field": "name.en",
+      "claim_id": "01a27da8-9c36-7202-9fa7-3df98eb2fe2b",
+      "on": "2026-12-16"
+    }
+  ]
+}
+```
+
+## 42. The OpenAPI file
+
+### `GET /api/v1/schema`
+The [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0) description of the public API as plain JSON, without the envelope. Use it to generate a typed client: `npx openapi-typescript https://pap-api.devwithpranav.in/api/v1/schema -o api.d.ts`.
+
+The addresses and filters come from the code. The shape of each answer is learned from real answers, so a field that was empty in all of them has the type `null` only. New fields may be added at any time; read this document for what each field means. The reader pages (`/api/v1/reader/`) and the staff API are not in it.
+
+## 43. Open data releases
+
+### `GET /api/v1/releases`
+Every dated download of the whole record, newest first. **An empty list means that nothing is released yet.**
+
+Each item: `version` (`2027-02`), `as_of`, `previous_version`, `schema_version`, `chain_head` (one SHA-256 over the last hash of every field's chain in the ledger: a fingerprint, so that a later change to the ledger's past can be noticed), `licence` (`code`, `title`, `url`), `package_url`, `checksums_url`, and `files`: `name`, `title`, `format`, `rows`, `bytes`, `sha256` and `url`.
+
+A release is a folder of CSV files with a `datapackage.json` ([Frictionless Data Package](https://specs.frictionlessdata.io/data-package/)), README, licence, credits and checksums. `changes.csv` holds what is new since the release before. A release is never changed: a correction goes into the next one. Left out: link-only sources and every value that cites one, readers' ratings and messages, photos and map shapes.
+
 ## Appendix A: Every route at a glance
 
 Every address the backend answers, read from the backend's own URL list. "Who" is the role needed: **public** needs nothing, **staff** is any signed-in staff role, **self** is any signed-in person (even one with no role or a pending first-sign-in step), and a role name means that role or admin.
@@ -12148,6 +12280,11 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `GET` | `/api/v1/changes` | public | [23](#23-change-log) |
 | `GET` | `/api/v1/overview` | public | [24](#24-overview) |
 | `GET` | `/api/v1/works/{work_id}/rating` | public | [18](#18-works) |
+| `GET` | `/api/v1/works/departments` | public | [18](#18-works) |
+| `GET`, `POST` | `/api/v1/reconcile` | public | [40](#40-matching-names-and-codes) |
+| `GET` | `/api/v1/contributions` | public | [41](#41-contributions) |
+| `GET` | `/api/v1/schema` | public | [42](#42-the-openapi-file) |
+| `GET` | `/api/v1/releases` | public | [43](#43-open-data-releases) |
 | `GET` | `/api/v1/map/config` | public | [39](#39-the-map) |
 | `GET` | `/api/v1/map/shapes` | public | [39](#39-the-map) |
 | `GET` | `/api/v1/map/pins/{pin}` | public | [39](#39-the-map) |
@@ -12973,7 +13110,8 @@ declare function goToFirstSignInStep(code: string): void;
 - **Search:** no paging (`limit` only) and no search inside documents.
 - **Text messages:** phone verification is built, but no provider is chosen, so it cannot be switched on yet.
 - **Files with a right of reply:** a link only. Uploads from the public wait for virus scanning.
-- **OpenAPI file and contract tests:** this document is the contract for now.
+- **OpenAPI file of the staff API:** `GET /api/v1/schema` covers the public API only.
 - **Portrait licence and credit:** portraits are stored with licence `unknown` and are not marked publishable. The dev server shows them (an owner decision for dev); production waits for the photo permission decision.
 - **`updated_at` format:** sent as `"YYYY-MM-DD HH:MM:SS.ffffff+00:00"` (UTC, with a space before the time). Replace the space with `T` before parsing in older browsers.
-- **Bulk data releases** (monthly open data packages) are not built yet.
+- **Bulk data releases:** the builder and the list are ready; the first release waits for the owner's choice of licence.
+- **Names of contributors** wait for a decision on consent.

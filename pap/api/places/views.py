@@ -1,7 +1,8 @@
 """Place endpoints (Django REST framework generic views and mixins).
 
 GET /places                          list, filter by type, parent (directly below), within
-                                     (anywhere inside), slug (exact), q
+                                     (anywhere inside), slug (exact), q, and the official
+                                     codes lgd_code and eci_number (exact)
 GET /places/{id}                     the place page
 GET /places/{id}/representatives     who represents it (?level=all|mp,mla,...
                                      ?year= ?tenure= ?election_type=)
@@ -28,6 +29,7 @@ from pap.api.people.holdings import current_holding_rows, holding_rows, holdings
 from pap.api.people.serializers import RepresentativeSerializer
 from pap.api.places import serializers as s
 from pap.api.places.browse import child_ids
+from pap.api.places.codes import eci_number, has_lgd_code
 from pap.api.places.helpers import descendant_ids, get_place, place_rows
 from pap.api.places.representatives import representatives_of
 from pap.db.models import LegislatureTerm, PlaceCurrent
@@ -46,7 +48,7 @@ LISTED_TYPES = (PLACE_STATE, *PLACE_TYPES, PLACE_DISTRICT)
 
 
 class PlaceListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
-    query_names = frozenset({"type", "parent", "within", "slug", "q"})
+    query_names = frozenset({"type", "parent", "within", "slug", "q", "lgd_code", "eci_number"})
     serializer_class = s.PlaceListSerializer
     page_rows: list[PlaceCurrent]
 
@@ -67,6 +69,10 @@ class PlaceListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
             rows = rows.filter(place_type_code=params["type"])
         if params.get("slug"):
             rows = rows.filter(slug=params["slug"])
+        if params.get("lgd_code"):
+            rows = rows.filter(has_lgd_code(params["lgd_code"]))
+        if params.get("eci_number"):
+            rows = rows.filter(eci_number=eci_number(params["eci_number"]))
         if params.get("parent"):
             rows = rows.filter(entity_id__in=child_ids(get_place(params["parent"])))
         if params.get("within"):
