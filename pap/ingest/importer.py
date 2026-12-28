@@ -178,7 +178,7 @@ class Importer:
             {
                 "place_type_code": PLACE_ASSEMBLY if seat_type == "ac" else PLACE_LOK_SABHA,
                 "name": {"en": name},
-                "slug": text.slugify(name),
+                "slug": text.slug_of(name, public_id),
                 "eci_number": number,
                 "seat_type_code": seat_type,
                 "delimitation_year": delimitation,
@@ -215,7 +215,7 @@ class Importer:
             {
                 "place_type_code": PLACE_LOCAL_BODY,
                 "name": {"en": body.name_en},
-                "slug": text.slugify(body.name_en.removesuffix(" Grama Panchayat")),
+                "slug": text.slug_of(body.name_en.removesuffix(" Grama Panchayat"), public_id),
                 "lgd_code": body.lgd_code,
                 "local_body_type_code": body.type_code,
             },
@@ -301,7 +301,7 @@ class Importer:
                 {
                     "name": {"en": label},
                     "short_name": {"en": label},
-                    "slug": text.slugify(label),
+                    "slug": text.slug_of(label, public_id),
                 },
                 {"short_name": refs.get("short_name.en"), "name": refs.get("short_name.en")},
             )

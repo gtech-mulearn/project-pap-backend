@@ -60,6 +60,15 @@ def local_script_problem(value: str, language: str) -> str | None:
     return None
 
 
+def english_problem(value: str) -> str | None:
+    """An English cell (`name_en`, `title_en` ...) needs English letters. A name typed there in
+    its own script would be stored as English and give its page no address of its own."""
+    local = any(low <= ch <= high for low, high in SCRIPT_RANGES.values() for ch in value)
+    if local and not _LATIN.search(value):
+        return f"{value!r} has no English letters; write it in English letters here"
+    return None
+
+
 def _number(value: Any) -> Decimal | None:
     if isinstance(value, bool):
         return None
@@ -80,7 +89,8 @@ def parse(column: Column, value: Any, spec: Spec, language: str) -> Parsed:
     if kind in ("Row key", "Source row key", "Row key from another tab"):
         return str(value).strip(), None
     if kind in ("Text", "Text (private)"):
-        return str(value), None
+        problem = english_problem(str(value)) if column.key.endswith("_en") else None
+        return str(value), problem
     if kind == "Text in the local language":
         return str(value), local_script_problem(str(value), language)
     if kind == "Web link":
