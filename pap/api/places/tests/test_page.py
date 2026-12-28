@@ -8,7 +8,9 @@ from typing import Any
 import pytest
 from django.test import Client
 
+from pap.api.places import helpers
 from pap.api.tests import pages
+from pap.db.models import PlaceCurrent
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
 
@@ -83,3 +85,13 @@ def test_district_lists_the_seats_recorded_in_it(
     seat = _place(client, pages.AC77)
     assert seat["district"]["id"] == pages.DISTRICT
     assert [d["id"] for d in seat["districts"]] == [pages.DISTRICT]
+
+
+def test_list_cards_count_as_the_place_page_does(client: Client, loaded: str) -> None:
+    rows = list(PlaceCurrent.objects.all())
+    assert {"ward", "local_body", "district"} <= {p.place_type_code for p in rows}
+    together = helpers.card_counts(rows)
+    for place in rows:
+        alone = helpers.scope_counts(place)
+        expected = (alone["local_body_count"], alone["ward_count"])
+        assert together[place.entity_id] == expected, place.public_id

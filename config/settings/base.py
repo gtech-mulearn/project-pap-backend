@@ -70,6 +70,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "pap.api.middleware.public_cors",
+    "pap.api.middleware.refuse_zero_characters",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -190,11 +191,14 @@ READER_DATABASE = env("PAP_READER_DATABASE", "reader")
 READER_KEY = env("PAP_READER_KEY", "")
 # The website calls /api/v1/reader/ from its own server, so every reader would share one rate
 # limit. With this shared secret (32+ characters) the site also names the reader's address.
+# The staff console uses the same key for the sign-in limits (pap/accounts/throttles.py).
 READER_PROXY_KEY = env("PAP_READER_PROXY_KEY", "")
 READER_COOKIE_SECURE = env_bool("PAP_READER_COOKIE_SECURE", True)
 # Most codes sent in 24 hours, over all readers: the email plan's limit, and the SMS bill.
 READER_DAILY_EMAILS = int(env("PAP_READER_DAILY_EMAILS", "250"))
 READER_DAILY_SMS = int(env("PAP_READER_DAILY_SMS", "200"))
+# Where `clean_readers --daily` notes its last good run (inside its own container).
+CLEANER_STAMP_FILE = env("PAP_CLEANER_STAMP_FILE", "/tmp/pap-cleaner")  # noqa: S108
 
 # Email (codes and replies). Nobody reads the sender address; messages say so.
 EMAIL_BACKEND = env("PAP_EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
@@ -283,6 +287,9 @@ REST_FRAMEWORK = {
         # Sign-in steps (password, 2FA code) per connection and per account name.
         "sign_in": "10/minute",
         "sign_in_account": "20/hour",
+        # Renewing a session, per visitor. Loose: until the console names its visitors
+        # (X-Pap-Client-Address) all signed-in staff share one address.
+        "session_refresh": "120/minute",
         # Readers (/api/v1/reader/), per connection. Mobile networks share addresses between many
         # people, so these are loose; the limits per email, phone and reader are the tight ones.
         "reader_codes": "60/hour",

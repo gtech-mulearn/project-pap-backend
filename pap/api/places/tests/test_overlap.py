@@ -58,3 +58,15 @@ def test_ancestors_of_a_split_ward_name_its_own_seat(split_body: Seed) -> None:
     p = split_body.places
     ancestors = helpers.ancestor_ids(place(p["ward2"].public_id))
     assert p["other_ac"].id in ancestors and p["ac"].id not in ancestors
+
+
+def test_list_cards_count_a_split_body_as_the_place_page_does(split_body: Seed) -> None:
+    rows = list(PlaceCurrent.objects.all())
+    together = helpers.card_counts(rows)
+    for row in rows:
+        alone = helpers.scope_counts(row)
+        expected = (alone["local_body_count"], alone["ward_count"])
+        assert together[row.entity_id] == expected, row.public_id
+    p = split_body.places
+    assert together[p["ac"].id] == (1, 1) and together[p["other_ac"].id] == (0, 1)
+    assert together[p["pc"].id] == (1, 2)

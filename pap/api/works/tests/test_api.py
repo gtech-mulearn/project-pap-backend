@@ -8,8 +8,19 @@ from typing import Any
 import pytest
 from django.test import Client
 
-from pap.api.works.helpers import scope_work_summary, works_by_status
+from pap.api.places.helpers import descendant_ids, get_place
+from pap.api.works import helpers
+from pap.api.works.helpers import (
+    list_totals,
+    load_events,
+    money_totals,
+    scope_work_summary,
+    work_rows,
+    works_by_status,
+    works_in,
+)
 from pap.api.works.tests.seed import Seed
+from pap.db.models import WorkCurrent
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
 
@@ -278,3 +289,64 @@ def test_an_unknown_share_is_left_out_and_said_so(client: Client, seed: Seed) ->
     assert seat_money(client, seed, "ac") == (None, 1)
     assert seat_money(client, seed, "other_ac") == (None, 1)
     assert seat_money(client, seed, "pc") == (1_000, 0)
+
+
+def test_a_page_of_one_reads_the_events_of_one_work(
+    client: Client, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for n in range(4):
+        seed.event(seed.work(f"w{n}"), "a", "administrative_sanction", seed.ago(9), 100)
+    read: list[int] = []
+
+    def counted(ids: Any) -> Any:
+        ids = list(ids)
+        read.append(len(ids))
+        return load_events(ids)
+
+    monkeypatch.setattr(helpers, "load_events", counted)
+    body = get(client, "works", limit=1)
+    assert read == [1]
+    assert body["meta"]["total"] == 4 and body["meta"]["totals"]["sanctioned_paise"] == 400
+
+
+def test_the_quick_totals_equal_the_rule(seed: Seed) -> None:
+    """list_totals() must say what money_totals() says of the same works, in every scope."""
+    old, new = seed.ago(200), seed.ago(20)
+    plain = seed.work("plain")
+    seed.event(plain, "a", "administrative_sanction", old, 1000)
+    seed.event(plain, "b", "revised_order", new, 700)
+    seed.event(plain, "c", "revised_order", None, 5)  # undated: never the latest
+    tie = seed.work("tie", places=("ward2",))
+    seed.event(tie, "b", "technical_sanction", new, 30)
+    seed.event(tie, "a", "administrative_sanction", new, 40)
+    unknown = seed.work("latest-has-no-amount")
+    seed.event(unknown, "a", "administrative_sanction", old, 900)
+    seed.event(unknown, "b", "revised_order", new)
+    hidden = seed.work("hidden")
+    seed.event(hidden, "a", "administrative_sanction", old, 9999, source=seed.hidden_source)
+    withdrawn = seed.event(seed.work("withdrawn"), "a", "administrative_sanction", old, 8888)
+    seed.claims(withdrawn, {"withdrawn": True})
+    corrected = seed.event(seed.work("corrected"), "a", "administrative_sanction", old, 60)
+    seed.claims(corrected, {"amount_paise": 61}, valid_from=date(2021, 1, 1))
+    seed.event(seed.work("wide", multi_seat=True), "a", "release", old, 10)
+    seed.work("wide-unknown", multi_seat=True)
+    split = seed.work("split", places=("body",))
+    seed.event(split, "a", "administrative_sanction", old, 101)
+    seed.work("nothing")
+    seed.overlap("body", "other_ac", electors=100)
+
+    def check() -> list[dict[str, int | None]]:
+        out = []
+        for place in (None, "pc", "ac", "other_ac", "body", "ward1"):
+            scope = descendant_ids(get_place(seed.places[place].public_id)) if place else None
+            works = WorkCurrent.objects.all() if scope is None else works_in(scope)
+            rule = money_totals(work_rows(list(works)), scope)
+            quick = list_totals(works.order_by("public_id"), scope)
+            assert quick == {k: rule[k] for k in ("sanctioned_paise", "works_left_out")}, place
+            out.append(quick)
+        return out
+
+    assert check()[0] == {"sanctioned_paise": 700 + 40 + 61 + 101, "works_left_out": 1}
+    assert check()[2]["works_left_out"] == 5  # wide, and four in the body, whose share is not known
+    seed.claims(seed.body_overlap, {"electors_in_part": 300})
+    check()

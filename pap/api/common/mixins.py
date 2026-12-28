@@ -18,11 +18,17 @@ from pap.shared.constants import DEFAULT_LANGUAGE, LANGUAGES
 from pap.util.constants import CACHE_CONTROL
 from pap.util.response import bad_request, not_implemented
 
+NO_HISTORY = "History (?on=YYYY-MM-DD) is not available yet; values are as of today."
+# Every address takes these: a client may add its paging to any call, paged or not.
+ALWAYS_ALLOWED = frozenset({"lang", "limit", "offset"})
+
 
 class ApiViewMixin:
     """What every endpoint needs.
 
     - checks `?lang=` (en or ml);
+    - answers 400 to a filter it does not know (`query_names`), so a misspelled one never
+      returns the full list as if it had been applied;
     - gives each request a `Facts` collector, passed to serializers as context["facts"]
       and resolved once at the end (marks claims a checker verified);
     - adds an ETag and Cache-Control to GET answers, and answers 304 when the reader
@@ -30,14 +36,28 @@ class ApiViewMixin:
     """
 
     facts: Facts
+    # The filters this address takes, besides ALWAYS_ALLOWED.
+    query_names: frozenset[str] = frozenset()
     cache_reads = True
     cache_control = CACHE_CONTROL
 
     def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
         if request.query_params.get("lang", DEFAULT_LANGUAGE) not in LANGUAGES:
             raise bad_request(f"lang must be one of: {', '.join(LANGUAGES)}")
+        self._check_names(request)
         self.facts = Facts()
         super().initial(request, *args, **kwargs)  # type: ignore[misc]
+
+    def _check_names(self, request: Request) -> None:
+        unknown = sorted(set(request.query_params) - self.query_names - ALWAYS_ALLOWED)
+        if "on" in unknown:
+            raise not_implemented(NO_HISTORY)
+        if unknown:
+            allowed = sorted(self.query_names | ALWAYS_ALLOWED)
+            raise bad_request(
+                f"Unknown filter: {', '.join(unknown)}. This address takes: {', '.join(allowed)}.",
+                {"fields": unknown, "allowed": allowed},
+            )
 
     def get_serializer_context(self) -> dict[str, Any]:
         context: dict[str, Any] = super().get_serializer_context()  # type: ignore[misc]
@@ -67,7 +87,5 @@ class NoHistoryMixin:
 
     def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
         if "on" in request.query_params:
-            raise not_implemented(
-                "History (?on=YYYY-MM-DD) is not available yet; values are as of today."
-            )
+            raise not_implemented(NO_HISTORY)
         super().initial(request, *args, **kwargs)  # type: ignore[misc]

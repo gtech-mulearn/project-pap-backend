@@ -13,6 +13,8 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
 
+from pap.ingest import text
+from pap.ingest.collection import values
 from pap.ingest.collection.reader import Collection, read_collection
 from pap.ingest.collection.spec import load_spec
 from pap.ingest.tests import collection_factory as factory
@@ -122,6 +124,23 @@ def test_latin_letters_in_a_local_name_are_left_out_with_a_warning(tmp_path: Pat
     seat = found.ok("Seats")[0]
     assert seat.get("name_local") is None
     assert any("English letters" in i for i in _issues(found, "warn"))
+
+
+def test_a_malayalam_name_in_an_english_cell_is_refused(tmp_path: Path) -> None:
+    name = "\u0d05\u0d2c\u0d4d\u0d26\u0d41\u0d33\u0d4d\u200d \u0d38\u0d32\u0d3e\u0d02"
+    found = _read(tmp_path, _set("Representatives", 0, name_en=name))
+    assert any("has no English letters" in i for i in _issues(found, "skip"))
+    assert all(row.get("name_en") != name for row in found.ok("Representatives"))
+    # A mixed text keeps its English part, and a number alone is not a wrong script.
+    assert values.english_problem(f"Road at {name}") is None
+    assert values.english_problem("12") is None
+
+
+def test_a_name_without_english_letters_gets_its_own_address() -> None:
+    malayalam = "\u0d38\u0d32\u0d3e\u0d02"
+    assert text.slug_of("Abdul Salam", "pap-person:01a2") == "abdul-salam"
+    assert text.slug_of(malayalam, "pap-person:01a2") == "pap-person-01a2"
+    assert text.slug_of(None, "pap-person:01a2") == "pap-person-01a2"
 
 
 def test_missing_descriptive_value_loads_with_a_warning(tmp_path: Path) -> None:

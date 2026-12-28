@@ -168,6 +168,12 @@ def slugify(value: str) -> str:
     return normalise_key(value).replace(" ", "-") or "item"
 
 
+def slug_of(name: str | None, public_id: str) -> str:
+    """The name part of a page address. A name with no English letters gives the record's own
+    ID, so two such records never share one address."""
+    return (normalise_key(name or "") or normalise_key(public_id)).replace(" ", "-")
+
+
 def code(value: str) -> str:
     """Vocabulary code: 'CPI(M)' -> 'cpi_m', 'Ward Member' -> 'ward_member'."""
     result = normalise_key(value).replace(" ", "_")

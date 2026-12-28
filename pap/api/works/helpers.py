@@ -38,7 +38,7 @@ from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any
 from uuid import UUID
 
-from django.db.models import QuerySet
+from django.db.models import OuterRef, QuerySet, Subquery
 from django.utils import timezone
 
 from pap.api.common.constants import (
@@ -49,7 +49,7 @@ from pap.api.common.constants import (
     STATUS_NO_RECORD,
     STATUS_STALLED,
 )
-from pap.api.common.facts import live, published_facts
+from pap.api.common.facts import live, published_facts, shown_claims
 from pap.api.common.merged import kept_ids
 from pap.api.elections.helpers import as_int
 from pap.api.works.constants import (
@@ -236,8 +236,13 @@ def load_events(work_ids: Iterable[UUID]) -> dict[UUID, list[EventRow]]:
             )
         )
     for rows in out.values():
-        rows.sort(key=lambda e: (e.event_on is None, e.event_on or date.min, e.public_id))
+        rows.sort(key=_event_order)
     return out
+
+
+def _event_order(event: EventRow) -> tuple[bool, date, str]:
+    """Oldest first, undated last."""
+    return event.event_on is None, event.event_on or date.min, event.public_id
 
 
 def _text(value: Any) -> str | None:
@@ -378,6 +383,58 @@ def money_totals(rows: Sequence[WorkRow], place_ids: set[UUID] | None) -> dict[s
     return {name: sum_known(found) for name, found in amounts.items()} | {
         "works_left_out": left_out
     }
+
+
+def list_totals(works: QuerySet[WorkCurrent], place_ids: set[UUID] | None) -> dict[str, int | None]:
+    """`sanctioned_paise` and `works_left_out` as money_totals() gives them, for a whole list.
+
+    One query reads the type, date and amount of each money event. Building every work's row
+    for two numbers made a page of one work as slow as a page of a hundred.
+    """
+
+    def shown(field_key: str) -> Subquery:
+        claims = shown_claims().filter(entity_id=OuterRef("id_id"), field_key=field_key)
+        return Subquery(claims.order_by("-valid_from", "-chain_seq").values("value")[:1])
+
+    works = works.order_by()
+    events: dict[UUID, list[EventRow]] = defaultdict(list)
+    for event_id, work_id, public_id, kind, on, amount in (
+        live(MoneyEvent.objects.filter(work_id__in=works.values("entity_id")))
+        .annotate(
+            shown_type=shown("event_type_code"),
+            shown_on=shown("event_on"),
+            shown_amount=shown("amount_paise"),
+        )
+        .values_list("id_id", "work_id", "id__public_id", "shown_type", "shown_on", "shown_amount")
+    ):
+        events[work_id].append(
+            EventRow(
+                event_id=event_id,
+                public_id=public_id,
+                event_type_code=_text(kind),
+                stage_code=None,
+                event_on=as_date(on),
+                order_reference=None,
+                amount_paise=as_int(amount),
+                amount_basis_code="transaction",  # changes how much, never whether it is known
+            )
+        )
+    shares = split_shares(place_ids) if place_ids is not None else {}
+    places: dict[UUID, list[UUID]] = defaultdict(list)
+    if shares:
+        links = live(WorkPlace.objects.filter(work_id__in=works.values("entity_id")))
+        for work_id, place_id in links.values_list("work_id", "place_id"):
+            places[work_id].append(place_id)
+    amounts: list[int | None] = []
+    left_out = 0
+    for work_id, multi_seat in works.values_list("entity_id", "is_multi_seat"):
+        money = work_money(sorted(events.get(work_id, []), key=_event_order))
+        share = None if multi_seat else work_share(places.get(work_id, []), place_ids, shares)
+        if share is None:
+            left_out += any(getattr(money, name) is not None for name in MONEY_FIELDS)
+        elif money.sanctioned_paise is not None:
+            amounts.append(round(money.sanctioned_paise * share))
+    return {"sanctioned_paise": sum_known(amounts), "works_left_out": left_out}
 
 
 def works_by_status(place_ids: Iterable[UUID]) -> dict[str, int]:

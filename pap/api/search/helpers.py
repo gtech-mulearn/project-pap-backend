@@ -5,6 +5,12 @@ A record matches when its name, in any of the site's languages, contains the tex
 of a promise matches from the start of a word only, so "hibi" does not find "prohibit".
 Malayalam is compared in one spelling (pap/util/names.py, fold_malayalam).
 
+A common topic word (pap/api/search/words.py) finds the same promises and works whether it is
+typed in English, in Malayalam or in Malayalam with English letters.
+
+Every kind is counted in full. When the matches do not fit on the page, each kind gets an
+equal part of it first, so a hundred roads never hide the one promise.
+
 The score is the best similarity. Results come grouped by kind in a fixed order, then best
 score first. Equal scores: names holding the text as a whole word first, then (people) by the
 office held now, in the site's level order from Chief Minister to ward member, then English
@@ -15,6 +21,7 @@ orders equal matches of the reader's own words, by office and never by party.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -28,6 +35,7 @@ from pap.api.people.holdings import Holding, current_holding_rows
 from pap.api.people.serializers import party_value, photo_url, place_number
 from pap.api.records.helpers import LABELLED
 from pap.api.search.constants import MIN_KEY_SIMILARITY, MIN_LENGTH, MIN_SIMILARITY
+from pap.api.search.words import topic_of
 from pap.db.models import SourceRecord
 from pap.shared.constants import LANGUAGES
 from pap.util import names
@@ -43,7 +51,8 @@ def check_query(q: str, kind: str | None) -> str:
     return q.strip()
 
 
-def _matches_of_kind(text: str, kind: str, limit: int) -> list[dict[str, Any]]:
+def _matches_of_kind(text: str, kind: str, limit: int) -> tuple[list[dict[str, Any]], int]:
+    """The first matches of one kind, and how many there are in all."""
     _, model, subtype, name_column = next(item for item in LABELLED if item[0] == kind)
     rows = model.objects.all()
     if kind == "source":
@@ -54,15 +63,20 @@ def _matches_of_kind(text: str, kind: str, limit: int) -> list[dict[str, Any]]:
     scores = []
     match, whole = Q(), Q()
     typed = re.escape(text)
+    topic = topic_of(text) if kind in ("promise", "work") else None
     # Not \m or \y: whether they see Malayalam letters depends on the database's locale.
     start, end = "(^|[^[:alnum:]])", "([^[:alnum:]]|$)"
     for tag in LANGUAGES:
         value = _folded(KeyTextTransform(tag, "label"), tag)
-        similarity = TrigramSimilarity(value, text)
+        # Scored by the topic's own word, so every spelling gives the same order.
+        similarity = TrigramSimilarity(value, getattr(topic, tag) if topic else text)
         rows = rows.annotate(**{f"sim_{tag}": similarity})
         scores.append(f"sim_{tag}")
-        match |= Q(**{f"sim_{tag}__gt": MIN_SIMILARITY})
         rows = rows.annotate(**{f"text_{tag}": value})
+        if topic:
+            match |= Q(**{f"text_{tag}__iregex": topic.pattern})
+            continue
+        match |= Q(**{f"sim_{tag}__gt": MIN_SIMILARITY})
         if kind == "promise":
             match |= Q(**{f"text_{tag}__iregex": start + typed})
         else:
@@ -79,16 +93,17 @@ def _matches_of_kind(text: str, kind: str, limit: int) -> list[dict[str, Any]]:
         rows.filter(match)
         .annotate(
             score=Greatest(*scores),
-            whole=Case(When(whole, then=Value(1)), default=Value(0)),
+            whole=Case(When(whole, then=Value(1)), default=Value(0)) if whole else Value(0),
         )
         .order_by("-score", "-whole", "text_en", "public_id")
     )
     roles: dict[Any, list[dict[str, Any]]] = {}
     if kind == "person":
-        rows_found, roles = _people(found, limit)
+        rows_found, roles, total = _people(found, limit)
     else:
         rows_found = list(found[:limit])
-    return [
+        total = len(rows_found) if len(rows_found) < limit else found.count()
+    results = [
         {
             "id": row.public_id,
             "type": kind,
@@ -102,6 +117,7 @@ def _matches_of_kind(text: str, kind: str, limit: int) -> list[dict[str, Any]]:
         }
         for row in rows_found
     ]
+    return results, total
 
 
 def _folded(value: Any, tag: str) -> Any:
@@ -112,9 +128,11 @@ def _folded(value: Any, tag: str) -> Any:
     return value
 
 
-def _people(found: Any, limit: int) -> tuple[list[Any], dict[Any, list[dict[str, Any]]]]:
-    """The first people and their current offices; equal matches come by office level."""
+def _people(found: Any, limit: int) -> tuple[list[Any], dict[Any, list[dict[str, Any]]], int]:
+    """The first people, their current offices and how many match; equal matches come by
+    office level."""
     keys = list(found.values_list("entity_id", "score", "whole"))
+    total = len(keys)
     if len(keys) > limit:  # keep everyone tied with the last place, then order the ties
         last = keys[limit - 1][1:]
         keys = [k for k in keys if k[1:] >= last]
@@ -129,7 +147,7 @@ def _people(found: Any, limit: int) -> tuple[list[Any], dict[Any, list[dict[str,
     keys.sort(key=lambda k: (-k[1], -k[2], office(k[0])))  # stable: then by English name
     top = [k[0] for k in keys[:limit]]
     rows = {row.entity_id: row for row in found.filter(entity_id__in=top)}
-    return [rows[i] for i in top if i in rows], roles
+    return [rows[i] for i in top if i in rows], roles, total
 
 
 def _role_of(holding: Holding) -> dict[str, Any]:
@@ -172,12 +190,29 @@ def _slug(kind: str, row: Any) -> str | None:
     return str(row.slug) if getattr(row, "slug", None) else None
 
 
-def search(q: str, kind: str | None, limit: int) -> list[dict[str, Any]]:
+def _shares(counts: dict[str, int], limit: int) -> dict[str, int]:
+    """How many rows of the page each kind gets: an equal part each, and what a kind does not
+    need goes to the others in the fixed order."""
+    waiting = [kind for kind, count in counts.items() if count]
+    equal = max(1, limit // len(waiting)) if waiting else 0
+    shares = dict.fromkeys(counts, 0)
+    for most in (equal, limit):
+        for kind in waiting:
+            extra = min(counts[kind], most) - shares[kind]
+            shares[kind] += max(0, min(extra, limit - sum(shares.values())))
+    return shares
+
+
+@dataclass
+class Found:
+    results: list[dict[str, Any]]
+    counts: dict[str, int]  # matches of each kind searched, on the page or not
+
+
+def search(q: str, kind: str | None, limit: int) -> Found:
     text = names.fold_malayalam(check_query(q, kind))
     kinds = [k for k in SEARCH_KINDS if not kind or k == kind]
-    results: list[dict[str, Any]] = []
-    for each in kinds:
-        results += _matches_of_kind(text, each, limit)
-        if len(results) >= limit:
-            break
-    return results[:limit]
+    matches = {each: _matches_of_kind(text, each, limit) for each in kinds}
+    counts = {each: total for each, (_, total) in matches.items()}
+    shares = _shares(counts, limit)
+    return Found([row for each in kinds for row in matches[each][0][: shares[each]]], counts)

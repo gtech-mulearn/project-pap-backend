@@ -25,6 +25,7 @@ from pap.util.response import bad_request, not_found
 
 
 class PromiseListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
+    query_names = frozenset({"place", "manifesto", "person", "topic", "status"})
     serializer_class = s.PromiseSerializer
     status_counts: dict[str, int]
 

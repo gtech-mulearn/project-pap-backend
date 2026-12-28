@@ -17,6 +17,7 @@ from rest_framework import generics
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from pap.api.common.filters import PEOPLE_FILTERS
 from pap.api.common.mixins import ApiViewMixin
 from pap.api.parties import helpers
 from pap.api.parties.serializers import PartyDetailSerializer, PartyListSerializer
@@ -28,6 +29,7 @@ from pap.util.response import ok
 
 
 class PartyListView(ApiViewMixin, generics.ListAPIView):
+    query_names = frozenset({"place"})
     serializer_class = PartyListSerializer
     pagination_class = None
 
@@ -56,6 +58,7 @@ class PartyListView(ApiViewMixin, generics.ListAPIView):
 
 
 class PartyDetailView(ApiViewMixin, generics.RetrieveAPIView):
+    query_names = PEOPLE_FILTERS
     serializer_class = PartyDetailSerializer
 
     def get_object(self) -> PartyCurrent:

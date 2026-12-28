@@ -22,6 +22,7 @@ from pap.util.response import bad_request, not_found
 
 
 class ObservationListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
+    query_names = frozenset({"kind", "place", "work"})
     serializer_class = ObservationSerializer
 
     def initial(self, request: Any, *args: Any, **kwargs: Any) -> None:

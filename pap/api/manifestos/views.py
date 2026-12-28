@@ -24,6 +24,7 @@ from pap.api.places.helpers import descendant_ids, get_place
 
 
 class ManifestoListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
+    query_names = frozenset({"issuer", "election", "person", "place"})
     serializer_class = s.ManifestoSerializer
 
     def initial(self, request: Any, *args: Any, **kwargs: Any) -> None:

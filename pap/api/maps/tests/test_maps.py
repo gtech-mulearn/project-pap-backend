@@ -81,9 +81,31 @@ def names(data: dict[str, Any]) -> list[str]:
 
 
 def test_the_map_is_off_until_an_admin_turns_it_on(seed: Seed, reader: Client) -> None:
-    assert get(reader, "config") == {"enabled": False, "state": STATE}
+    assert get(reader, "config") == {"enabled": False, "state": STATE, "pin_search": False}
     assert get(reader, "shapes", 404, level="ac") == "map_off"
-    assert get(reader, "pins/682011", 404) == "map_off"
+    assert get(reader, "pins/682011", 404) == "pin_search_off"
+
+
+def test_pin_search_opens_without_the_map(seed: Seed, admin: Client, reader: Client) -> None:
+    assert change(admin, pin_search=True).status_code == 409  # no PIN codes yet
+    link_pin(seed, "682011", "ward1")
+    link_pin(seed, "682012", "ward1")
+    assert change(admin, pin_search=True).status_code == 200
+    assert get(reader, "config") == {"enabled": False, "state": STATE, "pin_search": True}
+    data = get(reader, "pins/682011")
+    assert [w["id"] for w in data["wards"]] == [WARD + "1"] and data["message"] is None
+    assert get(reader, "shapes", 404, level="ac") == "map_off"
+    settings = admin.get("/staff/v1/settings/map").json()["data"]
+    assert settings["pin_coverage"] == {"pin_codes": 2, "wards_with_a_pin": 1, "wards": 2}
+    unknown = get(reader, "pins/682099")
+    assert unknown["wards"] == [] and unknown["message"]["en"] and unknown["message"]["ml"]
+    assert get(reader, "pins/682011", 404, state="tn") == "pin_search_off"
+
+
+def test_the_map_can_be_on_with_pin_search_off(mapped: Seed, reader: Client) -> None:
+    link_pin(mapped, "682011", "ward1")
+    assert get(reader, "config")["enabled"] is True
+    assert get(reader, "pins/682011", 404) == "pin_search_off"
 
 
 def test_config_says_what_to_show(mapped: Seed, admin: Client, reader: Client) -> None:
@@ -190,7 +212,7 @@ def test_waiting_and_hidden_shapes_never_reach_a_reader(
     body = {"values": {"publishable": False}, "reason": REASON}
     done = send(admin, "patch", path, body)
     assert done.status_code == 200, done.json()
-    assert get(reader, "config") == {"enabled": False, "state": STATE}
+    assert get(reader, "config") == {"enabled": False, "state": STATE, "pin_search": False}
     hidden = get(reader, "shapes", level="ward", within=BODY)
     assert hidden["features"] == [] and hidden["sources"] == []
     counts = admin.get("/staff/v1/settings/map").json()["data"]

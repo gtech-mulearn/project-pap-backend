@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from typing import Any
+from uuid import UUID
 
 from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
@@ -13,7 +15,7 @@ from pap.api.common.record import check_summary, last_changed_at
 from pap.api.funds.helpers import place_debt
 from pap.api.observations.helpers import WARD_SABHA_VISIT, observations_in_wards
 from pap.api.observations.serializers import ObservationSerializer
-from pap.api.people.holdings import Holding, current_holding_rows
+from pap.api.people.holdings import Holding, current_holding_rows, holdings
 from pap.api.people.serializers import RepresentativeSerializer, party_value, person_ref
 from pap.api.places import helpers
 from pap.api.places.representatives import representatives_of
@@ -36,22 +38,38 @@ HEAD_LEVEL_BY_TYPE = {PLACE_LOCAL_BODY: LEVEL_LOCAL_BODY_HEAD, PLACE_WARD: LEVEL
 VISITS_SHOWN = 5
 
 
-def head_of(place: PlaceCurrent) -> Holding | None:
-    """The current holder of the place's own office: MP, MLA, local body head or ward
-    member (None for a district or when no one is recorded)."""
-    level = HEAD_LEVEL.get(place.seat_type_code or "") or HEAD_LEVEL_BY_TYPE.get(
-        place.place_type_code or ""
-    )
-    if level is None:
-        return None
-    roles = [role for role, lvl in LEVEL_BY_ROLE.items() if lvl == level]
-    row = (
+def heads_of(places: Iterable[PlaceCurrent]) -> dict[UUID, Holding]:
+    """The current holder of each place's own office: MP, MLA, local body head or ward
+    member. A district, or a place with no one recorded, is left out. One query for all."""
+    levels = {
+        p.entity_id: HEAD_LEVEL.get(p.seat_type_code or "")
+        or HEAD_LEVEL_BY_TYPE.get(p.place_type_code or "")
+        for p in places
+    }
+    wanted = {level for level in levels.values() if level}
+    if not wanted:
+        return {}
+    out: dict[UUID, Holding] = {}
+    for holding in holdings(
         current_holding_rows()
-        .filter(place_id=place.entity_id, post__post__role_code__in=roles)
-        .order_by("-start_on", "entity_id")
-        .first()
-    )
-    return Holding(row) if row else None
+        .filter(
+            place_id__in=[place_id for place_id, level in levels.items() if level],
+            post__post__role_code__in=[r for r, lvl in LEVEL_BY_ROLE.items() if lvl in wanted],
+        )
+        .order_by("place_id", "-start_on", "entity_id")
+    ):
+        place_id = holding.place.entity_id
+        if LEVEL_BY_ROLE.get(holding.role_code) == levels[place_id]:
+            out.setdefault(place_id, holding)
+    return out
+
+
+class PlaceCards:
+    """What the cards of one page of places show beside their own row, read together."""
+
+    def __init__(self, places: Sequence[PlaceCurrent]) -> None:
+        self.heads = heads_of(places)
+        self.counts = helpers.card_counts(places)
 
 
 def place_ref(place: PlaceCurrent | None, **extra: Any) -> dict[str, Any] | None:
@@ -85,6 +103,8 @@ class PlaceCardSerializer(serializers.Serializer):  # type: ignore[type-arg]
 
 
 class PlaceListSerializer(PlaceCardSerializer):
+    """A card with its head and counts, from context["cards"] (PlaceCards of the page)."""
+
     ward_count = serializers.SerializerMethodField()
     local_body_count = serializers.SerializerMethodField()
     local_body = serializers.SerializerMethodField()
@@ -92,7 +112,7 @@ class PlaceListSerializer(PlaceCardSerializer):
 
     def get_head(self, obj: PlaceCurrent) -> dict[str, Any] | None:
         """Who holds the place's own office now, as the card shows it (person, role, party)."""
-        holding = head_of(obj)
+        holding = self.context["cards"].heads.get(obj.entity_id)
         if holding is None:
             return None
         return {
@@ -101,17 +121,11 @@ class PlaceListSerializer(PlaceCardSerializer):
             "party": party_value(holding),
         }
 
-    def _counts(self, obj: PlaceCurrent) -> dict[str, Any]:
-        cache: dict[Any, dict[str, Any]] = self.context.setdefault("_counts", {})
-        if obj.entity_id not in cache:
-            cache[obj.entity_id] = helpers.scope_counts(obj)
-        return cache[obj.entity_id]
-
     def get_ward_count(self, obj: PlaceCurrent) -> int:
-        return int(self._counts(obj)["ward_count"])
+        return int(self.context["cards"].counts[obj.entity_id][1])
 
     def get_local_body_count(self, obj: PlaceCurrent) -> int:
-        return int(self._counts(obj)["local_body_count"])
+        return int(self.context["cards"].counts[obj.entity_id][0])
 
     def get_local_body(self, obj: PlaceCurrent) -> dict[str, Any] | None:
         return place_ref(_current(obj.local_body))

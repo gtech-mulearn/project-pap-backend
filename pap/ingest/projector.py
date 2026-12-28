@@ -362,7 +362,7 @@ class Projector:
             state,
             {
                 "name": name,
-                "slug": text.slugify(name.get("en", "person")),
+                "slug": text.slug_of(name.get("en"), public_id),
                 "search_key": names.search_key(name.get("en")),
                 "gender_code": gender,
                 "links": json.dumps(links) if links else None,
@@ -543,7 +543,7 @@ class Projector:
             {
                 "name": name or None,
                 "short_name": short or None,
-                "slug": text.slugify(short.get("en") or name.get("en") or "party"),
+                "slug": text.slug_of(short.get("en") or name.get("en"), public_id),
                 "colour_hex": value(claims, "colour_hex"),
                 "recognition_code": value(claims, "recognition_code"),
                 "symbol": symbol or None,
@@ -856,7 +856,7 @@ class Projector:
                 "short_name": short or None,
                 "parent_org_id": self._entity_of(parent) if parent else None,
                 "government_level_code": value(claims, "government_level_code"),
-                "slug": text.slugify(name["en"]) if name.get("en") else kept.get("slug"),
+                "slug": text.slug_of(name["en"], public_id) if name.get("en") else kept.get("slug"),
             },
             {k: v for k, v in refs.items() if v is not None},
         )

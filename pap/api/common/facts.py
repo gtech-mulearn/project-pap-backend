@@ -162,20 +162,22 @@ def live[M: Model](rows: QuerySet[M], field: str = "id") -> QuerySet[M]:
     return rows.exclude(**{f"{field}__in": withdrawn})
 
 
+def shown_claims() -> QuerySet[Claim]:
+    """Publishable claims from a publishable source that are valid today. The latest of a
+    field (valid_from, then ledger order) is the value shown."""
+    today = timezone.localdate()
+    return Claim.objects.filter(
+        Q(valid_to__isnull=True) | Q(valid_to__gt=today),
+        publishable=True,
+        valid_from__lte=today,
+        source_record_id__in=SourceRecord.objects.filter(publishable=True).values("id"),
+    )
+
+
 def published[M: Model](rows: QuerySet[M], field: str = "id") -> QuerySet[M]:
     """The rows published_facts() would return something for: not withdrawn, and at least one
     field with a publishable claim, from a publishable source, that is valid today."""
-    today = timezone.localdate()
-    shown = (
-        Claim.objects.filter(
-            publishable=True,
-            valid_from__lte=today,
-            source_record_id__in=SourceRecord.objects.filter(publishable=True).values("id"),
-        )
-        .filter(Q(valid_to__isnull=True) | Q(valid_to__gt=today))
-        .exclude(field_key=WITHDRAWN)
-        .values("entity_id")
-    )
+    shown = shown_claims().exclude(field_key=WITHDRAWN).values("entity_id")
     return live(rows, field).filter(**{f"{field}__in": shown})
 
 
@@ -222,15 +224,9 @@ def published_facts(entity_ids: Iterable[UUID]) -> dict[UUID, EntityFacts]:
     ids = [i for i in ids if UUID(str(i)) not in hidden]
     if not ids:
         return {}
-    today = timezone.localdate()
     claims = list(
-        Claim.objects.filter(
-            entity_id__in=ids,
-            publishable=True,
-            valid_from__lte=today,
-            source_record_id__in=SourceRecord.objects.filter(publishable=True).values("id"),
-        )
-        .filter(Q(valid_to__isnull=True) | Q(valid_to__gt=today))
+        shown_claims()
+        .filter(entity_id__in=ids)
         .order_by("entity_id", "field_key", "-valid_from", "-chain_seq")
         .distinct("entity_id", "field_key")
     )

@@ -16,6 +16,7 @@ from pap.util.response import bad_request
 
 
 class OverviewView(ApiViewMixin, generics.RetrieveAPIView):
+    query_names = frozenset({"place"})
     serializer_class = OverviewSerializer
 
     def get_object(self) -> dict[str, Any]:

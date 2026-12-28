@@ -6,7 +6,8 @@ GET /map/shapes?level=self&within=   the shape of one place
 GET /map/pins/{pin}                  the wards a PIN code reaches
 
 `?state=` names the state (default: Kerala). A switched-off map, level or PIN search answers
-404 here too, not only on the website. The reader's location is never asked for: the website
+404 here too, not only on the website. PIN search has its own
+switch and needs no map. The reader's location is never asked for: the website
 finds the area in the shapes it has.
 """
 
@@ -35,11 +36,19 @@ _PIN = re.compile(r"[1-9][0-9]{5}")
 VERSIONED_CACHE = "public, max-age=3600, stale-while-revalidate=300"
 
 
+NO_WARDS = {
+    "en": "No ward is recorded for this PIN code yet. Search for your local body by name.",
+    "ml": "ഈ പിൻകോഡിന് ഇതുവരെ ഒരു വാർഡും രേഖപ്പെടുത്തിയിട്ടില്ല. നിങ്ങളുടെ തദ്ദേശ സ്ഥാപനത്തിന്റെ പേര് തിരയുക.",
+}
+
+
 def _off(code: str, message: str) -> ApiError:
     return ApiError(404, code, message)
 
 
 class _MapView(NoHistoryMixin, ApiViewMixin, APIView):
+    query_names = frozenset({"state"})
+
     def chosen(self, request: Request) -> tuple[str, dict[str, Any]]:
         state = request.query_params.get("state", DEFAULT_STATE)
         if not _STATE.fullmatch(state):
@@ -59,7 +68,9 @@ class MapConfigView(_MapView):
         shown = helpers.with_shape(state)
         area = helpers.bounds(shown.values("boundary_id")) if now[config.ENABLED] else None
         if area is None:  # off, or every shape has gone since it was turned on
-            return Response({"enabled": False, "state": state})
+            return Response(
+                {"enabled": False, "state": state, "pin_search": now[config.PIN_SEARCH]}
+            )
         background = config.backgrounds().get(now[config.BACKGROUND])
         start = shown.filter(public_id=now[config.START_PLACE] or "").first()
         return Response(
@@ -95,6 +106,7 @@ class MapConfigView(_MapView):
 
 
 class MapShapesView(_MapView):
+    query_names = frozenset({"state", "level", "within", "v"})
     current = False
 
     def get(self, request: Request) -> Response:
@@ -145,9 +157,11 @@ class MapShapesView(_MapView):
 
 class MapPinView(_MapView):
     def get(self, request: Request, pin: str) -> Response:
-        _, now = self.open(request)
+        # Its own switch: PIN search may open before the map (owner decision, 27 Dec 2026).
+        state, now = self.chosen(request)
         if not now[config.PIN_SEARCH]:
             raise _off("pin_search_off", "PIN code search is not open.")
         if not _PIN.fullmatch(pin):
             raise bad_request("a PIN code is 6 digits and does not start with 0")
-        return Response({"pin": pin, "wards": helpers.wards_of_pin(pin)})
+        wards = helpers.wards_of_pin(pin, state)
+        return Response({"pin": pin, "wards": wards, "message": None if wards else NO_WARDS})

@@ -21,6 +21,7 @@ from pap.util.response import bad_request
 
 
 class DeclarationListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
+    query_names = frozenset({"person"})
     serializer_class = s.DeclarationSummarySerializer
     pagination_class = None
 

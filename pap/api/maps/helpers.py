@@ -191,9 +191,9 @@ def credits(hashes: set[str]) -> list[dict[str, Any]]:
     ]
 
 
-def wards_of_pin(pin: str) -> list[dict[str, Any]]:
-    """Every ward recorded for a PIN code; the reader picks theirs."""
-    ward_ids = live(PinCodeWard.objects.filter(pin_code=pin)).values("ward_id")
+def wards_of_pin(pin: str, state: str) -> list[dict[str, Any]]:
+    """Every ward of the state recorded for a PIN code; the reader picks theirs."""
+    ward_ids = live(PinCodeWard.objects.filter(pin_code=pin, state_code=state)).values("ward_id")
     wards = list(
         PlaceCurrent.objects.filter(entity_id__in=ward_ids, place_type_code=PLACE_WARD).order_by(
             "local_body_id", "ward_number"

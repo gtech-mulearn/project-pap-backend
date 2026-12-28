@@ -585,7 +585,7 @@ class CollectionImporter:
                 "short_name": {"en": row.get("short_name")} if row.get("short_name") else None,
                 "parent_org_id": parent.id if parent else None,
                 "government_level_code": row.get("gov_level"),
-                "slug": text.slugify(row.get("name_en")),
+                "slug": text.slug_of(row.get("name_en"), public_id),
             },
             {"name": refs.get("name.en")},
         )
@@ -618,7 +618,7 @@ class CollectionImporter:
         columns: dict[str, Any] = {
             "name": self.lang_map(values),
             "short_name": {"en": short},
-            "slug": text.slugify(short),
+            "slug": text.slug_of(short, public_id),
         }
         if kind == "party":
             columns |= {
@@ -659,7 +659,11 @@ class CollectionImporter:
             entity_id,
             public_id,
             "in",
-            {"name": {"en": label}, "short_name": {"en": label}, "slug": text.slugify(label)},
+            {
+                "name": {"en": label},
+                "short_name": {"en": label},
+                "slug": text.slug_of(label, public_id),
+            },
             {"short_name": refs.get("short_name.en"), "name": refs.get("short_name.en")},
         )
         self.found.add(
@@ -788,7 +792,7 @@ class CollectionImporter:
             {
                 "place_type_code": PLACE_ASSEMBLY if seat_type == "ac" else PLACE_LOK_SABHA,
                 "name": self.lang_map(values),
-                "slug": text.slugify(row.get("name_en")),
+                "slug": text.slug_of(row.get("name_en"), public_id),
                 "eci_number": number,
                 "seat_type_code": seat_type,
                 "delimitation_year": year,
@@ -859,7 +863,7 @@ class CollectionImporter:
             {
                 "place_type_code": PLACE_LOCAL_BODY,
                 "name": self.lang_map(values),
-                "slug": text.slugify(row.get("name_en")),
+                "slug": text.slug_of(row.get("name_en"), public_id),
                 "lgd_code": lgd,
                 "local_body_type_code": type_code,
                 "district_ids": [district.id] if district else None,

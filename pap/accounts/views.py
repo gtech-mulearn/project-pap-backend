@@ -29,7 +29,7 @@ from pap.accounts.authentication import StaffJWTAuthentication
 from pap.accounts.constants import REFRESH_COOKIE, REFRESH_COOKIE_PATH
 from pap.accounts.permissions import StaffOnly
 from pap.accounts.principal import StaffPrincipal
-from pap.accounts.throttles import AccountRateThrottle, SignInRateThrottle
+from pap.accounts.throttles import AccountRateThrottle, RefreshRateThrottle, SignInRateThrottle
 from pap.shared.constants import STAFF_ROLES
 from pap.util.constants import NO_STORE
 from pap.util.response import ApiError
@@ -141,7 +141,7 @@ class LoginMfaView(_PublicAuthView):
 
 
 class RefreshView(_PublicAuthView):
-    throttle_classes = [SignInRateThrottle]
+    throttle_classes = [RefreshRateThrottle]
 
     def post(self, request: Request) -> Response:
         self.check_origin(request)

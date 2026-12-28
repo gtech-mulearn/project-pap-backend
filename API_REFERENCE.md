@@ -28,6 +28,32 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 28 December 2026: unknown filters refused, topic words in search, faster works list
+
+No database change.
+
+- **Breaking: a filter an address does not know answers `400`** (issue #80). Before, a misspelled filter was ignored and the full list came back: `people?levle=mla` gave all 836 people. Now the message names it, and `error.details` has `fields` (the unknown ones) and `allowed`. Every public `GET` except the readers' addresses does this. `lang`, `limit` and `offset` are accepted everywhere. Remove extra names such as `utm_source` or a cache-busting number before calling the API.
+- **Breaking: unknown values answer `400`** instead of an empty list: `type` on `GET /places`, and `level` on `GET /people` and `GET /places/{id}/representatives`.
+- **Changed: `?on=` answers `501 not_implemented` on every address** that checks filters. Before, a few ignored it and answered with today's values.
+- **Fixed: a zero character (`%00`) in an address answers `400`**, not `500` (issue #79).
+- **New: topic words in `GET /api/v1/search`** (issue #85). A common topic word finds the same promises and works in English, Malayalam or Malayalam typed with English letters: `water`, `കുടിവെള്ളം` and `kudivellam`.
+- **Changed: `meta.total` in search is the real number of matches** and no longer follows `limit`. New `meta.counts` gives the matches of each type.
+- **Changed: the search page is shared between the types.** Before, one type could fill it, so later types never appeared. Each type with matches now gets an equal part first. Ask with `type` to read more of one type.
+- **Faster: `GET /api/v1/works` without `status`** works out only the page asked for (issue #82). The answer has not changed.
+- **Loader: an English cell with no English letters is refused** and reported (issue #81). A new record whose name has no English letters gets its own ID as `slug`, never `item`. The records already named that way change when their names are corrected.
+
+### 28 December 2026: faster place lists, change log filters, PIN search without the map
+
+No database change.
+
+- **Faster: `GET /api/v1/places`** reads the heads and counts of a whole page together, so the number of database queries no longer grows with `limit` (issue #73). The answer has not changed.
+- **New: filters on `GET /api/v1/changes`** (issue #87): `id` (one record), `type` (one kind), `corrections=true` (only values that replaced an earlier one) and `order=newest`. Without them the log is as before. **Breaking only for a client that already sent one of these names,** which was ignored until now: a wrong value answers `400`, and an unknown `id` answers `404`.
+- **Changed: PIN code search has its own switch** (issue #89). `GET /api/v1/map/pins/{pin}` no longer needs the map to be on, and never answers `map_off`. It answers `404 pin_search_off` until an admin turns on `pin_search`. The answer has a new `message` (`en`, `ml`) for a PIN code with no ward, otherwise `null`, and lists only wards of `state`.
+- **New: `pin_search` in `GET /api/v1/map/config` when the map is off**, so the website can show the PIN box without a map.
+- **New: `pin_coverage` in `GET /staff/v1/settings/map`**: how many PIN codes are loaded, and how many wards have one.
+- **Changed: sign-in limits count each visitor** (issue #76). A server that calls the API for its visitors, such as the staff console, sends `X-Pap-Client-Address` and `X-Pap-Proxy-Key`, as the reader pages do. **The console must send them (project-pap#108); until then all its users still share one sign-in limit.** Renewing a session no longer counts as a sign-in try: it has its own limit of 120 a minute.
+- **Server only:** the dev server cleans readers' old codes, sessions and unused accounts every day (issue #78), also while the reader pages are switched off.
+
 ### 28 December 2026, contests without a recorded winner
 
 - **Fixed: "did not win" was shown when no result is recorded (issue #74).** `declared_winner` is now `null` for the candidates of a contest where no result is recorded. This applies to the candidates of a contest, on every address that returns them, and to `elections[]` in `GET /api/v1/people/{id}`. Before, every candidate of such a contest had `{"value": false}` (`false` on the person page). Read `null` as "result not recorded", not as "lost". Clients that read `declared_winner.value` must allow for `null`. Contests with a recorded winner have not changed.
@@ -398,6 +424,20 @@ Lists use the official order (seat number, ward number) or alphabetical order. N
 ### History: `?on=YYYY-MM-DD`
 "As it was on that date" is **not built yet**. An endpoint that cannot answer it returns `501 not_implemented` when you send `on`. Values are always as of today.
 
+### Unknown filters
+An address answers `400 bad_request` to a filter it does not know, so a spelling mistake never looks like a full list. The filters of each address are in its table; `lang`, `limit` and `offset` are accepted everywhere.
+
+```json
+{
+  "code": "bad_request",
+  "message": "Unknown filter: levle. This address takes: election_type, lang, level, limit, offset, party, place, tenure, year.",
+  "details": {
+    "fields": ["levle"],
+    "allowed": ["election_type", "lang", "level", "limit", "offset", "party", "place", "tenure", "year"]
+  }
+}
+```
+
 ### People filters: `?place=&year=&tenure=&election_type=`
 The endpoints that list people (the directory, representatives, a party's holders, elections and contests) share these filters. Each endpoint says which of them it takes.
 
@@ -454,7 +494,8 @@ A person who was merged into another keeps working: their old ID answers with th
 | Reader codes (`/api/v1/reader/codes`, `/codes/confirm`) | 60 an hour per connection; to one email or phone: one a minute, 5 an hour, 10 a day | `429 too_many_requests` |
 | Reader codes, over everyone | 250 emails and 200 text messages in 24 hours (server settings) | `503 daily_limit` |
 | Other reader calls | 300 an hour per connection; 10 messages an hour per reader | `429 too_many_requests` |
-| Sign-in (`/auth/login`, `/auth/login/mfa`) | 10 a minute per connection, 20 an hour per account name | `429 too_many_requests` |
+| Sign-in (`/auth/login`, `/auth/login/mfa`) | 10 a minute per visitor, 20 an hour per account name | `429 too_many_requests` |
+| Renewing a session (`/auth/refresh`) | 120 a minute per visitor | `429 too_many_requests` |
 | Staff writes (`POST`, `PUT`, `PATCH`, `DELETE` on `/staff/v1/`) | 600 an hour per connection | `429 too_many_requests` |
 | Data sheet uploads | 60 an hour per connection | `429 too_many_requests` |
 
@@ -4832,7 +4873,7 @@ A promise with evidence (test data):
 Request (test data):
 
 ```http
-GET /api/v1/promises/pap-promise:test/m1/1?on=2026-01-01
+GET /api/v1/promises/pap-promise:test/m1/1
 ```
 
 Response `200`:
@@ -4900,7 +4941,7 @@ Cache-Control: public, max-age=60, stale-while-revalidate=300
   "error": null,
   "has_error": false,
   "links": {
-    "self": "/api/v1/promises/pap-promise:test/m1/1?on=2026-01-01"
+    "self": "/api/v1/promises/pap-promise:test/m1/1"
   },
   "meta": {
     "lang": "en"
@@ -5606,13 +5647,15 @@ Cache-Control: public, max-age=60, stale-while-revalidate=300
 ## 22. Search
 
 ### `GET /api/v1/search?q=`
-Finds places, people, promises, works, parties, elections and sources by name. A record matches when its English or Malayalam name contains the text, or is spelled similarly (so small spelling differences such as "Kalamasery" still match). People's names also match the way readers type them: initials and spacing are ignored and common English and Manglish spelling variants are folded, so "V. D. Satheesan", "vd satheesan" and "V D Sadishan" find the same person. Results come grouped by type (places, then people, promises, works, parties, elections, sources), closest match first. Full-text search inside documents is not built yet. **Not paged:** use `limit` only.
+Finds places, people, promises, works, parties, elections and sources by name. A record matches when its English or Malayalam name contains the text, or is spelled similarly (so small spelling differences such as "Kalamasery" still match). People's names also match the way readers type them: initials and spacing are ignored and common English and Manglish spelling variants are folded, so "V. D. Satheesan", "vd satheesan" and "V D Sadishan" find the same person. Results come grouped by type (places, then people, promises, works, parties, elections, sources), closest match first. A common topic word (water, hospital, school, road, pension and about 20 more) finds the same promises and works in English, Malayalam or Malayalam typed with English letters, such as `kudivellam` or `aashupathri`. Full-text search inside documents is not built yet. **Not paged:** use `limit` only.
 
 | Param | Meaning |
 |---|---|
 | `q` | Required. At least 2 characters. |
 | `type` | Only one [search type](#7-code-lists). |
 | `limit` | 1 to 100, default 50. |
+
+`meta.total` is the number of matches, whatever the `limit`. `meta.counts` gives the matches of each type searched, such as `{"place": 3, "person": 0, "promise": 14, ...}`. When they do not all fit, each type with matches gets an equal part of the page first, and room a type does not need goes to the others. To read more of one type, ask again with `type`.
 
 Each result has `type`, `subtype` (for example the place type), `id`, `name`, `slug`, `photo` (people), `roles` (people's current roles) and `score`. `score` only says how close the name is to `q`: it is not a ranking of the record. Equal scores put names that hold `q` as a whole word first, then people by the office they hold now (Chief Minister to ward member), then the English name; never by party. A promise's text matches from the start of a word. Malayalam chillu letters match in either spelling.
 
@@ -5669,9 +5712,18 @@ etag: "bd9a5fedfbc37e832c53f13387f964a7"
     "self": "/api/v1/search?q=kalam&limit=5"
   },
   "meta": {
+    "counts": {
+      "election": 0,
+      "party": 0,
+      "person": 0,
+      "place": 2,
+      "promise": 0,
+      "source": 0,
+      "work": 0
+    },
     "lang": "en",
     "limit": 5,
-    "total": 5
+    "total": 2
   },
   "schema_version": "1.0.0",
   "status": 200
@@ -5686,10 +5738,14 @@ Every published value recorded on or after a date, **oldest first**. Use it to b
 | Param | Meaning |
 |---|---|
 | `since` | A date (`2026-12-01`) or timestamp; read as midnight UTC of that day, that day included. |
-| `after` | A `claim_id` from this log: only the changes recorded after it. `links.next` sets it for you. |
+| `id` | One record, by its public ID: only its own changes. For a person, the changes of every ID merged into them are included, whichever of those IDs you send. Records that belong to it, such as a person's office terms, have their own IDs. Unknown, or nothing public: `404`. |
+| `type` | One kind of record, as in `type` of each item: `person`, `work`, `ward`, `office_term` and so on. A kind with no changes yet answers `200` with an empty list. Unknown: `400`. |
+| `corrections` | `true`: only changes that replaced an earlier value. Default `false`. |
+| `order` | `oldest` (default) or `newest` first. Mirrors should keep the default. |
+| `after` | A `claim_id` from this log: only the changes that follow it in the chosen order. `links.next` sets it for you and keeps the filters. |
 | `limit` | 1 to 100, default 50. |
 
-`meta.total` counts every change since the date, on all pages. Follow `links.next` until it is missing to read them all, each once. **To keep a mirror up to date,** ask again with `since` set to the day before your last read and skip the `claim_id`s you have: a long data load is dated when it starts, so its changes can appear behind newer ones.
+`meta.total` counts every change that matches the filters, on all pages. Follow `links.next` until it is missing to read them all, each once. **To keep a mirror up to date,** ask again with `since` set to the day before your last read and skip the `claim_id`s you have: a long data load is dated when it starts, so its changes can appear behind newer ones.
 
 Each item: the record `id` and `type`, the `field`, `old_value` and `new_value`, the `claim_id`, the correction `reason` (or `null`), `valid_from`, `changed_at`, and the `source`. A corrected value shows its old value only if the old value was public too.
 
@@ -11596,6 +11652,7 @@ What the map shows now. Read it first, and again every few minutes while the map
 }
 ```
 
+- When the map is off the answer is only `{"enabled": false, "state": "kl", "pin_search": false}`. `pin_search` may be true there: show the PIN box without a map.
 - `background` is `null` for a plain map. `type` is `raster` (tile images) or `pmtiles` (one file). Show `credit` as a link to `credit_url`.
 - `start` is `null` when no starting place is set or it has lost its shape: open on `bounds` (west, south, east, north).
 - `map_version` changes when shapes are published, taken back or hidden, and when a setting changes. When it changes, load every shape again, so old and new shapes never mix.
@@ -11728,10 +11785,11 @@ Errors: `400 bad_request` (a wrong level, or an area too big for the level), `40
 
 ### `GET /api/v1/map/pins/{pin}`
 
-Every ward recorded for a PIN code. Several wards can share one PIN: show them all and let the reader choose. An unknown PIN answers an empty list. Errors: `400` (not 6 digits, or starts with 0), `404 pin_search_off`, `404 map_off`.
+Every ward recorded for a PIN code. Several wards can share one PIN: show them all and let the reader choose. An unknown PIN answers an empty list and a `message` in English and Malayalam to show; otherwise `message` is `null`. It has its own switch and works while the map is off: do not link to the map then, even when `has_shape` is true. `?state=` as for the other map addresses. Errors: `400` (not 6 digits, or starts with 0), `404 pin_search_off`.
 
 ```json
 {
+  "message": null,
   "pin": "682011",
   "wards": [
     {
@@ -11896,6 +11954,8 @@ Every staff role may read the settings; only an admin may change them. `?state=`
 ```
 
 `places_with_hidden_shapes` counts places whose shapes are all withdrawn or cite a link-only source.
+
+`pin_coverage` is what PIN search would find now, such as `{"pin_codes": 2, "wards_with_a_pin": 1, "wards": 2}`: PIN codes loaded, wards that have at least one, and all wards of the state. Look at it before turning `pin_search` on.
 
 ### `POST /staff/v1/map-uploads`
 
