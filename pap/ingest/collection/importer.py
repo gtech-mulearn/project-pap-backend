@@ -1476,11 +1476,16 @@ class CollectionImporter:
         candidacy's result as won, cited to that list (the winner is never typed or
         worked out from votes)."""
         election = term.extra.get("election") if term else None
+        # A House term names the general election that formed it. A by-election winner stood in
+        # the seat's by-election instead, so that is the only kind of contest to look in.
+        by_election = START_KINDS.get(row.get("start_kind") or "") == "by_election"
+        if by_election:
+            election = None
         self.ledger.cursor.execute(
             "SELECT cd.id, e.count_on FROM candidacy cd JOIN contest c ON c.id = cd.contest_id "
             "JOIN election_current e ON e.entity_id = c.election_id "
             "WHERE c.seat_id = %s AND cd.person_id = %s AND (%s::uuid IS NULL OR c.election_id = "
-            "%s::uuid) "
+            "%s::uuid) AND (NOT %s OR e.election_type_code = ANY(%s)) "
             "AND (e.count_on IS NULL OR e.count_on <= %s) ORDER BY e.count_on DESC NULLS LAST "
             "LIMIT 1",
             (
@@ -1488,6 +1493,8 @@ class CollectionImporter:
                 person_id,
                 election.id if election else None,
                 election.id if election else None,
+                by_election,
+                ["ac_bye", "pc_bye"],
                 row.get("start_on"),
             ),
         )
