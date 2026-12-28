@@ -142,6 +142,90 @@ def test_a_by_election_winner_in_the_same_house_term_is_loaded(tmp_path: Path) -
     assert "adds nothing" in _load(factory.write(tmp_path / "d.xlsx", data))
 
 
+def _by_election_data() -> factory.Rows:
+    """The seat's member dies; the runner-up of the general election wins the by-election,
+    and both terms name the House that the general election formed."""
+    data = factory.rows()
+    data["Representatives"][0].update(end_on=date(2032, 1, 2), end_kind="Died")
+    data["Elections"].append(
+        {
+            **data["Elections"][0],
+            "row_ref": "ELEC-0002",
+            "election": "Test Assembly by-election 2032 (AC 77)",
+            "election_type": "Assembly by-election",
+            "poll_on": date(2032, 5, 31),
+            "count_on": date(2032, 6, 3),
+        }
+    )
+    data["Seat results"].append(
+        {
+            **data["Seat results"][0],
+            "row_ref": "RES-0002",
+            "election": "Test Assembly by-election 2032 (AC 77)",
+        }
+    )
+    data["Candidates"].append(
+        {
+            **data["Candidates"][1],
+            "row_ref": "CAND-0003",
+            "contest_ref": "RES-0002",
+            "ballot_name_en": "Test Winner Three",
+            "name_local": "ടെസ്റ്റ് മൂന്ന്",
+        }
+    )
+    data["Representatives"].append(
+        {
+            **data["Representatives"][0],
+            "row_ref": "REP-0003",
+            "name_en": "Test Winner Three",
+            "name_local": "ടെസ്റ്റ് മൂന്ന്",
+            "party": "Independent",
+            "start_on": date(2032, 6, 15),
+            "start_kind": "By-election",
+            "end_on": None,
+            "end_kind": None,
+        }
+    )
+    return data
+
+
+WINNERS = (
+    "SELECT ec.election_type_code, pc.name->>'en' FROM claim c "
+    "JOIN candidacy cd ON cd.id = c.entity_id JOIN contest ct ON ct.id = cd.contest_id "
+    "JOIN election_current ec ON ec.entity_id = ct.election_id "
+    "JOIN person_current pc ON pc.entity_id = cd.person_id "
+    "WHERE c.field_key = 'result' AND c.value #>> '{}' = 'won' ORDER BY ec.count_on"
+)
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_by_election_winner_is_marked_won_in_the_by_election(tmp_path: Path) -> None:
+    # The House term names the general election; the winner stood in the by-election.
+    data = _by_election_data()
+    _load(factory.write(tmp_path / "c.xlsx", data))
+    assert _rows(WINNERS) == [
+        ("ac_general", "Test Candidate One"),
+        ("ac_bye", "Test Winner Three"),
+    ]
+    assert "adds nothing" in _load(factory.write(tmp_path / "d.xlsx", data))
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_by_election_without_its_results_marks_no_general_election_winner(
+    tmp_path: Path,
+) -> None:
+    # The new member also stood in the general election, and the by-election is not on record.
+    data = _by_election_data()
+    for tab in ("Elections", "Seat results", "Candidates"):
+        data[tab].pop()
+    data["Representatives"][-1].update(name_en="Test Candidate Two", name_local="ടെസ്റ്റ് രണ്ട്")
+    output = _load(factory.write(tmp_path / "c.xlsx", data))
+    assert _rows(WINNERS) == [("ac_general", "Test Candidate One")]
+    assert "the result is not marked won" in output
+
+
 def _affidavit_data(name: str, age: int) -> factory.Rows:
     data = factory.rows()
     data["Candidates"][1]["age"] = 70
