@@ -22,7 +22,7 @@ from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
 from pap.api.common.pagination import read_paging
 from pap.api.places.helpers import descendant_ids, get_place
 from pap.api.works import serializers as s
-from pap.api.works.helpers import WorkRow, money_totals, work_rows, works_in
+from pap.api.works.helpers import WorkRow, list_totals, money_totals, work_rows, works_in
 from pap.db.models import FundSchemeCurrent, WorkCurrent
 from pap.reader.switches import ratings_shown
 from pap.util.constants import CACHE_CONTROL_SHORT
@@ -58,6 +58,7 @@ def work_queryset(params: Any, scope: set[UUID] | None) -> QuerySet[WorkCurrent]
 
 
 class WorkListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
+    query_names = frozenset({"place", "local_body", "status", "fund", "fy", "category"})
     serializer_class = s.WorkSerializer
     totals: dict[str, Any]
 
@@ -65,15 +66,22 @@ class WorkListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
         super().initial(request, *args, **kwargs)
         read_paging(request)  # a wrong limit or offset is answered before anything else
 
-    def get_queryset(self) -> list[WorkRow]:
+    def get_queryset(self) -> QuerySet[WorkCurrent] | list[WorkRow]:
         params = self.request.query_params
         scope = work_scope(params)
-        rows = work_rows(list(work_queryset(params, scope)))
-        if params.get("status"):
-            rows = [r for r in rows if r.status == params["status"]]
+        works = work_queryset(params, scope)
+        if not params.get("status"):
+            self.totals = list_totals(works, scope)
+            return works  # paginate_queryset works out the rows of one page only
+        # A status is worked out from the events, so this filter has to read every work.
+        rows = [r for r in work_rows(list(works)) if r.status == params["status"]]
         money = money_totals(rows, scope)
         self.totals = {key: money[key] for key in ("sanctioned_paise", "works_left_out")}
         return rows
+
+    def paginate_queryset(self, queryset: Any) -> list[WorkRow]:
+        page: list[Any] = super().paginate_queryset(queryset) or []
+        return page if isinstance(queryset, list) else work_rows(page)
 
     def get_paginated_response(self, data: Any) -> Response:
         response: Response = super().get_paginated_response(data)
