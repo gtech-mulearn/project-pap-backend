@@ -47,6 +47,8 @@ def _off(code: str, message: str) -> ApiError:
 
 
 class _MapView(NoHistoryMixin, ApiViewMixin, APIView):
+    query_names = frozenset({"state"})
+
     def chosen(self, request: Request) -> tuple[str, dict[str, Any]]:
         state = request.query_params.get("state", DEFAULT_STATE)
         if not _STATE.fullmatch(state):
@@ -104,6 +106,7 @@ class MapConfigView(_MapView):
 
 
 class MapShapesView(_MapView):
+    query_names = frozenset({"state", "level", "within", "v"})
     current = False
 
     def get(self, request: Request) -> Response:

@@ -20,9 +20,9 @@ from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
 from rest_framework import generics
 
-from pap.api.common.constants import STRIP_LEVELS
+from pap.api.common.constants import LEVEL_ORDER, STRIP_LEVELS
 from pap.api.common.facts import live
-from pap.api.common.filters import parse_filters
+from pap.api.common.filters import PEOPLE_FILTERS, parse_filters
 from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
 from pap.api.people.holdings import current_holding_rows, holding_rows, holdings, no_party
 from pap.api.people.serializers import RepresentativeSerializer
@@ -31,11 +31,22 @@ from pap.api.places.browse import child_ids
 from pap.api.places.helpers import descendant_ids, get_place, place_rows
 from pap.api.places.representatives import representatives_of
 from pap.db.models import LegislatureTerm, PlaceCurrent
-from pap.shared.constants import PLACE_LOCAL_BODY, ROLE_MLA, ROLE_MP, WARD_ROLES
+from pap.shared.constants import (
+    PLACE_DISTRICT,
+    PLACE_LOCAL_BODY,
+    PLACE_STATE,
+    PLACE_TYPES,
+    ROLE_MLA,
+    ROLE_MP,
+    WARD_ROLES,
+)
 from pap.util.response import bad_request
+
+LISTED_TYPES = (PLACE_STATE, *PLACE_TYPES, PLACE_DISTRICT)
 
 
 class PlaceListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
+    query_names = frozenset({"type", "parent", "within", "slug", "q"})
     serializer_class = s.PlaceListSerializer
     page_rows: list[PlaceCurrent]
 
@@ -51,6 +62,8 @@ class PlaceListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
         params = self.request.query_params
         rows = place_rows()
         if params.get("type"):
+            if params["type"] not in LISTED_TYPES:
+                raise bad_request(f"type must be one of: {', '.join(LISTED_TYPES)}")
             rows = rows.filter(place_type_code=params["type"])
         if params.get("slug"):
             rows = rows.filter(slug=params["slug"])
@@ -78,6 +91,7 @@ class PlaceDetailView(NoHistoryMixin, ApiViewMixin, generics.RetrieveAPIView):
 
 
 class PlaceRepresentativesView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
+    query_names = PEOPLE_FILTERS | {"level"}
     serializer_class = RepresentativeSerializer
 
     pagination_class = None
@@ -86,6 +100,8 @@ class PlaceRepresentativesView(NoHistoryMixin, ApiViewMixin, generics.ListAPIVie
         place = get_place(self.kwargs["public_id"])
         level = self.request.query_params.get("level")
         levels = None if level == "all" else (tuple(level.split(",")) if level else STRIP_LEVELS)
+        if levels and not set(levels) <= set(LEVEL_ORDER):
+            raise bad_request(f"level must be `all`, or any of: {', '.join(LEVEL_ORDER)}")
         return representatives_of(place, levels, parse_filters(self.request.query_params))
 
 

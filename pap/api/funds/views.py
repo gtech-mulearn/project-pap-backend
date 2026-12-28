@@ -19,6 +19,7 @@ from pap.util.response import bad_request
 
 
 class FundsView(NoHistoryMixin, ApiViewMixin, generics.RetrieveAPIView):
+    query_names = frozenset({"place", "fy"})
     serializer_class = s.FundsSerializer
 
     def get_object(self) -> s.FundsPage:
@@ -41,6 +42,7 @@ class FundsView(NoHistoryMixin, ApiViewMixin, generics.RetrieveAPIView):
 
 
 class LoansView(ApiViewMixin, generics.RetrieveAPIView):
+    query_names = frozenset({"place"})
     serializer_class = s.LoansSerializer
 
     def get_object(self) -> dict[str, Any]:

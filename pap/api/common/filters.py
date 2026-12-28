@@ -36,6 +36,9 @@ from pap.api.common.facts import live
 from pap.db.models import ElectionCurrent, LegislatureTerm, OfficeTermCurrent
 from pap.util.response import bad_request
 
+# The names parse_filters() reads, for a view's `query_names`.
+PEOPLE_FILTERS = frozenset({"place", "year", "tenure", "election_type"})
+
 
 @dataclass(frozen=True)
 class PeopleFilters:

@@ -184,10 +184,9 @@ def test_errors(client: Client, seed: Seed) -> None:
     assert client.get("/api/v1/promises/pap-promise:nope").status_code == 404
     assert client.get("/api/v1/promises", {"on": "2026-01-01"}).status_code == 501
     assert client.post("/api/v1/promises").status_code == 405
-    # The old detail view never looked at ?on=.
     promise = seed.promise(seed.manifesto(), 1)
     response = client.get(f"/api/v1/promises/{promise.public_id}", {"on": "2026-01-01"})
-    assert response.status_code == 200
+    assert response.status_code == 501
 
 
 def test_promises_of_a_hidden_manifesto_are_hidden_too(client: Client, seed: Seed) -> None:

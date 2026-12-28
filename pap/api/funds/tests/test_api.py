@@ -134,6 +134,5 @@ def test_errors(client: Client, seed: Seed) -> None:
     assert client.get("/api/v1/funds", {"place": ac, "lang": "fr"}).status_code == 400
     assert client.get("/api/v1/loans").status_code == 400
     assert client.get("/api/v1/loans", {"place": "ocd-division/nope"}).status_code == 404
-    # The old loans view never looked at ?on=.
-    assert client.get("/api/v1/loans", {"place": ac, "on": "2026-01-01"}).status_code == 200
+    assert client.get("/api/v1/loans", {"place": ac, "on": "2026-01-01"}).status_code == 501
     assert client.post("/api/v1/loans").status_code == 405

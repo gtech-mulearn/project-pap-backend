@@ -12,19 +12,24 @@ from typing import Any
 from django.db.models import QuerySet
 from rest_framework import generics
 
-from pap.api.common.filters import parse_filters
+from pap.api.common.constants import STRIP_LEVELS
+from pap.api.common.filters import PEOPLE_FILTERS, parse_filters
 from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
 from pap.api.people import helpers
 from pap.api.people.holdings import holdings
 from pap.api.people.serializers import DirectoryHoldingSerializer, PersonDetailSerializer
 from pap.db.models import OfficeTermCurrent, PersonCurrent
+from pap.util.response import bad_request
 
 
 class PersonListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
+    query_names = PEOPLE_FILTERS | {"level", "party"}
     serializer_class = DirectoryHoldingSerializer
 
     def get_queryset(self) -> QuerySet[OfficeTermCurrent]:
         params = self.request.query_params
+        if params.get("level") and params["level"] not in STRIP_LEVELS:
+            raise bad_request(f"level must be one of: {', '.join(STRIP_LEVELS)}")
         return helpers.directory_rows(
             params.get("level"), params.get("party"), None, parse_filters(params)
         )

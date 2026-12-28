@@ -22,6 +22,7 @@ from pap.util.response import ok
 
 
 class ChangeListView(ApiViewMixin, generics.ListAPIView):
+    query_names = frozenset({"since", "after", "id", "type", "corrections", "order"})
     serializer_class = ChangeSerializer
     pagination_class = None
 

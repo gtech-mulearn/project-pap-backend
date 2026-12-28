@@ -15,7 +15,7 @@ from typing import Any
 from django.db.models import QuerySet
 from rest_framework import generics
 
-from pap.api.common.filters import filter_elections, parse_filters
+from pap.api.common.filters import PEOPLE_FILTERS, filter_elections, parse_filters
 from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
 from pap.api.elections import serializers as s
 from pap.api.elections.helpers import contest_list, contest_results, contest_rows
@@ -24,6 +24,7 @@ from pap.util.response import not_found
 
 
 class ElectionListView(ApiViewMixin, generics.ListAPIView):
+    query_names = PEOPLE_FILTERS
     serializer_class = s.ElectionSerializer
     pagination_class = None
 
@@ -45,6 +46,7 @@ class ElectionDetailView(ApiViewMixin, generics.RetrieveAPIView):
 
 
 class ContestListView(ApiViewMixin, generics.ListAPIView):
+    query_names = PEOPLE_FILTERS | {"election"}
     serializer_class = s.ContestSerializer
     pagination_class = None
 
