@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
 from django.test import Client
 
+from pap.api.search import words
+from pap.api.search.helpers import _shares
 from pap.api.works.tests.seed import Seed
 from pap.db.models import PromiseCurrent
 from pap.util import names
@@ -122,3 +125,84 @@ def test_promise_text_matches_from_the_start_of_a_word(client: Client, seed: See
 def test_typed_symbols_are_plain_text(client: Client, seed: Seed) -> None:
     for q in ("((", ".*", "a|b", "[x", "50%", "\\\\"):
         assert call(client, q=q).status_code == 200, q
+
+
+# ---------------------------------------------------------------- topic words and counts
+
+
+def _promise(seed: Seed, number: int, text: dict[str, str]) -> str:
+    item = seed.promise(seed.manifesto(), number)
+    PromiseCurrent.objects.filter(entity_id=item.id).update(promise_text=text)
+    return item.public_id
+
+
+@pytest.mark.parametrize(
+    ("spellings", "english", "malayalam"),
+    [
+        (
+            ("water", "Drinking water", "കുടിവെള്ളം", "വെള്ളം", "kudivellam", "kudi vellam"),
+            "A water connection for every home",
+            "എല്ലാ വീട്ടിലും കുടിവെള്ളമെത്തിക്കും",
+        ),
+        (
+            ("hospital", "ആശുപത്രി", "aashupathri", "ashupatri", "aasupathri"),
+            "New beds in the taluk hospital",
+            "താലൂക്ക് ആശുപത്രികളിൽ പുതിയ കിടക്കകൾ",
+        ),
+    ],
+)
+def test_a_topic_word_finds_the_same_in_every_spelling(
+    client: Client, seed: Seed, spellings: tuple[str, ...], english: str, malayalam: str
+) -> None:
+    expected = [_promise(seed, 1, {"en": english}), _promise(seed, 2, {"ml": malayalam})]
+    _promise(seed, 3, {"en": "Hospitality training", "ml": "ശാസ്ത്രീയ പഠനം"})
+    expected.append(seed.work("topic", title=english).public_id)
+    answers = [[r["id"] for r in found(client, q=q)] for q in spellings]
+    assert set(answers[0]) == set(expected)
+    assert all(answer == answers[0] for answer in answers)
+
+
+def test_a_topic_word_is_not_found_inside_another_word(client: Client, seed: Seed) -> None:
+    _promise(seed, 1, {"ml": "ശാസ്ത്രീയ പഠനം"})  # "scientific" holds the letters of "woman"
+    _promise(seed, 2, {"ml": "കോർപ്പറേഷൻ രൂപീകരിക്കും"})  # "corporation", of "ration"
+    assert found(client, q="സ്ത്രീ", type="promise") == []
+    assert found(client, q="ration", type="promise") == []
+
+
+def test_every_stem_finds_its_own_topic_words() -> None:
+    for topic in words.TOPICS:
+        for word in (topic.en, topic.ml):
+            assert words.topic_of(word) is topic
+            assert re.search(topic.pattern, names.fold_malayalam(word)), word
+    assert words.topic_of("Harbour") is None and words.topic_of("((") is None
+
+
+def test_the_total_does_not_change_with_the_limit(client: Client, seed: Seed) -> None:
+    for number in range(5):
+        seed.work(f"road-{number}", title=f"Temple road {number}")
+    for limit in (1, 3, 100):
+        body = call(client, q="road", type="work", limit=limit).json()
+        assert body["meta"]["total"] == 6 and body["meta"]["counts"] == {"work": 6}
+        assert len(body["data"]) == min(limit, 6)
+
+
+def test_one_kind_does_not_hide_another(client: Client, seed: Seed) -> None:
+    promise = _promise(seed, 1, {"en": "Repair every road"})
+    for number in range(5):
+        seed.work(f"road-{number}", title=f"Temple road {number}")
+    body = call(client, q="road", limit=4).json()
+    assert body["meta"]["counts"]["promise"] == 1 and body["meta"]["counts"]["work"] == 6
+    assert body["meta"]["total"] == sum(body["meta"]["counts"].values())
+    assert [r["type"] for r in body["data"]] == ["promise", "work", "work", "work"]
+    assert body["data"][0]["id"] == promise
+
+
+def test_the_page_is_shared_between_the_kinds() -> None:
+    assert _shares({"place": 90, "work": 90}, 50) == {"place": 25, "work": 25}
+    assert _shares({"place": 2, "person": 0, "work": 90}, 50) == {
+        "place": 2,
+        "person": 0,
+        "work": 48,
+    }
+    assert _shares({"place": 9, "person": 9, "work": 9}, 2) == {"place": 1, "person": 1, "work": 0}
+    assert _shares({"place": 0}, 50) == {"place": 0}

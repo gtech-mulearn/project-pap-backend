@@ -19,6 +19,7 @@ from pap.util.response import ok
 
 
 class SearchView(ApiViewMixin, generics.ListAPIView):
+    query_names = frozenset({"q", "type"})
     serializer_class = SearchResultSerializer
     pagination_class = None
 
@@ -27,5 +28,6 @@ class SearchView(ApiViewMixin, generics.ListAPIView):
         found = helpers.search(
             request.query_params.get("q", ""), request.query_params.get("type"), limit
         )
-        data = self.get_serializer(found, many=True).data
-        return ok(data, meta={"limit": limit})
+        data = self.get_serializer(found.results, many=True).data
+        total = sum(found.counts.values())
+        return ok(data, meta={"limit": limit, "total": total, "counts": found.counts})
