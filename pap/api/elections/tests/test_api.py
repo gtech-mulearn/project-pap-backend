@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 import pytest
 from django.core.management import call_command
+from django.db import connection
 from django.test import Client
 
+from pap.ingest.ledger import Ledger
 from pap.ingest.tests import factories
+from pap.ingest.workbooks import SourceDef
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
 
@@ -37,15 +41,22 @@ def test_place_elections_and_contest_detail(client: Client, loaded: None) -> Non
     assert again == contests[0]
 
 
-def test_contest_without_a_recorded_winner(client: Client, tmp_path: Path) -> None:
-    sheets = factories.officials_rows()
-    result = sheets["elections"][0].index("Result")
-    for row in sheets["elections"][1:]:
-        if len(row) > result and row[result] == "Won":
-            row[result] = None
-    officials = factories.write(tmp_path / "officials.xlsx", sheets)
-    field = factories.write(tmp_path / "field.xlsx", factories.field_rows())
-    call_command("load_workbook", str(officials), str(field))
+def _take_back_the_result(candidacy_id: str) -> None:
+    """The recorded result cleared by a later claim. (The workbook loader refuses a contest
+    without a winner, so a file cannot make one.)"""
+    ledger = Ledger(connection.cursor(), connection.connection)
+    ledger.act_as("importer")
+    source = ledger.source(
+        SourceDef("order", "Test order", "Test office", "https://example.test/o.pdf", "other"), "kl"
+    )
+    candidacy = ledger.entity(candidacy_id, "candidacy", "kl")
+    ledger.claim(candidacy, "kl", "result", None, date.today(), source, {})
+
+
+def test_contest_without_a_recorded_winner(client: Client, loaded: None) -> None:
+    winner = data(client, f"places/{AC77}/elections")[0]["candidates"][0]
+    assert winner["declared_winner"]["value"] is True
+    _take_back_the_result(winner["candidacy_id"])
     contest = data(client, f"places/{AC77}/elections")[0]
     assert contest["margin_votes"] is None
     assert contest["candidates"][0]["position"] == 1  # the votes are still shown
