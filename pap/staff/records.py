@@ -731,6 +731,7 @@ class ReportReplySendView(_StaffView):
     """POST reports/{ref}/replies/{id}/send: try a failed email again."""
 
     def post(self, request: Request, reference: str, pk: UUID) -> Response:
+        self.run(request, lambda e: feedback.check_scope(e, reference), write=True)
         return Response(_deliver(request, reference, pk))
 
 

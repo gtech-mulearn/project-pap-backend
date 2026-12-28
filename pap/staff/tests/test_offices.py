@@ -449,3 +449,16 @@ def test_reloading_the_sheet_keeps_a_term_edit(
     assert row is not None and row["start_on"] == date(2031, 5, 12)
     assert term(EARLIER_MLA) is None  # still withdrawn
     assert verify_chain(connection.cursor()) == []
+
+
+@override_settings(**ON)
+def test_a_term_restored_over_a_newer_one_is_refused(client: Client, loaded: None) -> None:
+    assert send(client, "delete", url(MLA), {"reason": REASON}).status_code == 200
+    reopened = edit(client, EARLIER_MLA, {"end_on": None, "end_kind_code": None})
+    assert reopened.status_code == 200, reopened.content
+    refused = send(client, "post", url(MLA, "/restore"), {"reason": REASON})
+    assert refused.status_code == 409, refused.content
+    assert refused.json()["error"]["code"] == "would_clash"
+    ended = edit(client, EARLIER_MLA, {"end_on": "2031-05-04", "end_kind_code": "term_ended"})
+    assert ended.status_code == 200, ended.content
+    assert send(client, "post", url(MLA, "/restore"), {"reason": REASON}).status_code == 200

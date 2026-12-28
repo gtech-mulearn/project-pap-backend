@@ -83,12 +83,15 @@ def _clashes(editor: Editor, first: list[UUID], second: list[UUID]) -> list[str]
     """What the two would hold twice as one person: a contest, or one post at one time."""
     problems = []
     editor.ledger.cursor.execute(
-        "SELECT DISTINCT e.public_id FROM candidacy a JOIN candidacy b "
+        "SELECT e.public_id, a.id, b.id FROM candidacy a JOIN candidacy b "
         "ON b.contest_id = a.contest_id JOIN entity e ON e.id = a.contest_id "
         "WHERE a.person_id = ANY(%s) AND b.person_id = ANY(%s) ORDER BY 1",
         (first, second),
     )
-    problems += [f"both stood in {row[0]}" for row in editor.ledger.cursor.fetchall()]
+    stood = [(pid, UUID(str(a)), UUID(str(b))) for pid, a, b in editor.ledger.cursor.fetchall()]
+    withdrawn = editor.withdrawn_among(sorted({x for _, a, b in stood for x in (a, b)}))
+    both = {pid for pid, a, b in stood if a not in withdrawn and b not in withdrawn}
+    problems += [f"both stood in {pid}" for pid in sorted(both)]
     editor.ledger.cursor.execute(
         "SELECT DISTINCT a.public_id, b.public_id FROM office_term ta "
         "JOIN office_term tb ON tb.post_id = ta.post_id "
@@ -304,6 +307,8 @@ def resolve(editor: Editor, item_id: str, body: Any) -> dict[str, Any]:
     if resolution not in RESOLUTIONS:
         raise bad(f"`resolution` is one of: {', '.join(RESOLUTIONS)}")
     people = [UUID(str(p)) for p in row[0]]
+    for person in people:  # every decision is about all of them, keeping them apart too
+        editor.allow_record(person)
     added = people[0]
     result: dict[str, Any] = {"id": item_id, "resolution": resolution}
     resolved_person = added

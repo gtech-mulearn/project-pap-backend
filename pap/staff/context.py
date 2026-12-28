@@ -23,6 +23,7 @@ to a promise, a person merge, a place inside a seat, a criminal case.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -255,25 +256,38 @@ def suggestions(editor: Editor, kind: r.Kind, public_id: str, created: bool) -> 
 
 
 def _seats_for(editor: Editor, election: Record) -> list[str]:
-    """Every live seat an election's contests are held in: its seat type, its state."""
+    """Every live seat an election's contests are held in: its seat type, its state, and the
+    delimitation in force that year (the latest one not after it; for wards, of each local
+    body), so an older or a later set of seats never joins the election."""
     row = editor.ledger.fetchone(
         "SELECT election_type_code FROM election WHERE id = %s", (election.entity_id,)
     )
     if row is None or row[0] not in r.ELECTION_KINDS:
         return []
     seat_type = r.ELECTION_KINDS[row[0]][1]
+    polled = re.search(r"/(\d{4})-\d{2}/", election.public_id)  # the poll month is in its ID
+    if polled is None:
+        return []
+    year = int(polled.group(1))
     if seat_type == "ward":
         sql = (
-            "SELECT p.public_id FROM place_current p WHERE p.place_type_code = 'ward' "
-            "AND p.state_code = %s ORDER BY p.public_id"
+            "SELECT p.public_id FROM place_current p JOIN ward w ON w.id = p.entity_id "
+            "WHERE w.state_code = %s AND w.delimitation_year = (SELECT max(o.delimitation_year) "
+            "FROM ward o JOIN place_current x ON x.entity_id = o.id "
+            "WHERE o.local_body_id = w.local_body_id AND o.delimitation_year <= %s) "
+            "ORDER BY p.public_id"
         )
-        args: tuple[Any, ...] = (election.state,)
+        args: tuple[Any, ...] = (election.state, year)
     else:
         sql = (
-            "SELECT p.public_id FROM place_current p WHERE p.seat_type_code = %s "
-            "AND p.state_code = %s ORDER BY p.eci_number, p.public_id"
+            "SELECT p.public_id FROM place_current p JOIN constituency s ON s.id = p.entity_id "
+            "WHERE s.seat_type_code = %s AND s.state_code = %s AND s.delimitation_year = "
+            "(SELECT max(o.delimitation_year) FROM constituency o "
+            "JOIN place_current x ON x.entity_id = o.id WHERE o.seat_type_code = s.seat_type_code "
+            "AND o.state_code = s.state_code AND o.delimitation_year <= %s) "
+            "ORDER BY p.eci_number, p.public_id"
         )
-        args = (seat_type, election.state)
+        args = (seat_type, election.state, year)
     editor.ledger.cursor.execute(sql, args)
     return [row[0] for row in editor.ledger.cursor.fetchall()]
 
@@ -310,6 +324,8 @@ def _bulk(
 
 
 def contests_for_all_seats(editor: Editor, ref: str, body: Any) -> dict[str, Any]:
+    """A contest for each seat that has none, up to MAX_BULK in one request. `remaining` says
+    how many seats still wait: send the same request again until it is 0."""
     election = editor.find(ref)
     if election.kind.code != "election":
         raise bad(f"{election.public_id!r} is not an election")
@@ -318,8 +334,24 @@ def contests_for_all_seats(editor: Editor, ref: str, body: Any) -> dict[str, Any
     seats = _seats_for(editor, election)
     if not seats:
         raise bad("PAP holds no seats of this election's type in its state yet")
-    rows = [{"election_id": election.public_id, "seat_id": seat} for seat in seats]
-    return {"election": election.public_id, **_bulk(editor, r.KINDS["contest"], rows, body)}
+    editor.ledger.cursor.execute(
+        "SELECT se.public_id, ce.public_id FROM contest k JOIN entity se ON se.id = k.seat_id "
+        "JOIN entity ce ON ce.id = k.id WHERE k.election_id = %s",
+        (election.entity_id,),
+    )
+    held = dict(editor.ledger.cursor.fetchall())
+    waiting = [seat for seat in seats if seat not in held]
+    rows = [{"election_id": election.public_id, "seat_id": seat} for seat in waiting[:MAX_BULK]]
+    result = _bulk(editor, r.KINDS["contest"], rows, body)
+    there = [held[seat] for seat in seats if seat in held]
+    labels = Labeler(editor.ledger.cursor)
+    labels.prepare(there)
+    result["already_there"] += [{"id": i, "label": labels.label(i) or i} for i in there]
+    return {
+        "election": election.public_id,
+        **result,
+        "remaining": len(waiting) - len(rows),
+    }
 
 
 def wards_range(editor: Editor, ref: str, body: Any) -> dict[str, Any]:

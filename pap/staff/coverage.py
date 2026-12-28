@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from datetime import date
 from typing import Any
 from uuid import UUID
@@ -175,12 +176,47 @@ def _inside(editor: Editor, place: tuple[UUID, str, str, str]) -> set[UUID]:
     elif kind_code == PLACE_LOK_SABHA:
         cur.execute("SELECT entity_id FROM place_current WHERE parent_pc_id = %s", (eid,))
     elif kind_code == PLACE_ASSEMBLY:
-        cur.execute("SELECT place_id FROM place_overlap WHERE assembly_seat_id = %s", (eid,))
+        return {place for place, _ in _overlaps(editor, "assembly_seat_id", [eid])}
     elif kind_code == PLACE_DISTRICT:
-        cur.execute("SELECT local_body_id FROM local_body_district WHERE district_id = %s", (eid,))
+        return {body for body, _ in _body_districts(editor, "district_id", [eid])}
     else:
         raise bad(f"{place[1]!r} has no places inside it that the register follows")
     return {UUID(str(row[0])) for row in cur.fetchall()}
+
+
+def _links(editor: Editor, sql: str, ids: list[UUID], *, dated: bool) -> list[tuple[UUID, UUID]]:
+    """The pairs a link table joins, without withdrawn links and, for dated links, without
+    those that do not hold today: the same links the public pages follow."""
+    editor.ledger.cursor.execute(sql, (ids,))
+    found = [
+        (UUID(str(link)), UUID(str(a)), UUID(str(b)))
+        for link, a, b in editor.ledger.cursor.fetchall()
+    ]
+    gone = editor.withdrawn_among([link for link, _, _ in found])
+    if dated and found:
+        editor.ledger.cursor.execute(
+            "SELECT DISTINCT ON (entity_id, field_key) entity_id, field_key, value #>> '{}' "
+            "FROM claim WHERE field_key IN ('from_on', 'to_on') AND entity_id = ANY(%s) "
+            "ORDER BY entity_id, field_key, valid_from DESC, chain_seq DESC",
+            ([link for link, _, _ in found],),
+        )
+        today = _today().isoformat()
+        for link, key, value in editor.ledger.cursor.fetchall():
+            if value and (value <= today if key == "to_on" else value > today):
+                gone.add(UUID(str(link)))
+    return [(a, b) for link, a, b in found if link not in gone]
+
+
+def _overlaps(editor: Editor, column: str, ids: list[UUID]) -> list[tuple[UUID, UUID]]:
+    """(place, Assembly seat) pairs in use."""
+    sql = f"SELECT id, place_id, assembly_seat_id FROM place_overlap WHERE {column} = ANY(%s)"  # noqa: S608 - a literal of this file
+    return _links(editor, sql, ids, dated=False)
+
+
+def _body_districts(editor: Editor, column: str, ids: list[UUID]) -> list[tuple[UUID, UUID]]:
+    """(local body, district) pairs that hold today."""
+    sql = f"SELECT id, local_body_id, district_id FROM local_body_district WHERE {column} = ANY(%s)"  # noqa: S608 - a literal of this file
+    return _links(editor, sql, ids, dated=True)
 
 
 def _containers(editor: Editor, ids: list[UUID]) -> dict[UUID, list[UUID]]:
@@ -197,24 +233,17 @@ def _containers(editor: Editor, ids: list[UUID]) -> dict[UUID, list[UUID]]:
     rows = {UUID(str(e)): (t, lb, pc) for e, t, lb, pc in cur.fetchall()}
     bodies = {UUID(str(lb)) for t, lb, _ in rows.values() if lb}
     look = list(set(ids) | bodies)
-    cur.execute(
-        "SELECT place_id, assembly_seat_id FROM place_overlap WHERE place_id = ANY(%s)", (look,)
-    )
     seats: dict[UUID, list[UUID]] = {}
-    for place_id, seat in cur.fetchall():
-        seats.setdefault(UUID(str(place_id)), []).append(UUID(str(seat)))
+    for place_id, seat in _overlaps(editor, "place_id", look):
+        seats.setdefault(place_id, []).append(seat)
     all_seats = list({s for found in seats.values() for s in found})
     cur.execute(
         "SELECT entity_id, parent_pc_id FROM place_current WHERE entity_id = ANY(%s)", (all_seats,)
     )
     pcs = {UUID(str(e)): UUID(str(pc)) for e, pc in cur.fetchall() if pc}
-    cur.execute(
-        "SELECT local_body_id, district_id FROM local_body_district WHERE local_body_id = ANY(%s)",
-        (look,),
-    )
     districts: dict[UUID, list[UUID]] = {}
-    for body, district in cur.fetchall():
-        districts.setdefault(UUID(str(body)), []).append(UUID(str(district)))
+    for body_of, district in _body_districts(editor, "local_body_id", look):
+        districts.setdefault(body_of, []).append(district)
     out: dict[UUID, list[UUID]] = {}
     for eid, (kind, body, pc) in rows.items():
         chain: list[UUID] = []
@@ -266,13 +295,9 @@ def _holds(editor: Editor, ids: list[UUID]) -> dict[tuple[UUID, str], dict[str, 
     )
     for body, n in cur.fetchall():
         out[(UUID(str(body)), "wards")] = {"count": n, "what": "wards"}
-    cur.execute(
-        "SELECT district_id, count(*) FROM local_body_district WHERE district_id = ANY(%s) "
-        "GROUP BY district_id",
-        (ids,),
-    )
-    for district, n in cur.fetchall():
-        out[(UUID(str(district)), "local_bodies")] = {"count": n, "what": "local bodies"}
+    inside = Counter(district for _, district in _body_districts(editor, "district_id", ids))
+    for district, n in inside.items():
+        out[(district, "local_bodies")] = {"count": n, "what": "local bodies"}
     return out
 
 

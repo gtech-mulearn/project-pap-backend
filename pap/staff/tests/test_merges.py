@@ -302,3 +302,16 @@ def test_the_loaders_match_queue_is_resolved(client: Client, loaded: None) -> No
     assert one("SELECT resolved_person_id FROM merge_queue_item WHERE id = %s", wrong)[0] is None
     assert open_items() == {}
     assert client.get(f"/staff/v1/merge-queue/{matched}").status_code in (404, 405)
+
+
+@override_settings(**ON)
+def test_a_withdrawn_candidacy_does_not_stop_a_merge(client: Client, loaded: None) -> None:
+    one_, two = person_id("Test Candidate One"), person_id("Test Candidate Two")
+    assert merge(client, two, one_).json()["error"]["code"] == "would_clash"
+    wrong = one(
+        "SELECT e.public_id FROM candidacy c JOIN entity e ON e.id = c.id WHERE c.person_id = %s",
+        entity(two),
+    )[0]
+    gone = send(client, "delete", url(wrong), {"reason": REASON, "cascade": True})
+    assert gone.status_code == 200, gone.json()
+    assert merge(client, two, one_).status_code == 201

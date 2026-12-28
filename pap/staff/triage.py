@@ -199,6 +199,7 @@ def check_report(editor: Editor, reference: str, body: Any) -> dict[str, Any]:
     """A reviewer has read the report and checked it against the record."""
     _body(body, set())
     row = _report(editor, reference, lock=True)
+    editor.allow_record(row[13])
     if row[9] == "closed":
         raise EditError(409, "closed", "This report is closed.")
     if row[9] == "checked":
@@ -243,11 +244,6 @@ def _close_privately(
     """Close without anything public: no note and no claim event."""
     if extra := sorted(k for k in ("note", "claim_id", "record_id") if given.get(k)):
         raise bad(f"`{resolution}` leaves nothing public: leave out {', '.join(extra)}")
-    if row[13] is not None:
-        home = editor.ledger.fetch_required(
-            "SELECT state_code FROM entity WHERE id = %s", (row[13],)
-        )
-        editor.allow(home[0])
     if resolution == "answered" and not feedback.replies(editor, row[0]):
         raise EditError(409, "no_reply", "Write a reply before closing this as answered.")
     editor.ledger.cursor.execute(
@@ -269,6 +265,7 @@ def close_report(editor: Editor, reference: str, body: Any) -> dict[str, Any]:
     dated note on the record's page."""
     given, request = _body(body, {"resolution", "note", "claim_id", "record_id"})
     row = _report(editor, reference, lock=True)
+    editor.allow_record(row[13])
     if row[9] == "closed":
         raise EditError(409, "closed", "This report is closed already.")
     resolution = given.get("resolution")
@@ -410,6 +407,7 @@ def rti_requests(editor: Editor, place_ref: str | None) -> dict[str, Any]:
 
 
 def _rti(editor: Editor, pk: str) -> tuple[Any, ...]:
+    """One request, locked. Every write reads it here first, so the scope is checked here."""
     if not _UUID.fullmatch(pk):
         raise EditError(404, "not_found", f"No RTI request has the ID {pk!r}.")
     row = editor.ledger.fetchone(
@@ -419,6 +417,11 @@ def _rti(editor: Editor, pk: str) -> tuple[Any, ...]:
     )
     if row is None:
         raise EditError(404, "not_found", f"No RTI request has the ID {pk!r}.")
+    editor.allow(
+        editor.ledger.fetch_required(
+            "SELECT state_code FROM entity WHERE public_id = %s", (row[1],)
+        )[0]
+    )
     return tuple(row)
 
 
@@ -457,6 +460,7 @@ def add_rti_request(editor: Editor, body: Any) -> dict[str, Any]:
     place = editor.find_any(str(given["place_id"]))
     if place[2] not in _PLACES:
         raise bad(f"{place[1]!r} is a {place[2]}, not a place")
+    editor.allow(place[3])
     topic = _code(_TOPICS, given.get("topic_code"), "topic_code")
     if topic is None:
         raise bad("`topic_code` is required")

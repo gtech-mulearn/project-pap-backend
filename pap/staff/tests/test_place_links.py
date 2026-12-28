@@ -18,6 +18,8 @@ from pap.api.tests import pages
 from pap.db.models import PlaceCurrent
 from pap.ingest import ids
 from pap.ingest.ledger import Ledger
+from pap.staff import coverage
+from pap.staff.edits import Editor
 from pap.staff.tests.test_edits import ON, REASON, send, url
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
@@ -275,3 +277,23 @@ def test_pin_codes_of_a_ward(client: Client, loaded: None) -> None:
     assert fixed.status_code == 422 and fixed.json()["error"]["code"] == "part_of_id"
     found = client.get("/staff/v1/kinds/pin_code_ward/records?q=6820").json()["data"]["records"]
     assert [r["id"] for r in found] == [ids.pin_ward(pages.WARD3, "682001")]
+
+
+@override_settings(**ON)
+def test_the_coverage_grid_follows_only_links_in_use(client: Client, loaded: None) -> None:
+    def inside(place: str) -> set[str]:
+        with connection.cursor() as cursor:
+            editor = Editor(cursor, connection.connection)
+            found = coverage._inside(editor, editor.find_any(place))
+            chains = coverage._containers(editor, [body().entity_id])[body().entity_id]
+            seen = {str(i) for i in found}
+            assert (str(editor.find_any(place)[0]) in {str(c) for c in chains}) == bool(seen)
+            return seen
+
+    assert inside(pages.DISTRICT) and inside(pages.AC77)
+    ended = {"values": {"to_on": "2031-06-01"}, "reason": REASON, "source": SOURCE}
+    assert send(client, "patch", url(LINK), ended).status_code == 200
+    overlap = ids.overlap(pages.BODY, pages.AC77)
+    assert send(client, "delete", url(overlap), {"reason": REASON}).status_code == 200
+    assert not inside(pages.DISTRICT)
+    assert str(body().entity_id) not in inside(pages.AC77)

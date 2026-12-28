@@ -413,10 +413,12 @@ def fit(lists: Lists, kind: r.Kind, items: list[Item], params: Any) -> list[Item
         ekind = r.KINDS["election"]
         values, _ = lists.facts.values(ekind, [found[0]])
         etype = str(values.get(found[0], {}).get("election_type_code") or "")
-        if kind.code == "ward":
-            return items if etype.startswith("local") or etype in {"lb", "local_body"} else []
+        if etype.startswith(("lb", "local")) != (kind.code == "ward"):
+            return []
         seat = {"assembly": "ac", "ac": "ac", "lok_sabha": "pc", "pc": "pc"}
         want = next((s for key, s in seat.items() if key in etype), None)
+        if kind.code == "ward":
+            return items
         return [i for i in items if want is None or i.values.get("seat_type_code") == want]
     if (post := params.get("for_post")) and kind.code == "legislature_term":
         found = lists.facts.entities([post]).get(post)

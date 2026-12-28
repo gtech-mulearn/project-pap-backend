@@ -449,3 +449,26 @@ def test_the_collector_box_is_checked(client: Client, loaded: None, box: dict[st
 
     response = edit(client, person_id("Test Candidate One"), {"honorific": "Dr."}, source=box)
     assert response.status_code == 400, response.content
+
+
+@override_settings(**ON)
+def test_an_edit_without_a_source_does_not_lean_on_collected_data(
+    client: Client, loaded: None
+) -> None:
+    """An edit that names no document cites the one of the value it corrects: for money that
+    is refused when it is collected data, as when the edit names it."""
+    rows = client.get("/staff/v1/kinds/money_event/records").json()["data"]["rows"]
+    event = rows[0]["id"]
+    assert edit(client, event, {"amount_paise": 123}).status_code == 200
+    with connection.cursor() as cursor:
+        cursor.execute("ALTER TABLE source_record DISABLE TRIGGER USER")
+        cursor.execute(
+            "UPDATE source_record SET acquired_via_code = 'data_collector' WHERE id IN "
+            "(SELECT c.source_record_id FROM claim c JOIN entity e ON e.id = c.entity_id "
+            "WHERE e.public_id = %s)",
+            (event,),
+        )
+        cursor.execute("ALTER TABLE source_record ENABLE TRIGGER USER")
+    refused = edit(client, event, {"amount_paise": 456})
+    assert refused.status_code == 422, refused.content
+    assert refused.json()["error"]["code"] == "needs_official_document"
