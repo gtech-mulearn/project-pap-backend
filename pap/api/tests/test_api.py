@@ -14,6 +14,7 @@ from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 
 from pap.ingest.tests import factories
 
@@ -109,6 +110,21 @@ def test_local_body_wards_and_composition(client: Client, loaded: None) -> None:
     composition = get(client, f"places/{BODY}/composition")["data"]
     assert composition["seat_total"] == 2 and composition["majority_needed"] == 2
     assert composition["parties"][-1]["party"]["independent"] is True
+
+
+def test_place_list_asks_the_database_the_same_number_of_times(
+    client: Client, loaded: None
+) -> None:
+    """Issue #73: every row asked for its own head and counts, so 100 wards took 5 seconds."""
+
+    def queries(limit: int) -> int:
+        with CaptureQueriesContext(connection) as seen:
+            rows = get(client, "places", type="ward", limit=limit)["data"]
+        assert len(rows) == min(limit, 2)
+        assert all(row["head"]["person"]["id"] and row["ward_count"] == 1 for row in rows)
+        return len(seen)
+
+    assert queries(1) == queries(100)
 
 
 def test_person_and_record(client: Client, loaded: None) -> None:

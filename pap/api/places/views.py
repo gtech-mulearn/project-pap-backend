@@ -37,6 +37,15 @@ from pap.util.response import bad_request
 
 class PlaceListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
     serializer_class = s.PlaceListSerializer
+    page_rows: list[PlaceCurrent]
+
+    def paginate_queryset(self, queryset: Any) -> Any:
+        self.page_rows = list(super().paginate_queryset(queryset) or [])
+        return self.page_rows
+
+    def get_serializer_context(self) -> dict[str, Any]:
+        # Heads and counts of the whole page together: asking per row made 100 wards take 5 s.
+        return {**super().get_serializer_context(), "cards": s.PlaceCards(self.page_rows)}
 
     def get_queryset(self) -> QuerySet[PlaceCurrent]:
         params = self.request.query_params

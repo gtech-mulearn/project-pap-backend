@@ -22,7 +22,7 @@ from django.db.models import QuerySet
 
 from pap.api.common.facts import live, out_of_span_ids
 from pap.db.models import CoverageEntry, LocalBodyDistrict, PlaceCurrent, PlaceOverlap
-from pap.shared.constants import PLACE_DISTRICT, PLACE_LOCAL_BODY
+from pap.shared.constants import PLACE_DISTRICT, PLACE_LOCAL_BODY, PLACE_WARD
 from pap.util.response import not_found
 
 
@@ -253,6 +253,81 @@ def scope_counts(scope: PlaceCurrent) -> dict[str, Any]:
         "local_body_counts": by_type,
         "place_ids": ids,
     }
+
+
+def card_counts(places: Iterable[PlaceCurrent]) -> dict[UUID, tuple[int, int]]:
+    """(local bodies, wards) of each place, as scope_counts() gives them, for a page of list
+    cards. The number of queries does not depend on how many places there are."""
+    rows = list(places)
+    # A ward counts itself, as in scope_counts().
+    out = {p.entity_id: (0, int(p.place_type_code == PLACE_WARD)) for p in rows}
+    bodies_of: dict[UUID, set[UUID]] = {
+        p.entity_id: {p.entity_id} for p in rows if p.place_type_code == PLACE_LOCAL_BODY
+    }
+    districts = {p.entity_id for p in rows if p.place_type_code == PLACE_DISTRICT}
+    if districts:
+        for district_id, body_id in (
+            body_districts()
+            .filter(district_id__in=districts)
+            .values_list("district_id", "local_body_id")
+        ):
+            bodies_of.setdefault(district_id, set()).add(body_id)
+    # The Assembly seats of each seat: itself, or those of a Lok Sabha seat.
+    seats_of: dict[UUID, set[UUID]] = {p.entity_id: {p.entity_id} for p in rows if _is(p, "ac")}
+    pcs = {p.entity_id for p in rows if _is(p, "pc")}
+    if pcs:
+        for seat_id, pc_id in PlaceCurrent.objects.filter(parent_pc_id__in=pcs).values_list(
+            "entity_id", "parent_pc_id"
+        ):
+            seats_of.setdefault(pc_id, set()).add(seat_id)
+    mapped: dict[UUID, set[UUID]] = {}
+    if seats_of:
+        wanted = set().union(*seats_of.values())
+        for seat_id, place_id in (
+            overlaps()
+            .filter(assembly_seat_id__in=wanted)
+            .values_list("assembly_seat_id", "place_id")
+        ):
+            mapped.setdefault(seat_id, set()).add(place_id)
+    types = dict(
+        PlaceCurrent.objects.filter(
+            entity_id__in=set().union(*mapped.values(), *bodies_of.values())
+        ).values_list("entity_id", "place_type_code")
+    )
+    for scope_id, seat_ids in seats_of.items():
+        inside = set().union(*(mapped.get(s, set()) for s in seat_ids))
+        bodies_of[scope_id] = {i for i in inside if types.get(i) == PLACE_LOCAL_BODY}
+    wards_of: dict[UUID, set[UUID]] = {}
+    for ward_id, body_id in PlaceCurrent.objects.filter(
+        local_body_id__in=set().union(*bodies_of.values()), place_type_code=PLACE_WARD
+    ).values_list("entity_id", "local_body_id"):
+        wards_of.setdefault(body_id, set()).add(ward_id)
+    # Wards with mappings of their own belong only to the segments they name.
+    has_own = (
+        set(
+            overlaps()
+            .filter(
+                place_id__in=PlaceCurrent.objects.filter(place_type_code=PLACE_WARD).values(
+                    "entity_id"
+                )
+            )
+            .values_list("place_id", flat=True)
+        )
+        if seats_of
+        else set()
+    )
+    for scope_id, body_ids in bodies_of.items():
+        wards = set().union(*(wards_of.get(b, set()) for b in body_ids))
+        if scope_id in seats_of:
+            named = set().union(*(mapped.get(s, set()) for s in seats_of[scope_id]))
+            wards = (wards - has_own) | {i for i in named if types.get(i) == PLACE_WARD}
+        inner = {b for b in body_ids if types.get(b) == PLACE_LOCAL_BODY} - {scope_id}
+        out[scope_id] = (len(inner), len(wards))
+    return out
+
+
+def _is(place: PlaceCurrent, seat_type: str) -> bool:
+    return place.seat_type_code == seat_type
 
 
 def coverage_register(place: PlaceCurrent) -> list[dict[str, Any]]:
