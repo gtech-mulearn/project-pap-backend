@@ -158,6 +158,20 @@ def test_one_record_newest_first_and_only_corrections(client: Client, seed: Seed
     assert len(fields(call(client, corrections="false"))) == 3
 
 
+def test_the_same_value_again_and_a_hidden_value_are_not_corrections(
+    client: Client, seed: Seed
+) -> None:
+    work = seed.work("w1")  # "Work w1"
+    seed.claims(work, {"title.en": "Work w1"}, valid_from=date(2025, 1, 1))  # said again
+    seed.claims(work, {"unit": "km"}, source=seed.hidden_source)
+    seed.claims(work, {"unit": "km"}, valid_from=date(2025, 1, 1))  # cleared: now public
+    assert fields(call(client, corrections="true")) == []
+    counts = client.get("/api/v1/contributions").json()["meta"]["counts"]
+    assert counts["corrected"] == 0 and counts["collected"] == call(client).json()["meta"]["total"]
+    seed.claims(work, {"unit": "m"}, valid_from=date(2025, 2, 1))
+    assert fields(call(client, corrections="true")) == ["m"]
+
+
 def test_one_kind(client: Client, seed: Seed) -> None:
     work = seed.work("w1")
     seed.event(work, "e1", "sanction", seed.ago(5), 100)

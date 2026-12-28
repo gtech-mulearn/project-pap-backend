@@ -1,9 +1,9 @@
 """What people did to the record: each fact collected, corrected or checked.
 
 Worked out from the ledger, so nothing is stored twice: a published claim is one fact collected
-(or, when it replaced an earlier value, corrected), and a checker's click on Verified is one
-fact checked. Who did it is never read here: names need each person's consent first
-(owner decision pending, issue #84).
+(or corrected, when it replaced another public value or took a record back), and a checker's
+click on Verified is one fact checked. Who did it is never read here: names need each person's
+consent first (owner decision pending, issue #84).
 """
 
 from __future__ import annotations
@@ -18,15 +18,15 @@ from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from pap.api.changes.constants import NEWEST, OLDEST
-from pap.api.changes.helpers import parse_since, public_claims
+from pap.api.changes.helpers import is_correction, parse_since, public_claims
 from pap.db.models import Claim, ClaimEvent
+from pap.shared.constants import VERIFIED_EVENT, WITHDRAWN
 from pap.util.response import bad_request
 
 COLLECTED = "collected"
 CORRECTED = "corrected"
 CHECKED = "checked"
 ACTIONS = (COLLECTED, CORRECTED, CHECKED)
-VERIFIED_EVENT = "verified"
 
 
 @dataclass(frozen=True)
@@ -53,9 +53,10 @@ def _streams(since: datetime | None) -> dict[str, QuerySet[Any]]:
     )
     if since is not None:
         claims, checks = claims.filter(created_at__gte=since), checks.filter(created_at__gte=since)
+    corrected = Q(is_correction()) | Q(field_key=WITHDRAWN)
     return {
-        COLLECTED: claims.filter(supersedes_claim_id__isnull=True),
-        CORRECTED: claims.filter(supersedes_claim_id__isnull=False),
+        COLLECTED: claims.exclude(corrected),
+        CORRECTED: claims.filter(corrected),
         CHECKED: checks,
     }
 
