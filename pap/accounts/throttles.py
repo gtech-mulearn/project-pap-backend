@@ -1,4 +1,4 @@
-"""Limits on sign-in tries: per connection and per account name (DEFAULT_THROTTLE_RATES).
+"""Limits on sign-in tries: per visitor and per account name (DEFAULT_THROTTLE_RATES).
 
 They sit in front of the account lock (5 failures, 15 minutes): the lock protects one
 account, these slow down guessing across many. The counts live in the cache, which is
@@ -9,9 +9,14 @@ for a name is its hash, so no name or email is kept in the cache.
 from __future__ import annotations
 
 import hashlib
+import hmac
 from typing import Any
 
+from django.conf import settings
+
 from pap.api.reports.throttles import ReportRateThrottle
+
+MIN_PROXY_KEY = 32
 
 
 def _connection(request: Any) -> str:
@@ -26,13 +31,37 @@ def _connection(request: Any) -> str:
     return forwarded or str(meta.get("REMOTE_ADDR", ""))
 
 
+def client_address(request: Any) -> str:
+    """The visitor's address. The website and the console call the API from their own server, so
+    all their visitors would share one address. That server proves itself with
+    PAP_READER_PROXY_KEY and then names the visitor; without the right key the name is ignored,
+    so a caller cannot pick an address to dodge a limit."""
+    key = str(settings.READER_PROXY_KEY)
+    given = str(request.META.get("HTTP_X_PAP_PROXY_KEY", ""))
+    named = str(request.META.get("HTTP_X_PAP_CLIENT_ADDRESS", "")).strip()
+    if (
+        named
+        and len(key) >= MIN_PROXY_KEY
+        and hmac.compare_digest(given.encode("utf-8"), key.encode("utf-8"))
+    ):
+        return named
+    return _connection(request)
+
+
 class SignInRateThrottle(ReportRateThrottle):
-    """Per connection; POSTs only."""
+    """Per visitor; POSTs only."""
 
     scope = "sign_in"
 
     def get_cache_key(self, request: Any, view: Any) -> str | None:
-        return str(self.cache_format % {"scope": self.scope, "ident": _connection(request)})
+        return str(self.cache_format % {"scope": self.scope, "ident": client_address(request)})
+
+
+class RefreshRateThrottle(SignInRateThrottle):
+    """Renewing a session has its own, looser limit: other people's wrong passwords must not
+    sign out someone who is already in, and a refresh token cannot be guessed."""
+
+    scope = "session_refresh"
 
 
 class AccountRateThrottle(ReportRateThrottle):

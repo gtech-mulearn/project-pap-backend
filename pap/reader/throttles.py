@@ -1,35 +1,17 @@
 """Limits per connection (DEFAULT_THROTTLE_RATES). Counts live in the cache, never in a table.
 
 The website calls /api/v1/reader/ from its own server. It proves itself with PAP_READER_PROXY_KEY
-and then names the reader's address; without the right key that header is ignored, so a caller
-cannot pick an address to dodge the limit.
+and then names the reader's address (client_address in pap/accounts/throttles.py).
 """
 
 from __future__ import annotations
 
 import hashlib
-import hmac
 from typing import Any
 
-from django.conf import settings
 from rest_framework.throttling import SimpleRateThrottle
 
-from pap.accounts.throttles import _connection
-
-MIN_PROXY_KEY = 32
-
-
-def client_address(request: Any) -> str:
-    key = str(settings.READER_PROXY_KEY)
-    given = str(request.META.get("HTTP_X_PAP_PROXY_KEY", ""))
-    named = str(request.META.get("HTTP_X_PAP_CLIENT_ADDRESS", "")).strip()
-    if (
-        named
-        and len(key) >= MIN_PROXY_KEY
-        and hmac.compare_digest(given.encode("utf-8"), key.encode("utf-8"))
-    ):
-        return named
-    return str(_connection(request))
+from pap.accounts.throttles import client_address
 
 
 class _PerConnection(SimpleRateThrottle):
