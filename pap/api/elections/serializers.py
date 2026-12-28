@@ -52,6 +52,8 @@ class CandidateSerializer(serializers.Serializer):  # type: ignore[type-arg]
         }
 
     def get_declared_winner(self, obj: CandidateRow) -> Any:
+        if obj.declared_winner is None:
+            return None
         if not obj.declared_winner:
             return {"value": False}
         return self.context["facts"](True, obj.fact_refs.get("result"))

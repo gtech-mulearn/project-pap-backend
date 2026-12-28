@@ -85,6 +85,15 @@ def candidate_votes(facts: dict[str, Any]) -> int | None:
     return evm + postal if evm is not None and postal is not None else None
 
 
+def declared_results(results: Sequence[Any]) -> list[bool | None]:
+    """Whether each candidate won, from the recorded results ("won", "lost" or nothing).
+
+    With nothing recorded for a candidate, False needs a recorded winner in the same contest;
+    without one the answer is None (not recorded), never "did not win"."""
+    has_winner = "won" in results
+    return [r == "won" if has_winner or r in ("won", "lost") else None for r in results]
+
+
 def votes_total(votes: Sequence[int | None]) -> int | None:
     """Sum of the known counts; None when no candidate has one."""
     known = [v for v in votes if v is not None]
@@ -114,7 +123,7 @@ class ContestFigures:
 
 def contest_figures(
     votes: Sequence[int | None],
-    declared: Sequence[bool],
+    declared: Sequence[bool | None],
     nota: int | None,
     electors: int | None,
     polled: int | None,
@@ -155,7 +164,7 @@ class CandidateRow:
     votes: int | None
     vote_share_pct: Decimal | None
     position: int
-    declared_winner: bool
+    declared_winner: bool | None  # None: no result is recorded
     fact_refs: dict[str, Any]
     person_id: UUID | None = None
 
@@ -237,7 +246,7 @@ def contest_results(contests: Sequence[Contest], with_candidates: bool) -> list[
         cds = by_contest.get(contest.id_id, [])
         cd_facts = [found[cd.id_id].facts for cd in cds]
         votes = [candidate_votes(f) for f in cd_facts]
-        declared = [f.get("result") == "won" for f in cd_facts]
+        declared = declared_results([f.get("result") for f in cd_facts])
         nota = as_int(facts.get("nota_votes"))
         electors = as_int(facts.get("electors"))
         polled = as_int(facts.get("total_votes_polled"))

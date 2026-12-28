@@ -37,6 +37,32 @@ def test_place_elections_and_contest_detail(client: Client, loaded: None) -> Non
     assert again == contests[0]
 
 
+def test_contest_without_a_recorded_winner(client: Client, tmp_path: Path) -> None:
+    sheets = factories.officials_rows()
+    result = sheets["elections"][0].index("Result")
+    for row in sheets["elections"][1:]:
+        if len(row) > result and row[result] == "Won":
+            row[result] = None
+    officials = factories.write(tmp_path / "officials.xlsx", sheets)
+    field = factories.write(tmp_path / "field.xlsx", factories.field_rows())
+    call_command("load_workbook", str(officials), str(field))
+    contest = data(client, f"places/{AC77}/elections")[0]
+    assert contest["margin_votes"] is None
+    assert contest["candidates"][0]["position"] == 1  # the votes are still shown
+    assert [c["declared_winner"] for c in contest["candidates"]] == [None, None, None]
+    person = data(client, f"people/{contest['candidates'][0]['person']['id']}")
+    assert person["elections"][0]["declared_winner"] is None
+
+
+def test_contest_with_a_recorded_winner(client: Client, loaded: None) -> None:
+    contest = data(client, f"places/{AC77}/elections")[0]
+    winner, *others = contest["candidates"]
+    assert winner["declared_winner"]["value"] is True and winner["declared_winner"]["source"]
+    assert [c["declared_winner"] for c in others] == [{"value": False}, {"value": False}]
+    person = data(client, f"people/{others[0]['person']['id']}")
+    assert person["elections"][0]["declared_winner"] is False
+
+
 def test_bad_year_and_unknown_ids(client: Client, loaded: None) -> None:
     assert client.get("/api/v1/contests", {"year": "abc"}).status_code == 400
     assert client.get("/api/v1/elections/pap-election:nope").status_code == 404

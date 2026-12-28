@@ -28,6 +28,10 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 28 December 2026, contests without a recorded winner
+
+- **Fixed: "did not win" was shown when no result is recorded (issue #74).** `declared_winner` is now `null` for the candidates of a contest where no result is recorded. This applies to the candidates of a contest, on every address that returns them, and to `elections[]` in `GET /api/v1/people/{id}`. Before, every candidate of such a contest had `{"value": false}` (`false` on the person page). Read `null` as "result not recorded", not as "lost". Clients that read `declared_winner.value` must allow for `null`. Contests with a recorded winner have not changed.
+
 ### 27 December 2026, state name and local body heads
 
 No change to addresses or fields.
@@ -4086,6 +4090,7 @@ One contest with every candidate.
 | `valid_votes_calculated` | The sum of the candidates' votes, given for every contest with candidate votes. **`valid_votes` and this field both leave out NOTA.** `valid_votes` is the figure printed in the official document and is `null` when that document is not loaded, so use `valid_votes_calculated` to compare contests. |
 | `turnout_pct`, `margin_votes`, `margin_pct_points` | Computed. |
 | `candidates` | Every candidate, in result order, with person, party, votes, vote share and whether they won. |
+| `candidates[].declared_winner` | A fact with `value` `true` for the recorded winner, `{"value": false}` for a candidate who did not win, `null` when no result is recorded. The candidate with the most votes is never assumed to be the winner. |
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/contests/pap-contest:eci/kl/2026-04/ac-general%23ocd-division/country:in/state:kl/delimitation:2008/ac:77"
