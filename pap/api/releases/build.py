@@ -39,6 +39,7 @@ from pap.api.releases.constants import (
     TABLES,
     TIME_FORMAT,
 )
+from pap.api.releases.helpers import folder as releases_folder
 from pap.db.models import CurrentProjection, Entity, PersonRedirect, SourceCurrent, SourceRecord
 from pap.shared.constants import API_SCHEMA_VERSION, LANGUAGES, WITHDRAWN
 
@@ -75,6 +76,7 @@ def build(
         raise ReleaseError(f"{folder} is there already; a release is never changed")
     connection = connections["default"]
     outside = not connection.in_atomic_block
+    before = _released_claims(folder, previous)
     folder.mkdir(parents=True)
     try:
         with transaction.atomic():
@@ -82,22 +84,31 @@ def build(
                 with connection.cursor() as cursor:
                     cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             cutoff = timezone.now()
-            since = _time(previous["ledger_cutoff"]) if previous else None
-            tables = list(_tables(cutoff, since))
+            tables = list(_tables(cutoff, before))
         return _write(folder, version, licence, tables, cutoff, previous, using_hashes)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
 
 
-def _time(value: str) -> datetime:
-    return datetime.strptime(value, TIME_FORMAT).replace(tzinfo=UTC)
+def _released_claims(folder: Path, previous: dict[str, Any] | None) -> set[str] | None:
+    """The claim IDs in the release before (None for the first release). What is new is told
+    from these and not from the time: a claim carries the time its upload began, so an upload
+    that was still running at the last release would never be listed as new."""
+    if previous is None:
+        return None
+    for root in (folder.parent, releases_folder()):
+        path = root / previous["version"] / "data" / "claims.csv" if root else None
+        if path and path.is_file():
+            with path.open(encoding="utf-8", newline="") as file:
+                return {row["id"] for row in csv.DictReader(file)}
+    raise ReleaseError(f"release {previous['version']} has no claims.csv to compare with")
 
 
 # ---------------------------------------------------------------- tables
 
 
-def _tables(cutoff: datetime, since: datetime | None) -> Iterator[Table]:
+def _tables(cutoff: datetime, before: set[str] | None) -> Iterator[Table]:
     ids: dict[UUID, str] = dict(Entity.objects.values_list("id", "public_id"))
     for name, title, model in TABLES:
         yield _records(name, title, model, ids)
@@ -114,7 +125,7 @@ def _tables(cutoff: datetime, since: datetime | None) -> Iterator[Table]:
     )
     yield _sources()
     yield _claims(ids, cutoff)
-    yield _changes(ids, cutoff, since)
+    yield _changes(ids, cutoff, before)
 
 
 def _fields(**columns: str) -> list[dict[str, str]]:
@@ -247,13 +258,15 @@ def _claims(ids: dict[UUID, str], cutoff: datetime) -> Table:
     )
 
 
-def _changes(ids: dict[UUID, str], cutoff: datetime, since: datetime | None) -> Table:
+def _changes(ids: dict[UUID, str], cutoff: datetime, before: set[str] | None) -> Table:
     """What is new since the release before; empty in the first one, where everything is new."""
     rows: list[list[Any]] = []
-    if since is not None:
-        found = public_claims().filter(created_at__gt=since, created_at__lte=cutoff)
+    if before is not None:
+        found = public_claims().filter(created_at__lte=cutoff)
         found = found.annotate(corrects=is_correction())
         for c in found.order_by("id"):
+            if str(c.id) in before:
+                continue
             if c.field_key == WITHDRAWN:
                 kind = "retired" if c.value in (True, "true") else "restored"
             else:

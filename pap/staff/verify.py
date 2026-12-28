@@ -87,6 +87,26 @@ def verify(editor: Editor, record: Record, body: Any) -> dict[str, Any]:
     }
 
 
+# Records a checker can act on: of a kind the console opens, not withdrawn, not merged into
+# another person, and in a state the checker covers. Without this, "verify all" would pick the
+# same records every time, skip them, and never reach the rest.
+_CAN_VERIFY = (
+    "e.entity_type_code = ANY(%s) AND (%s::text[] IS NULL OR e.state_code = ANY(%s)) "
+    "AND NOT EXISTS (SELECT 1 FROM person_redirect p WHERE p.retired_person_id = e.id) "
+    "AND NOT EXISTS (SELECT 1 FROM claim w WHERE w.state_code = c.state_code "
+    "AND w.entity_id = c.entity_id AND w.field_key = %s AND w.value = 'true'::jsonb "
+    "AND NOT EXISTS (SELECT 1 FROM claim n WHERE n.state_code = w.state_code "
+    "AND n.entity_id = w.entity_id AND n.field_key = w.field_key "
+    "AND (n.valid_from, n.chain_seq) > (w.valid_from, w.chain_seq))) "
+)
+
+
+def _can_verify(editor: Editor) -> tuple[Any, ...]:
+    """The values of _CAN_VERIFY."""
+    states = editor.allowed_states()
+    return (list(r.KINDS), states, states, WITHDRAWN)
+
+
 def unverified(editor: Editor, kind_code: str | None, limit: Any) -> dict[str, Any]:
     """Records whose current values still show "?", the longest waiting first."""
     if kind_code is not None and r.kind_of(kind_code) is None:
@@ -101,12 +121,12 @@ def unverified(editor: Editor, kind_code: str | None, limit: Any) -> dict[str, A
         "SELECT e.public_id, e.entity_type_code, count(*), min(c.created_at) "  # noqa: S608 - constant SQL only
         "FROM claim c JOIN entity e ON e.id = c.entity_id "
         "WHERE c.field_key <> %s AND (%s::text IS NULL OR e.entity_type_code = %s) "
-        "AND " + IS_SHOWN + " "
+        "AND " + _CAN_VERIFY + "AND " + IS_SHOWN + " "
         "AND NOT EXISTS (SELECT 1 FROM claim_event v WHERE v.claim_id = c.id "
         "AND v.event_type_code = %s) "
         "GROUP BY e.public_id, e.entity_type_code ORDER BY min(c.created_at), e.public_id "
         "LIMIT %s",
-        (WITHDRAWN, kind_code, kind_code, VERIFIED_EVENT, size + 1),
+        (WITHDRAWN, kind_code, kind_code, *_can_verify(editor), VERIFIED_EVENT, size + 1),
     )
     rows = editor.ledger.cursor.fetchall()
     return {
@@ -199,11 +219,11 @@ def waiting_ids(editor: Editor, kind_code: str | None, size: int) -> tuple[list[
     editor.ledger.cursor.execute(
         "SELECT e.public_id FROM claim c JOIN entity e ON e.id = c.entity_id "  # noqa: S608 - constant SQL only
         "WHERE c.field_key <> %s AND (%s::text IS NULL OR e.entity_type_code = %s) "
-        "AND " + IS_SHOWN + " "
+        "AND " + _CAN_VERIFY + "AND " + IS_SHOWN + " "
         "AND NOT EXISTS (SELECT 1 FROM claim_event v WHERE v.claim_id = c.id "
         "AND v.event_type_code = %s) "
         "GROUP BY e.public_id ORDER BY min(c.created_at), e.public_id LIMIT %s",
-        (WITHDRAWN, kind_code, kind_code, VERIFIED_EVENT, size + 1),
+        (WITHDRAWN, kind_code, kind_code, *_can_verify(editor), VERIFIED_EVENT, size + 1),
     )
     found = [str(row[0]) for row in editor.ledger.cursor.fetchall()]
     return found[:size], len(found) > size

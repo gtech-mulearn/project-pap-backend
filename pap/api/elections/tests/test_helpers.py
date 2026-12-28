@@ -35,11 +35,27 @@ def test_as_int() -> None:
 def test_positions_share_rank_on_a_tie() -> None:
     assert positions([300, 300, 100]) == [1, 1, 3]
     assert positions([]) == []
+    assert positions([300, 100, None, None]) == [1, 2, None, None]
 
 
-def test_vote_order_most_first_missing_first() -> None:
+def test_vote_order_most_first_missing_last() -> None:
     assert vote_order([10, 30, 20]) == [1, 2, 0]
-    assert vote_order([10, None, 20]) == [1, 2, 0]
+    assert vote_order([10, None, 20]) == [2, 0, 1]
+
+
+def test_margin_is_over_the_best_other_candidate() -> None:
+    assert margin_votes([500, 300, 100], 0) == 200
+    assert margin_votes([500, 500, 100], 1) == 0
+
+
+def test_no_margin_when_a_count_is_missing_or_contradicts_the_winner() -> None:
+    assert margin_votes([500, 300, None], 0) is None
+    assert margin_votes([500, None], 1) is None
+    assert margin_votes([500, 300], 1) is None
+    fig = contest_figures([None, 900, 400], [False, True, False], None, 2000, 1500)
+    assert fig.order == [1, 2, 0]
+    assert fig.positions == [1, 2, None]
+    assert fig.margin_votes is None and fig.margin_pct_points is None
 
 
 def test_tie_in_votes_keeps_declared_winner() -> None:

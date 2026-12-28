@@ -105,3 +105,20 @@ def test_a_release_is_never_changed(tmp_path: Path) -> None:
         build("2031-08")
     with pytest.raises(CommandError, match="version"):
         build("august")
+
+
+def test_changes_are_told_from_the_claims_of_the_release_before(tmp_path: Path) -> None:
+    """A claim is listed as new because the release before does not hold it, whatever its time:
+    an upload still running at that release began before it."""
+    load(tmp_path / "in")
+    build("2031-08")
+    folder = tmp_path / "media" / "releases"
+    path = folder / "2031-08" / "data" / "claims.csv"
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    path.write_text("".join(lines[:-1]), encoding="utf-8")  # as if it was not saved yet
+    build("2031-09")
+    [change] = table(folder / "2031-09", "changes")
+    assert change["claim_id"] == lines[-1].split(",")[0]
+    (folder / "2031-09" / "data" / "claims.csv").unlink()
+    with pytest.raises(CommandError, match="to compare with"):
+        build("2031-10")

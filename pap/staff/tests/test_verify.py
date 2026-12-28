@@ -188,3 +188,25 @@ def test_bulk_verify_all_waiting_of_a_kind(client: Client, loaded: None) -> None
     assert bulk(client, {"items": []}).status_code == 400
     assert bulk(client, {"items": [{"id": "x"}], "all": {}}).status_code == 400
     assert bulk(client, {"nope": 1}).status_code == 400
+
+
+@override_settings(**ON)
+def test_verify_all_moves_past_what_it_cannot_verify(
+    client: Client, loaded: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Withdrawn records wait the longest and would fill every batch."""
+    gone = bare_person("Test Withdrawn")
+    accepted = {"reason": REASON, "accept_warnings": ["hides_public_page"]}
+    withdrawn = send(client, "delete", url(gone), accepted)
+    assert withdrawn.status_code == 200, withdrawn.json()
+    monkeypatch.setattr("pap.staff.verify.MAX_BULK", 1)
+    total = 0
+    for _ in range(60):
+        data = bulk(client, {"all": {"kind": "person"}}).json()["data"]
+        assert data["skipped"] == []
+        total += data["verified_records"]
+        if not data["more"]:
+            break
+    assert total >= 2 and data["more"] is False
+    listed = client.get("/staff/v1/unverified", {"kind": "person"}).json()["data"]["records"]
+    assert listed == []

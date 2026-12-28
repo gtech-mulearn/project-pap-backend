@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 from uuid import UUID
 
 from pap.ingest import ids, text
 from pap.ingest.collection.constants import ELECTION_NOISE_WORDS
 from pap.ingest.ledger import Ledger
+from pap.shared.constants import WITHDRAWN
 from pap.util.names import local_name_key
 
 _SEAT_LABEL = re.compile(r"^\s*(?:(?:AC|PC)\s*)?(\d+)\s*[-\u2013\u2014.:]?\s*(.*)$", re.IGNORECASE)
@@ -28,6 +30,32 @@ class Ref:
     kind: str  # ac, pc, local_body, ward, district, state, election, party, front, ...
     name: str = ""
     extra: Any = None
+
+
+@dataclass(frozen=True)
+class HeldTerm:
+    """An office term recorded for a post, and who holds it once merges are followed."""
+
+    id: UUID
+    public_id: str
+    person_id: UUID
+    kept_id: UUID
+    term_key: str
+    start_on: date | None
+    end_on: date | None
+    withdrawn: bool
+
+    def same_term(self, term_key: str, start: date) -> bool:
+        """Of the same House term (the first holder's key, or a successor's "key@date"), or
+        starting the same day."""
+        return (
+            self.term_key == term_key
+            or self.term_key.startswith(f"{term_key}@")
+            or self.start_on == start
+        )
+
+    def ended_by(self, day: date) -> bool:
+        return self.end_on is not None and self.end_on <= day
 
 
 def name_key(value: Any) -> str:
@@ -331,21 +359,44 @@ class Resolver:
 
     # ------------------------------------------------------------ people
 
-    def office_holder(
-        self, post_id: UUID, term_key: str, start_on: Any
-    ) -> tuple[UUID, str, UUID] | None:
-        """The term (and its person) already recorded for this post and term, if any."""
+    def office_terms(self, post_id: UUID) -> list[HeldTerm]:
+        """Every term recorded for this post, oldest record first; withdrawn ones too."""
         rows = self._rows(
-            "SELECT t.id, e.public_id, t.person_id FROM office_term t "
-            "JOIN entity e ON e.id = t.id "
+            "SELECT t.id, e.public_id, t.person_id, coalesce(p.target_person_id, t.person_id), "
+            "t.term_key, c.start_on, c.end_on, coalesce((SELECT w.value = 'true'::jsonb "
+            " FROM claim w WHERE w.state_code = t.state_code AND w.entity_id = t.id "
+            " AND w.field_key = %s ORDER BY w.valid_from DESC, w.chain_seq DESC LIMIT 1), false) "
+            "FROM office_term t JOIN entity e ON e.id = t.id "
             "LEFT JOIN office_term_current c ON c.entity_id = t.id "
-            "WHERE t.post_id = %s AND (t.term_key = %s OR c.start_on = %s) "
-            "ORDER BY t.created_at LIMIT 1",
-            (post_id, term_key, start_on),
+            "LEFT JOIN person_redirect p ON p.retired_person_id = t.person_id "
+            "WHERE t.post_id = %s ORDER BY t.created_at, e.public_id",
+            (WITHDRAWN, post_id),
         )
-        if not rows:
-            return None
-        return UUID(str(rows[0][0])), rows[0][1], UUID(str(rows[0][2]))
+        return [
+            HeldTerm(UUID(str(i)), pid, UUID(str(who)), UUID(str(kept)), key, start, end, gone)
+            for i, pid, who, kept, key, start, end, gone in rows
+        ]
+
+    def kept_person(self, person_id: UUID) -> UUID:
+        """The person an editor merged this one into, or the person themselves."""
+        row = self.ledger.fetchone(
+            "SELECT target_person_id FROM person_redirect WHERE retired_person_id = %s",
+            (person_id,),
+        )
+        return UUID(str(row[0])) if row else person_id
+
+    def person_name_keys(self, person_id: UUID) -> set[str]:
+        """The key of every English spelling recorded for a person and for everyone an editor
+        merged with them: the sheet may still use the spelling of the record merged away."""
+        kept = self.kept_person(person_id)
+        rows = self._rows(
+            "SELECT DISTINCT value #>> '{}' FROM claim WHERE field_key = 'name.en' "
+            "AND entity_id IN (SELECT %s::uuid UNION SELECT retired_person_id "
+            "FROM person_redirect WHERE target_person_id = %s)",
+            (kept, kept),
+        )
+        names = [str(r[0]) for r in rows if r[0]] or [self.person_name(kept)]
+        return {name_key(text.person_name(name)) for name in names}
 
     def person_name(self, person_id: UUID) -> str:
         row = self.ledger.fetchone(

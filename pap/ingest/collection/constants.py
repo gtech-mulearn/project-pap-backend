@@ -154,5 +154,7 @@ RTI_STATES = {
     "appeal_filed": "filed",
     "closed": "closed",
 }
+# A request only moves forward through these, whatever an older sheet still says.
+RTI_ORDER = ("prepared", "filed", "replied", "closed")
 # Words dropped when comparing election names ("Kerala Assembly election 2026").
 ELECTION_NOISE_WORDS = frozenset({"election", "elections", "general"})

@@ -319,7 +319,7 @@ def test_the_quick_totals_equal_the_rule(seed: Seed) -> None:
     tie = seed.work("tie", places=("ward2",))
     seed.event(tie, "b", "technical_sanction", new, 30)
     seed.event(tie, "a", "administrative_sanction", new, 40)
-    unknown = seed.work("latest-has-no-amount")
+    unknown = seed.work("latest-has-no-amount")  # its 900 still stands
     seed.event(unknown, "a", "administrative_sanction", old, 900)
     seed.event(unknown, "b", "revised_order", new)
     hidden = seed.work("hidden")
@@ -346,7 +346,7 @@ def test_the_quick_totals_equal_the_rule(seed: Seed) -> None:
             out.append(quick)
         return out
 
-    assert check()[0] == {"sanctioned_paise": 700 + 40 + 61 + 101, "works_left_out": 1}
-    assert check()[2]["works_left_out"] == 5  # wide, and four in the body, whose share is not known
+    assert check()[0] == {"sanctioned_paise": 700 + 40 + 900 + 61 + 101, "works_left_out": 1}
+    assert check()[2]["works_left_out"] == 6  # wide, and five in the body, whose share is not known
     seed.claims(seed.body_overlap, {"electors_in_part": 300})
     check()

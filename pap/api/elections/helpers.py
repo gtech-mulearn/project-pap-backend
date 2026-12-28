@@ -6,7 +6,7 @@ rules (the old candidacy_result and contest_result views):
 - the vote share of a candidate is votes / (all candidates' votes + NOTA) * 100, 2 places;
 - the position is the rank by votes (equal votes share a position);
 - the winner is the official declaration (claim `result` = 'won'), never inferred from votes;
-- the margin is the winner's votes minus the runner-up's (second in vote order);
+- the margin is the winner's votes minus the runner-up's (the best placed other candidate);
 - turnout is votes polled * 100 / electors, 2 places.
 
 The plain calculations come first so they can be tested without a database.
@@ -64,15 +64,17 @@ def percent(part: int | None, whole: int | None) -> Decimal | None:
 
 
 def vote_order(votes: Sequence[int | None]) -> list[int]:
-    """Indexes of the candidates, most votes first (a missing count sorts first, as in SQL)."""
-    return sorted(range(len(votes)), key=lambda i: (votes[i] is not None, -(votes[i] or 0)))
+    """Indexes of the candidates, most votes first (a missing count sorts last)."""
+    return sorted(range(len(votes)), key=lambda i: (votes[i] is None, -(votes[i] or 0)))
 
 
-def positions(sorted_votes: Sequence[int | None]) -> list[int]:
-    """SQL rank(): equal votes share a position and the next one skips (1, 1, 3)."""
-    out: list[int] = []
+def positions(sorted_votes: Sequence[int | None]) -> list[int | None]:
+    """SQL rank(): equal votes share a position and the next one skips (1, 1, 3). A candidate
+    whose votes are not recorded has no position."""
+    out: list[int | None] = []
     for i, v in enumerate(sorted_votes):
-        out.append(out[-1] if i and v == sorted_votes[i - 1] else i + 1)
+        tied = i > 0 and v == sorted_votes[i - 1]
+        out.append(None if v is None else out[-1] if tied else i + 1)
     return out
 
 
@@ -101,11 +103,18 @@ def votes_total(votes: Sequence[int | None]) -> int | None:
 
 
 def margin_votes(sorted_votes: Sequence[int | None], winner_index: int | None) -> int | None:
-    """The winner's votes minus those of the second candidate in vote order."""
+    """The winner's votes minus those of the best placed other candidate.
+
+    None when any count is missing (that candidate may be the runner-up), and when another
+    candidate has more votes than the declared winner (the figures contradict each other)."""
     if winner_index is None or len(sorted_votes) < 2:
         return None
-    first, second = sorted_votes[winner_index], sorted_votes[1]
-    return None if first is None or second is None else first - second
+    first = sorted_votes[winner_index]
+    others = [v for i, v in enumerate(sorted_votes) if i != winner_index]
+    known = [v for v in others if v is not None]
+    if first is None or len(known) < len(others) or first < max(known):
+        return None
+    return first - max(known)
 
 
 @dataclass
@@ -113,7 +122,7 @@ class ContestFigures:
     """The worked-out numbers of one contest, candidates in vote order."""
 
     order: list[int]
-    positions: list[int]
+    positions: list[int | None]
     shares: list[Decimal | None]
     valid_votes_calculated: int | None
     turnout_pct: Decimal | None
@@ -163,7 +172,7 @@ class CandidateRow:
     postal_votes: int | None
     votes: int | None
     vote_share_pct: Decimal | None
-    position: int
+    position: int | None  # None: the votes are not recorded
     declared_winner: bool | None  # None: no result is recorded
     fact_refs: dict[str, Any]
     person_id: UUID | None = None

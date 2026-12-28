@@ -46,16 +46,21 @@ def lok_sabha_seats() -> list[PlaceCurrent]:
     return list(PlaceCurrent.objects.filter(seat_type_code="pc").order_by("eci_number"))
 
 
+def inside_lok_sabha_seats() -> set[UUID]:
+    """Every place in any Lok Sabha seat, once: a local body that lies in two of them must
+    not be counted twice."""
+    return descendant_ids_of_all(seat.public_id for seat in lok_sabha_seats())
+
+
 def seat_counts(scope: PlaceCurrent | None) -> dict[PartyKey, dict[str, int]]:
     """Seats per party or front (entity ID) and level inside one place; without a place,
-    summed over every Lok Sabha seat. A seat is counted once per office term. A front counts
+    inside all Lok Sabha seats together. A seat is counted once per office term. A front counts
     the parties in it today, as its own page does. INDEPENDENT and NOT_ON_RECORD hold the
     seats with no party to show."""
-    scopes = [scope] if scope else lok_sabha_seats()
+    places = descendant_ids(scope) if scope else inside_lok_sabha_seats()
     by_party: dict[PartyKey, Counter[str]] = {}
-    for item in scopes:
-        for (level, key), seats in representation_by_party(descendant_ids(item)).items():
-            by_party.setdefault(key, Counter())[level] += seats
+    for (level, key), seats in representation_by_party(places).items():
+        by_party.setdefault(key, Counter())[level] += seats
     today = timezone.localdate()
     members: dict[UUID, set[UUID]] = {}
     for m in memberships():
@@ -82,14 +87,13 @@ def counted_party_ids(party: PartyCurrent) -> set[UUID]:
 
 
 def seats_in_lok_sabha_seats(party: PartyCurrent) -> dict[str, int]:
-    """{level: seats} of one party (for a front, of its parties today), summed over every
-    Lok Sabha seat, as the party list counts them."""
+    """{level: seats} of one party (for a front, of its parties today), inside all Lok
+    Sabha seats together, as the party list counts them."""
     ids = counted_party_ids(party)
     out: dict[str, int] = {}
-    for seat in lok_sabha_seats():
-        for (level, party_id), seats in representation_by_party(descendant_ids(seat)).items():
-            if party_id in ids:
-                out[level] = out.get(level, 0) + seats
+    for (level, party_id), seats in representation_by_party(inside_lok_sabha_seats()).items():
+        if party_id in ids:
+            out[level] = out.get(level, 0) + seats
     return out
 
 

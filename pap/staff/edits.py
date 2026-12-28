@@ -35,7 +35,7 @@ from pap.ingest import text
 from pap.ingest.ledger import Ledger, SourceRow
 from pap.ingest.projector import Projector, Shown, as_date, is_withdrawn, shown_claims
 from pap.ingest.workbooks import SourceDef
-from pap.shared.constants import SHARED_POSTS, WITHDRAWN
+from pap.shared.constants import NATIONAL_STATE, SHARED_POSTS, WITHDRAWN
 from pap.staff import checks
 from pap.staff import registry as r
 from pap.staff.actor import STAFF_CONSOLE
@@ -245,6 +245,24 @@ class Editor:
                 "out_of_scope",
                 f"Your role does not cover records of state {state!r}.",
                 {"state": state, "roles": list(self.roles)},
+            )
+
+    def allowed_states(self) -> list[str] | None:
+        """The states `allow` accepts for this request; None when it limits nothing."""
+        if self.principal is None or not self.roles or self.principal.is_admin:
+            return None
+        if any(g.national and g.role in self.roles for g in self.principal.grants):
+            return None
+        named = {g.state for g in self.principal.grants if g.state} | {NATIONAL_STATE}
+        return sorted(s for s in named if self.principal.covers(s, self.roles))
+
+    def allow_record(self, entity_id: UUID | str | None) -> None:
+        """`allow` for the state of a record named by its entity ID (None: nothing named)."""
+        if entity_id is not None:
+            self.allow(
+                self.ledger.fetch_required(
+                    "SELECT state_code FROM entity WHERE id = %s", (entity_id,)
+                )[0]
             )
 
     def lock(self, record: Record) -> None:
@@ -628,6 +646,8 @@ class Editor:
             valid_from = self._valid_from(key, before, request)
             source = explicit or self.editorial_source(record, before)
             self.check_document(kind, {key}, source)
+            if new is not None:  # clearing a value needs no document of its own
+                self.check_collector(kind, {key}, source)
             ref = self.ledger.correct(
                 record.entity_id,
                 record.state,
@@ -927,7 +947,7 @@ class Editor:
         another live membership of the same party (in any front)."""
         span_before = (as_date(before.get("from_on")), as_date(before.get("to_on")))
         span_after = (as_date(after.get("from_on")), as_date(after.get("to_on")))
-        if span_before == span_after:
+        if before and span_before == span_after:
             return []
         self.ledger.cursor.execute(
             "SELECT e.id, e.public_id, e.state_code FROM front_membership m "
@@ -972,7 +992,7 @@ class Editor:
         committee's member post is shared, so it is left out."""
         span_before = (as_date(before.get("start_on")), as_date(before.get("end_on")))
         span_after = (as_date(after.get("start_on")), as_date(after.get("end_on")))
-        if span_before == span_after:
+        if before and span_before == span_after:
             return []
         role = self.ledger.fetch_required(
             "SELECT p.role_code FROM office_term t JOIN post p ON p.id = t.post_id WHERE t.id = %s",
@@ -1435,6 +1455,10 @@ class Editor:
             clashes += self._one_at_a_time(record, {}, values, *spans)
         if record.kind.extra.get("whole_alone"):
             clashes += self._whole_alone(record, {}, values)
+        if record.kind.extra.get("one_sitting_holder"):
+            clashes += self._overlapping_terms(record, {}, values)
+        if record.kind.extra.get("one_front_at_a_time"):
+            clashes += self._overlapping_memberships(record, {}, values)
         if clashes:
             raise EditError(
                 409,

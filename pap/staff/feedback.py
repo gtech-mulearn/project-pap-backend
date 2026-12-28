@@ -107,11 +107,7 @@ def add_reply(editor: Editor, reference: str, body: Any) -> dict[str, Any]:
         raise bad(f"`text` {problem}")
     key = _uuid(body.get("reply_key"), "reply_key")
     row = triage._report(editor, reference, lock=True)
-    if row[13] is not None:
-        home = editor.ledger.fetch_required(
-            "SELECT state_code FROM entity WHERE id = %s", (row[13],)
-        )
-        editor.allow(home[0])
+    editor.allow_record(row[13])
     earlier = editor.ledger.fetchone(
         "SELECT id, report_id FROM report_reply WHERE reply_key = %s", (key,)
     )
@@ -135,6 +131,13 @@ def add_reply(editor: Editor, reference: str, body: Any) -> dict[str, Any]:
         (row[0], key, text),
     )
     return {"reference": reference, "reply_id": str(found[0]), "added": True}
+
+
+def check_scope(editor: Editor, reference: str) -> None:
+    """Refuse to email about a record of a state the signed-in person does not cover."""
+    from pap.staff import triage
+
+    editor.allow_record(triage._report(editor, reference)[13])
 
 
 def deliver(alias: str, actor_id: UUID, reference: str, reply_id: UUID) -> dict[str, Any]:

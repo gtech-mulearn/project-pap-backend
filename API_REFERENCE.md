@@ -28,6 +28,41 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 28 December 2026: fixes from a review of the whole code (on `dev`, not deployed yet)
+
+No database change.
+
+Public API:
+
+- **Breaking: `position` of a candidate can be `null`**, on `GET /contests/{id}` and in a person's elections. It means the candidate's votes are not recorded. Before, such a candidate was listed first, with position 1. They now come last.
+- **Fixed: `margin_votes` and `margin_pct_points`** compare the winner with the best placed other candidate. They are `null` when any candidate's votes are missing, or when another candidate has more votes than the declared winner.
+- **Fixed: who holds a post today.** A term whose `end_on` is still to come is current. A term that has not begun is not.
+- **Fixed: `sanctioned_paise` of a work** is the latest amount an order states. A later order that names no amount no longer empties it. The totals of a works list change with it.
+- **Fixed: `seats` of a party or front** over all Lok Sabha seats count each seat once. Before, the members of a local body that lies in two Lok Sabha seats counted twice.
+
+Staff API:
+
+- **Security: the state scope is now checked on more writes.** `403 out_of_scope` also answers for: images and documents, checking a reader's report, sending a reply again, adding, editing, answering and closing an RTI request, and keeping people apart or rejecting an item in the match queue.
+- **Changed: `POST /staff/v1/records/{id}/contests/all-seats` adds up to 500 contests in one request** and answers `remaining`. Send it again until `remaining` is 0. It uses only the seats of the delimitation in force in the election's year (for wards, of each local body).
+- **Fixed: "verify all" and `GET /staff/v1/unverified`** leave out withdrawn records, merged people and kinds that cannot be opened. "Verify all" also leaves out states the checker does not cover. Before, these filled every batch, so the rest was never reached.
+- **Fixed: restoring an office term or a front membership** answers `409 would_clash` when it overlaps a live one.
+- **Fixed: an edit without a source** answers `422 needs_official_document` for money, cases and results when the value it corrects came from collected data.
+- **Fixed: a withdrawn candidacy no longer stops a person merge.**
+- **Fixed: ward options for a local body election** (`for_election`) are no longer empty.
+- **Fixed: the coverage grid** no longer follows withdrawn or ended links between places.
+
+Loading a sheet:
+
+- Works sanctioned by one order each get their own record. Before, only the last one was kept.
+- A corrected seat, local body or ward moves the work: the old link is withdrawn, and no second work is made. Links that staff added stay.
+- A successor in the same House or council term is loaded when the earlier term has ended.
+- A withdrawn office term no longer holds the post, and a merged person is recognised.
+- One document can be evidence for several works of a promise.
+- An RTI request never moves back to an earlier state, and an empty cell clears nothing.
+- What an editor saves during an upload is no longer counted as part of the file.
+
+Records loaded wrongly before change only when their sheet is loaded again.
+
 ### 28 December 2026: the 14 districts are back, with their places
 
 - **Data: `GET /api/v1/places?type=district` returns the 14 districts of the state again** (issue #75), each with its official LGD code in the ID, such as `.../state:kl/district:555` for Ernakulam. All 32 seats and 31 local bodies name their district again in `districts`, so `?within={district}` lists them: Ernakulam has 14 Assembly seats, 4 Lok Sabha seats and 31 local bodies. A Lok Sabha seat can name two districts (Chalakudy: Ernakulam and Thrissur). Its `district` is then null, so read `districts`.
@@ -4157,7 +4192,8 @@ One contest with every candidate.
 |---|---|
 | `electors`, `votes_polled`, `valid_votes`, `rejected_votes`, `nota_votes`, `tendered_votes` | Official totals (facts). |
 | `valid_votes_calculated` | The sum of the candidates' votes, given for every contest with candidate votes. **`valid_votes` and this field both leave out NOTA.** `valid_votes` is the figure printed in the official document and is `null` when that document is not loaded, so use `valid_votes_calculated` to compare contests. |
-| `turnout_pct`, `margin_votes`, `margin_pct_points` | Computed. |
+| `turnout_pct`, `margin_votes`, `margin_pct_points` | Computed. The margin is `null` when no winner or not every candidate's votes are recorded. |
+| `candidates[].position` | The rank by votes. Equal votes share a position. `null` when the candidate's votes are not recorded. |
 | `candidates` | Every candidate, in result order, with person, party, votes, vote share and whether they won. |
 | `candidates[].declared_winner` | A fact with `value` `true` for the recorded winner, `{"value": false}` for a candidate who did not win, `null` when no result is recorded. The candidate with the most votes is never assumed to be the winner. |
 
@@ -9348,7 +9384,8 @@ Here the by-election formed no House term in PAP yet, so `legislature_term_id` i
 
 Adds a contest for every seat of the election's type in its state (for example all 140 Assembly seats), with one source and reason. `{id}` is the election. Body: `{"source": {…}, "reason": "…"}`. Editors only.
 
-- All or nothing, up to 500 records. Seats that already have a contest in this election are listed in `already_there` and not added again, so sending it twice adds nothing.
+- Each request is all or nothing and adds up to 500 contests. `remaining` says how many seats still wait: send the same request again until it is 0. Seats that already have a contest in this election are listed in `already_there` and not added again.
+- Only the seats of the delimitation in force in the election's year are used (the latest one not after it; for wards, of each local body).
 - `?check=1` previews the list and saves nothing.
 - `400` if PAP holds no seats of that type in the state yet.
 

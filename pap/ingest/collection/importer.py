@@ -33,6 +33,7 @@ from pap.ingest.collection.constants import (
     ELECTION_TYPES,
     NOT_STORED_TABS,
     PRIVATE_TABS,
+    RTI_ORDER,
     RTI_STATES,
     SEAT_POSTS,
     START_KINDS,
@@ -44,7 +45,7 @@ from pap.ingest.collection.constants import (
     WARD_POST_CODES,
 )
 from pap.ingest.collection.reader import Collection, Row
-from pap.ingest.collection.resolve import Ref, Resolver, name_key
+from pap.ingest.collection.resolve import HeldTerm, Ref, Resolver, name_key
 from pap.ingest.constants import CURRENCY, FUND_STAGE_FIELDS, SCHEMA_VERSION
 from pap.ingest.ledger import Ledger, SourceRow
 from pap.ingest.photos import PhotoFile, find_photo
@@ -57,6 +58,7 @@ from pap.shared.constants import (
     PLACE_LOCAL_BODY,
     PLACE_LOK_SABHA,
     PLACE_WARD,
+    WITHDRAWN,
 )
 from pap.util.emails import email_sha256
 
@@ -116,6 +118,10 @@ class CollectionImporter:
         self.result = LoadResult()
         self._sheet_ids: dict[str, UUID] = {}
         self._checkers: dict[str, UUID | None] = {}
+        # The row that keeps an ID several rows would share (_shared_id): ID -> row key.
+        self._owners: dict[str, str | None] = {}
+        self._alike: dict[str, dict[tuple[Any, ...], list[Row]]] = {}  # _rows_alike
+        self._loaded_as: dict[str, dict[str, tuple[UUID, UUID | None]]] = {}  # _was
         # The row that first used each money step's key in this run (w_money).
         self._steps: dict[str, str] = {}
         self._source_titles = {r.key: r.get("title") for r in found.ok("Sources")}
@@ -1267,14 +1273,28 @@ class CollectionImporter:
                 "post",
                 {"place_id": place.id, "role_code": post, "post_key": post_key},
             )
-        holder = self.resolve.office_holder(post_id, term_key, start)
-        if holder and holder[2] != person_id:
-            raise RowSkip(
-                f"this post is already held by {self.resolve.person_name(holder[2])!r} in term "
-                f"{term_key}; "
-                f"the row names {name!r} (check the term start, or correct the earlier record)"
+        terms = self.resolve.office_terms(post_id)
+        held = self._own_term(terms, term_key, start, {self.resolve.kept_person(person_id)})
+        if held is not None:
+            term_public, term_key = held.public_id, held.term_key
+            person_id, person_public = held.person_id, self._public(held.person_id)
+        else:
+            sitting = next(
+                (t for t in terms if self._still_held(t, term_key, start, row.get("end_on"))), None
             )
-        term_public = holder[1] if holder else ids.office_term(post_public, term_key)
+            if sitting is not None:
+                raise RowSkip(
+                    f"this post is already held by {self.resolve.person_name(sitting.kept_id)!r} "
+                    f"in term {term_key}; the row names {name!r} (check the term start, or "
+                    "correct the earlier record)"
+                )
+            # A successor in the same term is keyed by the day they took over; the first
+            # holder keeps the term's own key.
+            taken = {t.term_key for t in terms}
+            free = [term_key, f"{term_key}@{start.isoformat()}"]
+            free += [f"{free[1]}-{n}" for n in range(2, len(taken) + 3)]
+            term_key = next(k for k in free if k not in taken)
+            term_public = ids.office_term(post_public, term_key)
         term_id = self.entity(
             term_public,
             "office_term",
@@ -1350,8 +1370,10 @@ class CollectionImporter:
         key = name_key(text.person_name(name))
         # 1. This post's holder in this term: the same office term, found again on a re-upload.
         post_id = self.resolve.entity(ids.post(place.public_id, post, post_key))
-        holder = self.resolve.office_holder(post_id, term_key, start) if post_id else None
-        found = holder[2] if holder and self._named(holder[2], key) else None
+        terms = self.resolve.office_terms(post_id) if post_id else []
+        named = {t.kept_id for t in terms if self._named(t.kept_id, key)}
+        holder = self._own_term(terms, term_key, start, named)
+        found = holder.person_id if holder else None
         seat = place
         if found is None and post in STATE_POSTS:
             # 2. A minister: the member who holds the seat in the place column on that date
@@ -1373,8 +1395,29 @@ class CollectionImporter:
         self._keep_match_input(row, person[0], seat, start, None)
         return person
 
+    def _own_term(
+        self, terms: list[HeldTerm], term_key: str, start: date, people: set[UUID]
+    ) -> HeldTerm | None:
+        """The term of one of these people that a row is about: the one starting that day, else
+        theirs in the same House term, unless it had ended by then (they left and came back).
+        A term staff withdrew is still theirs: a reload never brings it back as a new one."""
+        same = [t for t in terms if t.kept_id in people and t.same_term(term_key, start)]
+        same.sort(key=lambda t: (t.withdrawn, t.start_on != start))
+        return next((t for t in same if t.start_on == start or not t.ended_by(start)), None)
+
+    @staticmethod
+    def _still_held(term: HeldTerm, term_key: str, start: date, end: date | None) -> bool:
+        """Whether someone else's term leaves no room for one from `start` to `end`."""
+        before = end is not None and term.start_on is not None and end <= term.start_on
+        return (
+            not term.withdrawn
+            and term.same_term(term_key, start)
+            and not term.ended_by(start)
+            and not before
+        )
+
     def _named(self, person_id: UUID, key: str) -> bool:
-        return name_key(text.person_name(self.resolve.person_name(person_id))) == key
+        return key in self.resolve.person_name_keys(person_id)
 
     def _seat_holder(self, seat: Ref, on: date, key: str) -> UUID | None:
         rows = self.ledger.cursor
@@ -1782,7 +1825,9 @@ class CollectionImporter:
         # Identity from keys a correction never changes: the official order number, else the
         # row's own key (never reused on the sheet). A corrected title, year or amount then
         # supersedes the old value on the same work instead of making a second work.
-        # A work first recorded without a seat keeps that key when its seat is filled in later.
+        # A work first recorded without a seat keeps that key when its seat is filled in later,
+        # and one whose seat is corrected is found by the row that loaded it before.
+        # Works sanctioned by one order each have a row: the first keeps the order's own ID.
         by_row = [
             ids.work(self.state, str(scheme.extra), f"row-{ids.key_hash(place, row.key)}")
             for place in ([seat.public_id] if seat else []) + ["no-seat"]
@@ -1791,9 +1836,9 @@ class CollectionImporter:
         if known is not None:  # the work was first recorded before it had an order number
             public_id = known
         elif order:
-            public_id = ids.work(self.state, str(scheme.extra), text.slugify(order)[:80])
+            public_id = self._ordered_work(row, scheme, str(order))
         else:
-            public_id = by_row[0]
+            public_id = self._work_of_row(row, scheme) or by_row[0]
         entity_id = self.entity(public_id, "work", self.state, "work", {})
         if order:
             self.ledger.external_id(
@@ -1813,9 +1858,11 @@ class CollectionImporter:
             entity_id, self.state, values, self.when(row), row, seat.id if seat else None
         )
         places = [seat] if seat else []
+        unknown = False
         if row.get("local_body"):
             body = self.resolve.local_body(row.get("local_body"))
             if body is None:
+                unknown = True
                 self.warn(
                     row,
                     f"local body {row.get('local_body')!r} is not known; not linked",
@@ -1826,9 +1873,11 @@ class CollectionImporter:
                 for number in row.get("ward_numbers") or []:
                     ward, problem = self.resolve.ward(body, number)
                     if ward is None:
+                        unknown = True
                         self.warn(row, f"{problem}; not linked", "ward_numbers")
                     else:
                         places.append(ward)
+        self._drop_old_places(row, entity_id, {p.id for p in places}, bodies_known=not unknown)
         for place in places:
             link = ids.work_place(public_id, place.public_id)
             self.entity(
@@ -1859,6 +1908,141 @@ class CollectionImporter:
             {"title": refs.get("title.en"), "scheme": refs.get("scheme_id")},
         )
         return Done(entity_id, public_id, {"seat": seat})
+
+    def _was(self, row: Row) -> tuple[UUID, UUID | None] | None:
+        """The record this row was last loaded as, and the source it cited (the audit trail)."""
+        if row.tab not in self._loaded_as:
+            self.ledger.cursor.execute(
+                "SELECT DISTINCT ON (r.row_key) r.row_key, r.matched_entity_id, "
+                "r.source_record_id FROM import_row r JOIN entity e ON e.id = r.matched_entity_id "
+                "WHERE starts_with(r.row_key, %s) AND e.state_code = %s "
+                "ORDER BY r.row_key, r.created_at DESC, r.id DESC",
+                (f"{row.tab}!", self.state),
+            )
+            self._loaded_as[row.tab] = {
+                key: (UUID(str(entity)), UUID(str(source)) if source else None)
+                for key, entity, source in self.ledger.cursor.fetchall()
+            }
+        return self._loaded_as[row.tab].get(f"{row.tab}!{row.key}")
+
+    def _rows_alike(self, row: Row, key_of: Callable[[Row], tuple[Any, ...]]) -> list[Row]:
+        """The rows of this row's tab with the same key, itself included, in sheet order."""
+        if row.tab not in self._alike:
+            groups = self._alike[row.tab] = {}
+            for each in self.found.rows.get(row.tab, []):
+                if not each.skipped:
+                    groups.setdefault(key_of(each), []).append(each)
+        return self._alike[row.tab].get(key_of(row), [row])
+
+    def _shown(self, entity_id: UUID, field_key: str) -> Any:
+        found = self.ledger.fetchone(
+            "SELECT value #>> '{}' FROM claim WHERE entity_id = %s AND field_key = %s "
+            "ORDER BY valid_from DESC, chain_seq DESC LIMIT 1",
+            (entity_id, field_key),
+        )
+        return found[0] if found else None
+
+    def _shared_id(
+        self,
+        row: Row,
+        rows: list[Row],
+        base: str,
+        own: Callable[[Row], str],
+        shows: Callable[[Row, UUID], bool],
+    ) -> str:
+        """The ID of a row when several `rows` of the file would share the ID `base`.
+
+        One keeps it: the row it was loaded from before, best the one whose value it shows
+        (`shows`); on a first load, the first. Each other row has an ID of its own, which it
+        keeps from then on, also when the file no longer holds the row it shared with."""
+        if self.resolve.entity(own(row)) is not None:
+            return own(row)
+        if len(rows) < 2:
+            return base
+        if base not in self._owners:
+            waiting = [r for r in rows if self.resolve.entity(own(r)) is None]
+            there = self.resolve.entity(base)
+            if there is not None:
+                linked = [r for r in waiting if (self._was(r) or (None,))[0] == there]
+                showing = [r for r in linked or waiting if shows(r, there)]
+                waiting = showing or linked
+            self._owners[base] = waiting[0].key if waiting else None
+        return base if self._owners[base] == row.key else own(row)
+
+    def _ordered_work(self, row: Row, scheme: Ref, order: str) -> str:
+        """The ID of a work that has an official order number."""
+        slug = text.slugify(order)[:80]
+        rows = self._rows_alike(
+            row,
+            lambda r: (
+                name_key(r.get("fund_scheme")),
+                text.slugify(str(r.get("order_reference") or ""))[:80],
+            ),
+        )
+
+        def own(r: Row) -> str:
+            key = f"{slug[:60]}-{ids.key_hash(slug, r.key)[:10]}"
+            return ids.work(self.state, str(scheme.extra), key)
+
+        def shows(r: Row, work: UUID) -> bool:
+            return name_key(self._shown(work, "title.en")) == name_key(r.get("title_en"))
+
+        return self._shared_id(row, rows, ids.work(self.state, str(scheme.extra), slug), own, shows)
+
+    def _work_of_row(self, row: Row, scheme: Ref) -> str | None:
+        """A work without an order number whose seat was corrected on the sheet: the one this
+        row loaded before. Another sheet may use the same row key, so the scheme, the title and
+        the source must be the same too."""
+        was = self._was(row)
+        if was is None or was[1] != self.src(row).id:
+            return None
+        work = self._public(was[0])
+        same = self._shown(was[0], "scheme_id") == scheme.public_id and name_key(
+            self._shown(was[0], "title.en")
+        ) == name_key(row.get("title_en"))
+        return work if same and self.ledger.entity_type(was[0]) == "work" else None
+
+    def _drop_old_places(
+        self, row: Row, work: UUID, named: set[UUID], *, bodies_known: bool
+    ) -> None:
+        """Withdraw the place links an earlier load made that the row names no longer (a
+        corrected seat, local body or ward), and bring back one it names again. A link staff
+        added or withdrew is theirs. An empty cell says nothing, so it withdraws nothing."""
+        self.ledger.cursor.execute(
+            "SELECT l.id, l.place_id, e.entity_type_code, w.value = 'true'::jsonb, w.valid_from, "
+            "w.created_by = pap_current_user_id() FROM work_place l "
+            "JOIN entity e ON e.id = l.place_id JOIN entity x ON x.id = l.id "
+            "LEFT JOIN LATERAL (SELECT value, valid_from, created_by FROM claim c "
+            " WHERE c.state_code = l.state_code AND c.entity_id = l.id AND c.field_key = %s "
+            " ORDER BY c.valid_from DESC, c.chain_seq DESC LIMIT 1) w ON true "
+            "WHERE l.work_id = %s AND x.created_by = pap_current_user_id()",
+            (WITHDRAWN, work),
+        )
+        for link, place, kind, gone, since, ours in self.ledger.cursor.fetchall():
+            if UUID(str(place)) in named:
+                change = False if gone and ours else None
+            elif gone:
+                change = None
+            elif kind == "constituency":
+                change = True if row.get("assembly_seat") else None
+            elif kind == "ward":
+                change = True if bodies_known and row.get("ward_numbers") else None
+            else:
+                change = True if bodies_known and row.get("local_body") else None
+            if change is not None:
+                self.ledger.correct(
+                    UUID(str(link)),
+                    self.state,
+                    WITHDRAWN,
+                    change,
+                    max(self.today, since) if since else self.today,
+                    self.src(row),
+                    row.locator,
+                    {"en": "The collection sheet names another place for this work."}
+                    if change
+                    else {"en": "The collection sheet names this place again."},
+                )
+                self.result.touched.add(UUID(str(link)))
 
     def w_money(self, row: Row) -> Done:
         work = self.ref_row("Works", row.get("project_ref"))
@@ -2229,19 +2413,23 @@ class CollectionImporter:
 
     def w_evidence(self, row: Row) -> Done:
         promise = self.ref_row("Promises", row.get("promise_ref"))
-        work = None
+        work, named, several = None, [], False
         if row.get("project"):
             work = self.done.get(("Works", str(row.get("project"))))
             if work is None:
-                found = self.ledger.fetchone(
-                    "SELECT entity_id FROM external_id WHERE state_code = %s AND system_code = "
-                    "'work_order_reference' AND external_key = %s AND retired_at IS NULL",
-                    (self.state, str(row.get("project"))),
+                named = self.ledger.find_external_everywhere(
+                    self.state, "work_order_reference", str(row.get("project"))
                 )
-                work = (
-                    Done(UUID(str(found[0])), self._public(UUID(str(found[0])))) if found else None
+                work = Done(named[0], self._public(named[0])) if len(named) == 1 else None
+                several = len(named) > 1
+            if several:
+                self.warn(
+                    row,
+                    f"order {row.get('project')!r} sanctioned {len(named)} works; name the Works "
+                    "row key instead; not linked",
+                    "project",
                 )
-            if work is None:
+            elif work is None:
                 self.warn(
                     row,
                     f"project {row.get('project')!r} is not a Works row key or order number; not "
@@ -2250,7 +2438,26 @@ class CollectionImporter:
                 )
         source = self.src(row)
         key = f"{row.get('event_type')}@{row.get('event_on').isoformat()}#{source.hash12}"
-        public_id = ids.evidence(promise.public_id, key)
+        # One document may tell of several works of a promise: each row is its own link.
+        same = ("promise_ref", "event_type", "event_on", "source_ref")
+        rows = self._rows_alike(row, lambda r: tuple(r.get(k) for k in same))
+
+        def own_key(r: Row) -> str:
+            return f"{key}-{ids.key_hash(key, r.key)[:8]}"
+
+        def shows(r: Row, link: UUID) -> bool:
+            ref = self.done.get(("Works", str(r.get("project"))))
+            return bool(self._shown(link, "work_id") == (ref.public_id if ref else None))
+
+        public_id = self._shared_id(
+            row,
+            rows,
+            ids.evidence(promise.public_id, key),
+            lambda r: ids.evidence(promise.public_id, own_key(r)),
+            shows,
+        )
+        if public_id != ids.evidence(promise.public_id, key):
+            key = own_key(row)
         entity_id = self.entity(
             public_id,
             "evidence_link",
@@ -2316,7 +2523,7 @@ class CollectionImporter:
 
     def w_rti_request(self, row: Row) -> Done:
         place = self.place(row.get("place"))
-        state = RTI_STATES.get(row.get("state"), "filed")
+        stated = RTI_STATES.get(row.get("state"))
         # The office and request text are language maps (jsonb), like every text field.
         office = json.dumps({"en": row.get("office")}, ensure_ascii=False)
         params = (place.id, row.get("topic"), office, row.get("filed_on"))
@@ -2327,27 +2534,47 @@ class CollectionImporter:
             "AND filed_on IS NOT DISTINCT FROM %s ORDER BY created_at LIMIT 1",
             params,
         )
-        values = (
-            text.code(str(row.get("rti_letter"))),
-            row.get("our_reference"),
-            json.dumps({"en": f"RTI letter {row.get('rti_letter')}"}),
-            row.get("appeal_on"),
-            state,
-        )
+        letter = row.get("rti_letter")
+        dataset = text.code(str(letter)) if letter else None
         if found is None:
             found = self.ledger.fetch_required(
                 "INSERT INTO rti_request (target_entity_id, topic_code, receiving_office_name, "
                 "filed_on, dataset_code, request_reference, request_text, appeal_filed_on, "
                 "workflow_state_code) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-                (*params, *values),
+                (
+                    *params,
+                    dataset,
+                    row.get("our_reference"),
+                    json.dumps({"en": f"RTI letter {letter}" if letter else "RTI request"}),
+                    row.get("appeal_on"),
+                    stated or "filed",
+                ),
             )
         else:
+            # The staff console works on the same request: an empty cell clears nothing, the
+            # request's text stays, and the state only moves forward.
             self.ledger.cursor.execute(
-                "UPDATE rti_request SET dataset_code = %s, request_reference = %s, "
-                "request_text = %s, appeal_filed_on = %s, workflow_state_code = %s "
-                "WHERE id = %s AND (dataset_code, request_reference, request_text, "
-                "appeal_filed_on, workflow_state_code) IS DISTINCT FROM (%s, %s, %s, %s, %s)",
-                (*values, found[0], *values),
+                "UPDATE rti_request q SET dataset_code = n.dataset, request_reference = "
+                "n.reference, appeal_filed_on = n.appeal, workflow_state_code = n.state "
+                "FROM (SELECT id, coalesce(%s, dataset_code) AS dataset, "
+                " coalesce(%s, request_reference) AS reference, "
+                " coalesce(%s::date, appeal_filed_on) AS appeal, "
+                " CASE WHEN array_position(%s::text[], %s) > "
+                "  array_position(%s::text[], workflow_state_code) THEN %s "
+                "  ELSE workflow_state_code END AS state FROM rti_request WHERE id = %s) n "
+                "WHERE q.id = n.id AND (q.dataset_code, q.request_reference, q.appeal_filed_on, "
+                "q.workflow_state_code) IS DISTINCT FROM (n.dataset, n.reference, n.appeal, "
+                "n.state)",
+                (
+                    dataset,
+                    row.get("our_reference"),
+                    row.get("appeal_on"),
+                    list(RTI_ORDER),
+                    stated,
+                    list(RTI_ORDER),
+                    stated,
+                    found[0],
+                ),
             )
         return Done(UUID(str(found[0])), f"rti:{found[0]}", is_entity=False)
 

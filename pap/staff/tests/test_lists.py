@@ -12,6 +12,7 @@ from django.test import Client, override_settings
 from pap.api.tests import pages
 from pap.staff import registry as r
 from pap.staff.tests.test_edits import ON, REASON, person_id, send, url
+from pap.staff.tests.test_new_places import add
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
 
@@ -120,3 +121,19 @@ def test_a_person_shows_their_sections(client: Client, loaded: None) -> None:
         client.get(f"/staff/v1/records/{quote(pid, safe='')}/sections", {"only": "candidacy"})
     )
     assert [s["kind"] for s in only["sections"]] == ["candidacy"]
+
+
+@override_settings(**ON)
+def test_a_local_body_election_offers_wards(client: Client, loaded: None) -> None:
+    values = {
+        "authority_code": "sec",
+        "election_type_code": "lb_general",
+        "name.en": "Kerala local bodies 2030",
+        "poll_on": "2030-12-09",
+    }
+    made = add(client, "election", values)
+    assert made.status_code == 201, made.json()
+    election = {"for_election": made.json()["data"]["id"]}
+    wards = data(client.get("/staff/v1/options/ward", election))["options"]
+    assert pages.WARD3 in [o["id"] for o in wards]
+    assert data(client.get("/staff/v1/options/constituency", election))["options"] == []

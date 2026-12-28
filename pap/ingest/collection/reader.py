@@ -561,7 +561,8 @@ NATURAL_KEYS: dict[str, Callable[[Row], tuple[Any, ...]]] = {
         _norm(r.get("fund_scheme")),
         r.get("sanction_fy"),
         _norm(r.get("assembly_seat")),
-        _norm(r.get("order_reference") or r.get("title_en")),
+        _norm(r.get("order_reference")),
+        _norm(r.get("title_en")),  # one order may sanction several works
     ),
     # An order number names one step; without one, each row is its own step. Two amounts under
     # one order on one day are two payments (say, to the contractor and for tax).
@@ -598,6 +599,7 @@ NATURAL_KEYS: dict[str, Callable[[Row], tuple[Any, ...]]] = {
         r.get("event_type"),
         r.get("event_on"),
         r.get("source_ref"),
+        _norm(r.get("project")),  # one order may name several works of a promise
     ),
     "Government claims": lambda r: (
         r.get("subject_type"),

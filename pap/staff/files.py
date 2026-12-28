@@ -340,6 +340,7 @@ def add_document(editor: Editor, using: str, upload: Upload | None, form: dict[s
         return {"id": public_id, "hash12": kept[1], "created": False}
     if kept is not None:
         state = kept[0]  # the same bytes sent as an image first: one record, its state
+    editor.allow(state)
     entity_id = editor.ledger.entity(public_id, "source_record", state)
     key = f"{sha}.{ext}"
     editor.ledger.cursor.execute(
@@ -447,6 +448,7 @@ def add_image(
     _unknown(form, {"image_role", *(f.key for f in kind.fields)})
     request = _request(form, with_source=True)
     record = _live_record(editor, ref, tuple(sorted(set().union(*IMAGE_ROLES.values()))), "image")
+    editor.lock(record)
     role = _code(form, "image_role", "image_role")
     if record.kind.code not in IMAGE_ROLES.get(role, ()):
         raise bad(f"a {role} image is not for {record.kind.label} records")

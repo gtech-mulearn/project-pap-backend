@@ -115,3 +115,44 @@ def test_contests_for_every_seat_and_a_range_of_wards(client: Client, loaded: No
         send(client, "post", wards, {"to": 9999, "delimitation_year": 2025, **body}).status_code
         == 400
     )
+
+
+@override_settings(**ON)
+def test_contests_use_the_delimitation_of_the_day_in_batches(
+    client: Client,
+    loaded: None,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for number in (80, 81, 82):
+        seat = {
+            "seat_type_code": "ac",
+            "eci_number": number,
+            "delimitation_year": 2033,
+            "name.en": f"Newac {number}",
+        }
+        assert add(client, "constituency", seat).status_code == 201
+
+    def election(year: int) -> str:
+        values = {
+            "authority_code": "eci",
+            "election_type_code": "ac_general",
+            "name.en": f"Kerala Assembly {year}",
+            "poll_on": f"{year}-04-06",
+        }
+        made = add(client, "election", values)
+        assert made.status_code == 201, made.json()
+        return str(made.json()["data"]["id"])
+
+    monkeypatch.setattr("pap.staff.context.MAX_BULK", 2)
+    body = {"source": SOURCE, "reason": REASON}
+    path = f"/staff/v1/records/{quote(election(2036), safe='')}/contests/all-seats"
+    first = send(client, "post", path, body).json()["data"]
+    assert (len(first["added"]), first["remaining"]) == (2, 1)
+    second = send(client, "post", path, body).json()["data"]
+    assert (len(second["added"]), second["remaining"]) == (1, 0)
+    assert len(second["already_there"]) == 2
+    assert all("delimitation:2033" in c["id"] for c in first["added"] + second["added"])
+
+    earlier = f"/staff/v1/records/{quote(election(2032), safe='')}/contests/all-seats"
+    old = send(client, "post", earlier, body).json()["data"]
+    assert old["added"] and all("delimitation:2008" in c["id"] for c in old["added"])
