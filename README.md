@@ -40,7 +40,7 @@ A failed run is logged as an error (an alert when `SENTRY_DSN` is set) and tried
 
 ## Rebuild a database without losing facts
 
-Some sourced facts are in no collection sheet: the state's name, and the heads and deputies of 23 local bodies. They are kept in `pap/ingest/reference/kl_curated_facts.json`. `load_collection` adds the missing ones after every upload. If you built the database another way, add them yourself. The command never changes a value that is already there.
+Some sourced facts are in no collection sheet: the state's name, its 14 districts, and the heads and deputies of 23 local bodies. They are kept in `pap/ingest/reference/kl_curated_facts.json`. `load_collection` adds the missing ones after every upload. If you built the database another way, add them yourself. The command never changes a value that is already there.
 
 ```sh
 docker compose exec web python manage.py load_curated_facts --check

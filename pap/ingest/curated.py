@@ -1,5 +1,6 @@
 """Sourced facts that no collection sheet carries (reference/<state>_curated_facts.json): the
-state's name (issue #62) and the heads and deputies of local bodies (issue #61).
+state's name (issue #62), its districts (issue #75) and the heads and deputies of local bodies
+(issue #61).
 
 They were first typed straight into the dev database and were lost when it was built again, so
 they are kept in the repository. `apply` adds only what is missing and never changes a value:
@@ -54,13 +55,14 @@ def apply(using: str, state: str = "kl", *, check: bool = False) -> Applied:
     with transaction.atomic(using=using), connection.cursor() as cursor:
         editor = Editor(cursor, connection.connection, "importer")
         work = [(_state_name, row) for row in data["state_names"]]
+        work += [(_district, row) for row in data["districts"]]
         work += [(_head, row) for row in data["local_body_heads"]]
         for add, row in work:
             try:
                 with transaction.atomic(using=using):
                     add(editor, data, row, result)
             except EditError as exc:
-                what = row.get("id") or f"{row['local_body']} {row['role']}"
+                what = row.get("id") or row.get("name_en") or f"{row['local_body']} {row['role']}"
                 result.problems.append(f"{what}: {exc.message} {exc.details or ''}".rstrip())
         if check:
             transaction.set_rollback(True, using=using)
@@ -82,6 +84,31 @@ def _state_name(editor: Any, data: dict[str, Any], row: dict[str, Any], result: 
     editor.lock(record)
     editor.patch(record, body)
     result.added.append(f"{row['id']} {row['field']} = {row['value']}")
+
+
+def _district(editor: Any, data: dict[str, Any], row: dict[str, Any], result: Applied) -> None:
+    from pap.staff import registry
+
+    public_id = ids.district(data["state"], row["lgd_code"])
+    # Registered counts, shown or not: a district an editor withdrew stays withdrawn.
+    if editor.ledger.fetchone("SELECT 1 FROM entity WHERE public_id = %s", (public_id,)):
+        result.already += 1
+        return
+    values = {
+        "lgd_code": row["lgd_code"],
+        "name.en": row["name_en"],
+        "name.ml": row["name_ml"],
+    }
+    editor.create(
+        registry.KINDS["district"],
+        {
+            "state": data["state"],
+            "values": values,
+            "source": row["source"],
+            "reason": data["districts_reason"],
+        },
+    )
+    result.added.append(f"{public_id} {row['name_en']}")
 
 
 def _head(editor: Any, data: dict[str, Any], row: dict[str, Any], result: Applied) -> None:

@@ -1,4 +1,4 @@
-"""The sourced facts kept in the repository (pap/ingest/curated.py, issues #61 and #62): they
+"""The sourced facts kept in the repository (pap/ingest/curated.py, issues #61, #62 and #75): they
 come back on a newly built database, are added once, and never replace what is on record."""
 
 from __future__ import annotations
@@ -46,7 +46,9 @@ def test_the_kept_facts_are_complete() -> None:
     heads = data["local_body_heads"]
     assert len({(h["local_body"], h["role"]) for h in heads}) == len(heads) == 46
     assert len({h["local_body"] for h in heads}) == 23
-    cited = heads + data["state_names"] + [h["party"] for h in heads]
+    codes = [d["lgd_code"] for d in data["districts"]]
+    assert codes == [str(code) for code in range(554, 568)]
+    cited = heads + data["state_names"] + data["districts"] + [h["party"] for h in heads]
     assert all(row["source"]["url"].startswith("https://") for row in cited)
     assert {r["field"]: r["value"] for r in data["state_names"]} == {
         "name.en": "Keralam",
@@ -94,9 +96,28 @@ def test_a_new_database_gets_the_state_name_and_the_head(
 def test_a_second_run_adds_nothing(loaded: dict[str, Any]) -> None:
     before = claims()
     again = curated.apply(DEFAULT_DB_ALIAS)
-    assert (again.added, again.problems, again.already) == ([], [], 3)
+    # The state's two names, 14 districts and a head.
+    assert (again.added, again.problems, again.already) == (
+        [],
+        [],
+        17,
+    )
     assert again.not_loaded == 46  # the pilot's councils are not in the test workbook
     assert claims() == before
+
+
+@pytest.mark.db
+def test_a_new_database_gets_the_districts(
+    client: Client, loaded: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pages.read_after_load(monkeypatch)
+    rows = pages.get(client, "places", type="district")["data"]
+    kept = [r for r in rows if r["id"] != pages.DISTRICT]
+    assert len(kept) == 14
+    ernakulam = pages.get(client, f"places/{STATE}/district:555")["data"]
+    assert ernakulam["slug"] == "ernakulam"
+    assert ernakulam["name"]["value"] == {"en": "Ernakulam", "ml": "എറണാകുളം"}
+    assert ernakulam["name"]["source_url"] == "https://www.wikidata.org/wiki/Q1356097"
 
 
 @pytest.mark.db

@@ -18,7 +18,7 @@ from pap.ingest import curated
 
 
 class Command(BaseCommand):
-    help = "Add the missing sourced facts kept in pap/ingest/reference (state name, body heads)."
+    help = "Add the missing sourced facts kept in pap/ingest/reference (state, districts, heads)."
 
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("--state", default="kl")

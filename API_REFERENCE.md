@@ -28,6 +28,10 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 28 December 2026: the 14 districts are back
+
+- **Data: `GET /api/v1/places?type=district` returns the 14 districts of the state again** (issue #75), each with its official LGD code in the ID, such as `.../state:kl/district:555` for Ernakulam. **Not linked yet:** `districts` on seats and local bodies is still empty, so a district has no children (`parent`, `within`).
+
 ### 28 December 2026: unknown filters refused, topic words in search, faster works list
 
 No database change.
@@ -674,7 +678,7 @@ These are the fixed codes the API sends and accepts. Always show a label for a c
 | `assembly_constituency` | An Assembly (state legislature) seat |
 | `local_body` | A panchayat, municipality or corporation. `local_body_type` gives which: `gp` grama panchayat, `bp` block panchayat, `dp` district panchayat, `mty` municipality, `mcorp` municipal corporation |
 | `ward` | A ward of a local body |
-| `district` | A revenue district (not loaded on dev yet) |
+| `district` | A revenue district |
 
 **Levels** (who holds an office, `level` on a holding; used by `?level=`):
 `chief_minister`, `minister`, `mp`, `mla`, `local_body_head` (president, chairperson, mayor), `local_body_deputy` (vice president, vice chairperson, deputy mayor), `ward_member` (ward member or councillor), `other`. The directory and the representatives strip use `mp`, `mla`, `local_body_head` and `ward_member`.
