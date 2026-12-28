@@ -28,6 +28,20 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 28 December 2026: unknown filters refused, topic words in search, faster works list
+
+No database change.
+
+- **Breaking: a filter an address does not know answers `400`** (issue #80). Before, a misspelled filter was ignored and the full list came back: `people?levle=mla` gave all 836 people. Now the message names it, and `error.details` has `fields` (the unknown ones) and `allowed`. Every public `GET` except the readers' addresses does this. `lang`, `limit` and `offset` are accepted everywhere. Remove extra names such as `utm_source` or a cache-busting number before calling the API.
+- **Breaking: unknown values answer `400`** instead of an empty list: `type` on `GET /places`, and `level` on `GET /people` and `GET /places/{id}/representatives`.
+- **Changed: `?on=` answers `501 not_implemented` on every address** that checks filters. Before, a few ignored it and answered with today's values.
+- **Fixed: a zero character (`%00`) in an address answers `400`**, not `500` (issue #79).
+- **New: topic words in `GET /api/v1/search`** (issue #85). A common topic word finds the same promises and works in English, Malayalam or Malayalam typed with English letters: `water`, `കുടിവെള്ളം` and `kudivellam`.
+- **Changed: `meta.total` in search is the real number of matches** and no longer follows `limit`. New `meta.counts` gives the matches of each type.
+- **Changed: the search page is shared between the types.** Before, one type could fill it, so later types never appeared. Each type with matches now gets an equal part first. Ask with `type` to read more of one type.
+- **Faster: `GET /api/v1/works` without `status`** works out only the page asked for (issue #82). The answer has not changed.
+- **Loader: an English cell with no English letters is refused** and reported (issue #81). A new record whose name has no English letters gets its own ID as `slug`, never `item`. The records already named that way change when their names are corrected.
+
 ### 28 December 2026: faster place lists, change log filters, PIN search without the map
 
 No database change.
@@ -409,6 +423,20 @@ Lists use the official order (seat number, ward number) or alphabetical order. N
 
 ### History: `?on=YYYY-MM-DD`
 "As it was on that date" is **not built yet**. An endpoint that cannot answer it returns `501 not_implemented` when you send `on`. Values are always as of today.
+
+### Unknown filters
+An address answers `400 bad_request` to a filter it does not know, so a spelling mistake never looks like a full list. The filters of each address are in its table; `lang`, `limit` and `offset` are accepted everywhere.
+
+```json
+{
+  "code": "bad_request",
+  "message": "Unknown filter: levle. This address takes: election_type, lang, level, limit, offset, party, place, tenure, year.",
+  "details": {
+    "fields": ["levle"],
+    "allowed": ["election_type", "lang", "level", "limit", "offset", "party", "place", "tenure", "year"]
+  }
+}
+```
 
 ### People filters: `?place=&year=&tenure=&election_type=`
 The endpoints that list people (the directory, representatives, a party's holders, elections and contests) share these filters. Each endpoint says which of them it takes.
@@ -4845,7 +4873,7 @@ A promise with evidence (test data):
 Request (test data):
 
 ```http
-GET /api/v1/promises/pap-promise:test/m1/1?on=2026-01-01
+GET /api/v1/promises/pap-promise:test/m1/1
 ```
 
 Response `200`:
@@ -4913,7 +4941,7 @@ Cache-Control: public, max-age=60, stale-while-revalidate=300
   "error": null,
   "has_error": false,
   "links": {
-    "self": "/api/v1/promises/pap-promise:test/m1/1?on=2026-01-01"
+    "self": "/api/v1/promises/pap-promise:test/m1/1"
   },
   "meta": {
     "lang": "en"
@@ -5619,13 +5647,15 @@ Cache-Control: public, max-age=60, stale-while-revalidate=300
 ## 22. Search
 
 ### `GET /api/v1/search?q=`
-Finds places, people, promises, works, parties, elections and sources by name. A record matches when its English or Malayalam name contains the text, or is spelled similarly (so small spelling differences such as "Kalamasery" still match). People's names also match the way readers type them: initials and spacing are ignored and common English and Manglish spelling variants are folded, so "V. D. Satheesan", "vd satheesan" and "V D Sadishan" find the same person. Results come grouped by type (places, then people, promises, works, parties, elections, sources), closest match first. Full-text search inside documents is not built yet. **Not paged:** use `limit` only.
+Finds places, people, promises, works, parties, elections and sources by name. A record matches when its English or Malayalam name contains the text, or is spelled similarly (so small spelling differences such as "Kalamasery" still match). People's names also match the way readers type them: initials and spacing are ignored and common English and Manglish spelling variants are folded, so "V. D. Satheesan", "vd satheesan" and "V D Sadishan" find the same person. Results come grouped by type (places, then people, promises, works, parties, elections, sources), closest match first. A common topic word (water, hospital, school, road, pension and about 20 more) finds the same promises and works in English, Malayalam or Malayalam typed with English letters, such as `kudivellam` or `aashupathri`. Full-text search inside documents is not built yet. **Not paged:** use `limit` only.
 
 | Param | Meaning |
 |---|---|
 | `q` | Required. At least 2 characters. |
 | `type` | Only one [search type](#7-code-lists). |
 | `limit` | 1 to 100, default 50. |
+
+`meta.total` is the number of matches, whatever the `limit`. `meta.counts` gives the matches of each type searched, such as `{"place": 3, "person": 0, "promise": 14, ...}`. When they do not all fit, each type with matches gets an equal part of the page first, and room a type does not need goes to the others. To read more of one type, ask again with `type`.
 
 Each result has `type`, `subtype` (for example the place type), `id`, `name`, `slug`, `photo` (people), `roles` (people's current roles) and `score`. `score` only says how close the name is to `q`: it is not a ranking of the record. Equal scores put names that hold `q` as a whole word first, then people by the office they hold now (Chief Minister to ward member), then the English name; never by party. A promise's text matches from the start of a word. Malayalam chillu letters match in either spelling.
 
@@ -5682,9 +5712,18 @@ etag: "bd9a5fedfbc37e832c53f13387f964a7"
     "self": "/api/v1/search?q=kalam&limit=5"
   },
   "meta": {
+    "counts": {
+      "election": 0,
+      "party": 0,
+      "person": 0,
+      "place": 2,
+      "promise": 0,
+      "source": 0,
+      "work": 0
+    },
     "lang": "en",
     "limit": 5,
-    "total": 5
+    "total": 2
   },
   "schema_version": "1.0.0",
   "status": 200
