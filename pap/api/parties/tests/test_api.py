@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from django.test import Client
+from django.utils import timezone
 
+from pap.api.people.holdings import current_holding_rows
 from pap.api.works.tests.seed import LONG_AGO, STATE, Item, Seed
+from pap.db.models import OfficeTermCurrent
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
 
@@ -117,3 +122,34 @@ def test_a_front_has_the_same_seats_in_the_list_and_on_its_page(client: Client) 
     page = client.get("/api/v1/parties/pap-front:in/fff").json()["data"]
     assert rows[front.public_id] == rows[party.public_id] == {"ward_member": 1}
     assert page["seats"] == rows[front.public_id]
+
+
+def test_a_seat_in_two_lok_sabha_seats_counts_once(
+    seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pap.api.parties import helpers
+
+    _term(seed, 1, None)
+    once = helpers.seat_counts(None)
+    assert once
+    seats = helpers.lok_sabha_seats()
+    monkeypatch.setattr(helpers, "lok_sabha_seats", lambda: seats * 2)  # both hold the ward
+    assert helpers.seat_counts(None) == once
+
+
+def test_who_holds_a_post_today(seed: Seed) -> None:
+    """An end date still to come ends nothing today; a term yet to begin holds nothing yet."""
+    today = timezone.localdate()
+    day = timedelta(days=1)
+    for number, start, end, held in (
+        (1, today - 9 * day, today + 9 * day, True),
+        (2, today - 9 * day, today, False),
+        (3, today + day, None, False),
+    ):
+        if f"ward{number}" not in seed.places:
+            continue
+        _term(seed, number, None)
+        rows = OfficeTermCurrent.objects.filter(public_id=f"pap-term:test-{number}")
+        assert rows.update(start_on=start, end_on=end) == 1
+        current = current_holding_rows().filter(public_id=f"pap-term:test-{number}")
+        assert current.exists() is held, number

@@ -2567,7 +2567,8 @@
          },
          "position": {
           "type": [
-           "integer"
+           "integer",
+           "null"
           ]
          },
          "postal_votes": {
@@ -3550,7 +3551,8 @@
         },
         "position": {
          "type": [
-          "integer"
+          "integer",
+          "null"
          ]
         },
         "postal_votes": {
@@ -4857,7 +4859,8 @@
            },
            "position": {
             "type": [
-             "integer"
+             "integer",
+             "null"
             ]
            },
            "postal_votes": {
@@ -12264,7 +12267,8 @@
         },
         "position": {
          "type": [
-          "integer"
+          "integer",
+          "null"
          ]
         },
         "seat": {
@@ -15809,7 +15813,8 @@
          },
          "position": {
           "type": [
-           "integer"
+           "integer",
+           "null"
           ]
          },
          "postal_votes": {

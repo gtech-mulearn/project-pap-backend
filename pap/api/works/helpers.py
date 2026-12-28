@@ -164,8 +164,12 @@ def pct_of(part: int | None, whole: int | None) -> Decimal | None:
 
 
 def work_money(events: Sequence[EventRow]) -> WorkMoney:
-    """Sanctioned, released and spent amounts from a work's events."""
-    sanctions = _latest((e for e in events if e.event_type_code in SANCTION_EVENTS), False)
+    """Sanctioned, released and spent amounts from a work's events. The sanctioned amount is
+    the latest one stated: a later order that names no amount does not erase it."""
+    stated = (
+        e for e in events if e.event_type_code in SANCTION_EVENTS and e.amount_paise is not None
+    )
+    sanctions = _latest(stated, False)
     return WorkMoney(
         sanctioned_paise=sanctions[0].amount_paise if sanctions else None,
         released_paise=_running_total(events, RELEASE_EVENTS),

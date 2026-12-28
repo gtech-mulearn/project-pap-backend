@@ -1,8 +1,9 @@
 """Who holds which post (read with the ORM; replaces the old office_holding view).
 
 An office term links a person to a post (for example 'MLA of Kalamassery') for one term. The
-post's *current* term is its latest documented one: the highest term_key, then the latest
-start date, and only if that term has not ended.
+post's *current* term is its latest documented one that has begun: the highest term_key, then
+the latest start date, and only if that term has not ended (an end date still to come, such as
+the last day of a House, does not end it today).
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from django.db.models import (
     Window,
 )
 from django.db.models.functions import Rank
+from django.utils import timezone
 
 from pap.api.common.constants import LEVEL_BY_ROLE, STRIP_LEVEL_RANK, STRIP_LEVELS, level_of
 from pap.db.models import OfficeTermCurrent, PartyCurrent, PersonCurrent, PlaceCurrent
@@ -79,9 +81,12 @@ class Holding:
 
 
 def _current_ids() -> QuerySet[OfficeTermCurrent, dict[str, Any]]:
-    """Office terms ranked first within their post (latest term_key, then start date)."""
+    """Office terms ranked first within their post (latest term_key, then start date), among
+    those that have begun: a successor announced for next month does not hold the post yet."""
+    begun = Q(start_on__isnull=True) | Q(start_on__lte=timezone.localdate())
     return (
-        OfficeTermCurrent.objects.annotate(
+        OfficeTermCurrent.objects.filter(begun)
+        .annotate(
             term_key_for_rank=F("legislature_term__legislature_term__term_key"),
             term_rank=Window(
                 Rank(),
@@ -114,7 +119,8 @@ def holding_rows() -> QuerySet[OfficeTermCurrent]:
         )
         .annotate(
             is_current=ExpressionWrapper(
-                Q(entity_id__in=_current_ids()) & Q(end_on__isnull=True),
+                Q(entity_id__in=_current_ids())
+                & (Q(end_on__isnull=True) | Q(end_on__gt=timezone.localdate())),
                 output_field=BooleanField(),
             )
         )
