@@ -1,11 +1,12 @@
 """The public change log: every published claim, with the value it replaced.
 
-Replaces the old change_log SQL view. Newest last, in the order the claims were recorded.
-Only public claims appear, and only public replaced values.
+Replaces the old change_log SQL view. In the order the claims were recorded, oldest first
+unless asked otherwise. Only public claims appear, and only public replaced values.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -13,9 +14,10 @@ from uuid import UUID
 
 from django.db.models import Q, QuerySet
 
-from pap.api.changes.constants import SINCE_LENGTH
-from pap.db.models import Claim, SourceCurrent, SourceRecord
-from pap.util.response import bad_request
+from pap.api.changes.constants import NEWEST, OLDEST, PERSON, SINCE_LENGTH
+from pap.api.common.merged import kept_id, merged_ids
+from pap.db.models import Claim, Entity, SourceCurrent, SourceRecord
+from pap.util.response import bad_request, not_found
 
 
 @dataclass(frozen=True)
@@ -64,15 +66,66 @@ def public_claims() -> QuerySet[Claim]:
     )
 
 
-def change_queryset(since: datetime | None) -> QuerySet[Claim]:
+@dataclass(frozen=True)
+class Filters:
+    """What the reader asked for; the default is the whole log, oldest first."""
+
+    since: datetime | None = None
+    record: str | None = None
+    type: str | None = None
+    corrections: bool = False
+    newest_first: bool = False
+
+
+def parse_filters(query: Mapping[str, str]) -> Filters:
+    corrections = query.get("corrections") or "false"
+    if corrections not in ("true", "false"):
+        raise bad_request("corrections must be true or false")
+    order = query.get("order") or OLDEST
+    if order not in (OLDEST, NEWEST):
+        raise bad_request(f"order must be {OLDEST} or {NEWEST}")
+    return Filters(
+        since=parse_since(query.get("since")),
+        record=query.get("id") or None,
+        type=query.get("type") or None,
+        corrections=corrections == "true",
+        newest_first=order == NEWEST,
+    )
+
+
+def record_ids(public_id: str) -> list[UUID]:
+    """The record's own ID; for a person also every ID merged into them, whichever of those
+    IDs was asked for. A record with nothing public answers 404, like one that is unknown."""
+    entity = Entity.objects.filter(public_id=public_id).first()
+    if entity is None:
+        raise not_found("record")
+    ids = [entity.id]
+    if entity.entity_type_code == PERSON:
+        ids = merged_ids(kept_id(entity.id) or entity.id)
+    if not public_claims().filter(entity_id__in=ids).exists():
+        raise not_found("record")
+    return ids
+
+
+def change_queryset(filters: Filters) -> QuerySet[Claim]:
     claims = public_claims().select_related("entity")
-    if since is not None:
-        claims = claims.filter(created_at__gte=since)
+    if filters.since is not None:
+        claims = claims.filter(created_at__gte=filters.since)
+    if filters.record:
+        claims = claims.filter(entity_id__in=record_ids(filters.record))
+    if filters.type:
+        if not Entity.objects.filter(entity_type_code=filters.type).exists():
+            raise bad_request("type must be a kind of record, such as person, work or ward")
+        claims = claims.filter(entity__entity_type_code=filters.type)
+    if filters.corrections:
+        claims = claims.filter(supersedes_claim_id__isnull=False)
+    if filters.newest_first:
+        return claims.order_by("-created_at", "-id")
     return claims.order_by("created_at", "id")
 
 
-def after_claim(claims: QuerySet[Claim], after: str) -> QuerySet[Claim]:
-    """The claims recorded after the one named (its claim_id), in the log's own order. Many
+def after_claim(claims: QuerySet[Claim], after: str, newest_first: bool) -> QuerySet[Claim]:
+    """The claims that follow the one named (its claim_id) in the order asked for. Many
     claims share one time (a load is one batch), so the ID decides between them."""
     try:
         last = public_claims().filter(id=UUID(after)).first()
@@ -80,15 +133,19 @@ def after_claim(claims: QuerySet[Claim], after: str) -> QuerySet[Claim]:
         last = None
     if last is None:
         raise bad_request("after must be the claim_id of a change in this log")
+    if newest_first:
+        return claims.filter(
+            Q(created_at__lt=last.created_at) | Q(created_at=last.created_at, id__lt=last.id)
+        )
     return claims.filter(
         Q(created_at__gt=last.created_at) | Q(created_at=last.created_at, id__gt=last.id)
     )
 
 
-def changes(since: str | None, after: str | None, limit: int) -> ChangePage:
-    """One page of the log. `total` counts every change since the date, on all pages."""
-    matching = change_queryset(parse_since(since))
-    rest = after_claim(matching, after) if after else matching
+def changes(filters: Filters, after: str | None, limit: int) -> ChangePage:
+    """One page of the log. `total` counts every change that matches, on all pages."""
+    matching = change_queryset(filters)
+    rest = after_claim(matching, after, filters.newest_first) if after else matching
     claims = list(rest[: limit + 1])
     more = len(claims) > limit
     found = _changes(claims[:limit])

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from django.test import Client
 
-from pap.api.works.tests.seed import Seed
+from pap.api.works.tests.seed import Item, Seed
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
 
@@ -118,3 +118,98 @@ def test_after_must_name_a_public_change(client: Client, seed: Seed) -> None:
     refs = seed.claims(seed.work("w1"), {"title.ml": "x"}, source=seed.hidden_source)
     for wrong in ("nonsense", "00000000-0000-0000-0000-000000000000", refs["title.ml"]["claim"]):
         assert call(client, after=wrong).status_code == 400
+
+
+# ---------------------------------------------------------------- one record, one kind
+
+
+def fields(response: Any) -> list[Any]:
+    assert response.status_code == 200, response.content
+    return [r["new_value"] for r in response.json()["data"]]
+
+
+def merge(seed: Seed, retired: Item, kept: Item) -> None:
+    seed.cursor.execute(
+        "INSERT INTO merge_log (action_code, from_person_id, into_person_id, reason) "
+        "VALUES ('merge', %s, %s, '{\"en\": \"Same person.\"}') RETURNING id",
+        (retired.id, kept.id),
+    )
+    seed.cursor.execute(
+        "INSERT INTO person_redirect (retired_person_id, target_person_id, merge_log_id) "
+        "VALUES (%s, %s, %s)",
+        (retired.id, kept.id, seed.cursor.fetchone()[0]),
+    )
+
+
+def test_one_record_newest_first_and_only_corrections(client: Client, seed: Seed) -> None:
+    work = seed.work("w1")
+    seed.work("w2")
+    seed.claims(work, {"title.en": "Work w1, revised"}, valid_from=date(2025, 1, 1))
+    own = call(client, id=work.public_id)
+    assert fields(own) == ["Work w1", "Work w1, revised"] and own.json()["meta"]["total"] == 2
+    newest = call(client, id=work.public_id, order="newest")
+    assert fields(newest) == ["Work w1, revised", "Work w1"]
+    corrected = call(client, corrections="true")
+    assert fields(corrected) == ["Work w1, revised"] and corrected.json()["meta"]["total"] == 1
+    assert corrected.json()["data"][0]["old_value"] == "Work w1"
+    assert len(fields(call(client, corrections="false"))) == 3
+
+
+def test_one_kind(client: Client, seed: Seed) -> None:
+    work = seed.work("w1")
+    seed.event(work, "e1", "sanction", seed.ago(5), 100)
+    for kind in ("work", "money_event"):
+        assert {r["type"] for r in call(client, type=kind).json()["data"]} == {kind}
+    assert call(client, type="nonsense").status_code == 400
+
+
+@pytest.mark.parametrize("order", ["oldest", "newest"])
+def test_paging_keeps_the_filters(client: Client, seed: Seed, order: str) -> None:
+    work = seed.work("w1")
+    seed.work("w2")
+    for year in range(2021, 2025):
+        seed.claims(work, {"title.en": f"In {year}"}, valid_from=date(year, 1, 1))
+    whole = fields(call(client, id=work.public_id, order=order))
+    assert len(whole) == 5
+    seen: list[Any] = []
+    response = call(client, id=work.public_id, order=order, limit=2)
+    while True:
+        seen += fields(response)
+        assert response.json()["meta"]["total"] == 5
+        link = response.json()["links"].get("next")
+        if not link:
+            break
+        response = client.get(link)
+    assert seen == whole
+
+
+def test_a_filter_never_reveals_a_private_value(client: Client, seed: Seed) -> None:
+    work = seed.work("w1")
+    seed.claims(
+        work, {"title.en": "private value"}, source=seed.hidden_source, valid_from=date(2024, 1, 1)
+    )
+    seed.claims(work, {"title.en": "public value"}, valid_from=date(2025, 1, 1))
+    for params in ({"id": work.public_id}, {"corrections": "true"}, {"order": "newest"}):
+        assert "private value" not in call(client, **params).content.decode()
+    hidden = seed.entity("pap-work:test/hidden", "work")
+    seed.ledger.identity("work", hidden.id, {"state_code": "kl"})
+    seed.claims(hidden, {"title.en": "private"}, source=seed.hidden_source)
+    # The same answer as a record that does not exist.
+    for unknown in (hidden.public_id, "pap-work:test/none"):
+        assert call(client, id=unknown).status_code == 404
+
+
+def test_a_merged_person_has_one_history(client: Client, seed: Seed) -> None:
+    kept, retired = (seed.entity(f"pap-person:test-{n}", "person") for n in ("kept", "retired"))
+    for item, name in ((kept, "Kept Name"), (retired, "Retired Name")):
+        seed.ledger.identity("person", item.id, {"state_code": "kl"})
+        seed.claims(item, {"name.en": name})
+    assert fields(call(client, id=kept.public_id)) == ["Kept Name"]
+    merge(seed, retired, kept)
+    for either in (kept.public_id, retired.public_id):
+        assert set(fields(call(client, id=either))) == {"Kept Name", "Retired Name"}
+
+
+def test_wrong_filter_values(client: Client, seed: Seed) -> None:
+    assert call(client, corrections="yes").status_code == 400
+    assert call(client, order="random").status_code == 400

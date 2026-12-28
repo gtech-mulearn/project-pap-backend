@@ -2,6 +2,8 @@
 
 GET /changes?since=&after=&limit=   published claims recorded on or after the date, oldest
                                     first; links.next (?after=<claim_id>) is the next page
+            &id=&type=&corrections=true&order=newest
+                                    one record, one kind, only replaced values, newest first
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ class ChangeListView(ApiViewMixin, generics.ListAPIView):
     def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         limit, _ = read_paging(request)
         query = request.query_params
-        page = helpers.changes(query.get("since"), query.get("after"), limit)
+        page = helpers.changes(helpers.parse_filters(query), query.get("after"), limit)
         links = {}
         if page.next_after:
             following = query.copy()
