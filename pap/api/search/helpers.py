@@ -51,10 +51,14 @@ def check_query(q: str, kind: str | None) -> str:
     return q.strip()
 
 
-def _matches_of_kind(text: str, kind: str, limit: int) -> tuple[list[dict[str, Any]], int]:
-    """The first matches of one kind, and how many there are in all."""
+def matches_of_kind(
+    text: str, kind: str, limit: int, of_subtype: str | None = None
+) -> tuple[list[dict[str, Any]], int]:
+    """The first matches of one kind (and one subtype, such as `ward`), and how many there are."""
     _, model, subtype, name_column = next(item for item in LABELLED if item[0] == kind)
     rows = model.objects.all()
+    if of_subtype and subtype:
+        rows = rows.filter(**{subtype: of_subtype})
     if kind == "source":
         # A source that is not publishable (restricted, link only) is never listed.
         rows = rows.filter(entity_id__in=SourceRecord.objects.filter(publishable=True).values("id"))
@@ -212,7 +216,7 @@ class Found:
 def search(q: str, kind: str | None, limit: int) -> Found:
     text = names.fold_malayalam(check_query(q, kind))
     kinds = [k for k in SEARCH_KINDS if not kind or k == kind]
-    matches = {each: _matches_of_kind(text, each, limit) for each in kinds}
+    matches = {each: matches_of_kind(text, each, limit) for each in kinds}
     counts = {each: total for each, (_, total) in matches.items()}
     shares = _shares(counts, limit)
     return Found([row for each in kinds for row in matches[each][0][: shares[each]]], counts)

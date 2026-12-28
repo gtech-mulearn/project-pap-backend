@@ -26,9 +26,20 @@ def test_every_public_page_answers_as_pap_read(tmp_path: Path, client: Client) -
     client.raise_request_exception = False
     try:
         found = crawl(client)
-        for path in ("affidavits", "contests", "loans", "observations"):
+        for path in (
+            "affidavits",
+            "contests",
+            "loans",
+            "observations",
+            "contributions",
+            "works/departments",
+            "releases",
+            "schema",
+            'reconcile?queries={"q0":{"query":"Test"}}',
+            'reconcile?queries={"q0":{"query":"ac:77"}}',
+        ):
             response = client.get(f"/api/v1/{path}")
-            assert response.status_code < 500, (path, response.content)
+            assert response.status_code in (200, 400), (path, response.content)
     finally:
         if not connection.needs_rollback:
             with connection.cursor() as cursor:

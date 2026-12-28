@@ -64,6 +64,8 @@ services:
       # public (served read-only by the pap-media site); the archive is private.
       PAP_MEDIA_DIR: /data/media
       PAP_ARCHIVE_DIR: /data/archive
+      # Licence of the open data releases, such as ODbL-1.0 (empty = none can be published).
+      PAP_RELEASE_LICENCE: ${PAP_RELEASE_LICENCE:-}
       # Largest document upload in MB, a whole number from 1 to 10 (default 10).
       PAP_MAX_DOCUMENT_MB: ${PAP_MAX_DOCUMENT_MB:-10}
       # Readers' ratings and messages (/api/v1/reader/). Off (503) unless PAP_READER_ENABLED is

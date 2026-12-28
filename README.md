@@ -61,6 +61,23 @@ docker compose exec web ruff check .
 docker compose exec web mypy .
 ```
 
+Every public answer that a test gets is held against the OpenAPI file (`GET /api/v1/schema`). When you change an answer on purpose, the test fails and names the field. Learn the new shape, look at the diff, and commit `pap/api/schema/answers.json`:
+
+```sh
+docker compose exec -e DJANGO_SETTINGS_MODULE=config.settings.test -e PAP_LEARN_ANSWERS=1 web pytest pap
+```
+
+Real data has empty fields that the tests' data does not. After a large data load, also learn from a running server (it only reads): `python manage.py learn_api_schema https://pap-api.devwithpranav.in`. To take a removed field out, delete the file and learn everything again.
+
+## Open data releases
+
+```sh
+python manage.py build_release 2027-02 --check
+python manage.py build_release 2027-02
+```
+
+The first command builds, counts and deletes. The second publishes to `<PAP_MEDIA_DIR>/releases/2027-02/`, and `GET /api/v1/releases` lists it at once. It refuses until `PAP_RELEASE_LICENCE` is set, such as `ODbL-1.0`: the owner has not chosen the licence yet. A release is never changed; a correction goes into the next one.
+
 ## Staff sign-in
 
 The staff API under `/staff/v1/` needs a signed-in account. Nobody can sign up. The database manager creates the first admin, and admins create every other account and grant its roles through `/staff/v1/users`. The roles are admin, editor, checker and extractor, and `pap/staff/permissions.py` lists what each one may do. Admin and editor must also use an authenticator app (TOTP).

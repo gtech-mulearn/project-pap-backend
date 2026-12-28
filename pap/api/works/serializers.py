@@ -138,3 +138,9 @@ class WorkDetailSerializer(WorkSerializer):
     def get_places(self, obj: WorkRow) -> list[dict[str, Any]]:
         rows = PlaceCurrent.objects.filter(entity_id__in=obj.place_ids).order_by("public_id")
         return [{"id": p.public_id, "name": p.name, "type": p.place_type_code} for p in rows]
+
+
+class DepartmentSerializer(serializers.Serializer):  # type: ignore[type-arg]
+    id = serializers.ReadOnlyField()  # send it as ?department= on GET /works
+    name = serializers.ReadOnlyField()
+    works = serializers.ReadOnlyField()

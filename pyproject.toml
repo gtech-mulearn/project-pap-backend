@@ -29,6 +29,8 @@ dev = [
     "django-stubs[compatible-mypy]~=5.2.0",
     "celery-types>=0.23",
     "pre-commit~=4.1",
+    "frictionless>=5.18",
+    "openapi-spec-validator>=0.7",
 ]
 
 [tool.uv]

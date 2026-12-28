@@ -25,14 +25,15 @@ def _views(patterns: Any = None) -> Iterator[Any]:
 
 
 LISTS = {
-    "places": ("type", "parent", "within", "slug", "q"),
+    "places": ("type", "parent", "within", "slug", "q", "lgd_code", "eci_number"),
     "people": ("level", "party", "place", "year", "tenure", "election_type"),
     "elections": ("place", "year", "tenure", "election_type"),
     "contests": ("election", "place", "year", "tenure", "election_type"),
     "affidavits": ("person",),
     "manifestos": ("issuer", "election", "person", "place"),
     "promises": ("place", "manifesto", "person", "topic", "status"),
-    "works": ("place", "local_body", "status", "fund", "fy", "category"),
+    "works": ("place", "local_body", "department", "status", "fund", "fy", "category"),
+    "works/departments": ("place", "local_body"),
     "observations": ("kind", "place", "work"),
     "funds": ("place", "fy"),
     "loans": ("place",),
@@ -40,6 +41,8 @@ LISTS = {
     "overview": ("place",),
     "search": ("q", "type"),
     "changes": ("since", "after", "id", "type", "corrections", "order"),
+    "contributions": ("action", "since", "order", "after"),
+    "reconcile": ("queries",),
     "map/shapes": ("state", "level", "within", "v"),
 }
 
@@ -50,7 +53,8 @@ def _error(client: Client, path: str, params: dict[str, str] | str, status: int 
     else:
         response = client.get(f"/api/v1/{path}", params)
     assert response.status_code == status, (path, params, response.content)
-    return response.json()["error"]
+    body = response.json()
+    return body.get("error", body)  # /reconcile answers without the envelope
 
 
 def test_the_list_above_covers_every_filter() -> None:
