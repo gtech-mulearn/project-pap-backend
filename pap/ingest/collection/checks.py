@@ -48,17 +48,21 @@ class Snapshot:
 
 
 def counts(cursor: CursorWrapper, state: str) -> tuple[dict[str, int], dict[str, int]]:
-    """Records per entity type, and rows per written table (ROW_TABLES)."""
+    """Records per entity type, and rows per written table (ROW_TABLES), of this upload only.
+
+    Every row carries now(), the time its transaction began, so what an editor saves while the
+    upload runs is not counted as the file's (it would fail the second pass, which must add
+    nothing, and undo a good upload)."""
     cursor.execute(
         "SELECT entity_type_code, count(*) FROM entity WHERE state_code IN (%s, 'in') "
-        "GROUP BY entity_type_code",
+        "AND created_at = now() GROUP BY entity_type_code",
         (state,),
     )
     entities = {str(kind): int(n) for kind, n in cursor.fetchall()}
     rows: dict[str, int] = {}
     for table in ROW_TABLES:
         # ROW_TABLES is a constant list of table names, no outside text.
-        cursor.execute(f"SELECT count(*) FROM {table}")  # noqa: S608
+        cursor.execute(f"SELECT count(*) FROM {table} WHERE created_at = now()")  # noqa: S608
         row = cursor.fetchone()
         rows[table] = int(row[0]) if row else 0
     return entities, rows
