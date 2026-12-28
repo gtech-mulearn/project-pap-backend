@@ -115,6 +115,7 @@ def settings(editor: Editor, state: str) -> dict[str, Any]:
         },
         "places_with_a_shape": int(counts[0]),
         "places_with_hidden_shapes": int(counts[1]),
+        "pin_coverage": _pins(editor, state),
     }
 
 
@@ -160,7 +161,7 @@ def _setting(editor: Editor, state: str, code: str, value: Any) -> Any:
     if code in (config.ENABLED, config.USE_LOCATION, config.PIN_SEARCH):
         if type(value) is not bool:
             raise bad(f"`{code}` is true or false")
-        if code == config.PIN_SEARCH and value and not _has_pins(editor, state):
+        if code == config.PIN_SEARCH and value and not _pins(editor, state)["pin_codes"]:
             raise EditError(
                 409, "no_pin_data", "PIN search cannot be turned on: no PIN codes are loaded yet."
             )
@@ -221,11 +222,26 @@ def _start_place(editor: Editor, state: str, value: Any) -> str | None:
     return value
 
 
-def _has_pins(editor: Editor, state: str) -> bool:
-    found = editor.ledger.fetchone(
-        "SELECT 1 FROM pin_code_ward WHERE state_code = %s LIMIT 1", (state,)
+def _pins(editor: Editor, state: str) -> dict[str, int]:
+    """What PIN search would find: links not withdrawn, to wards that are published."""
+    editor.ledger.cursor.execute(
+        "SELECT l.id, l.pin_code, l.ward_id FROM pin_code_ward l "
+        "JOIN place_current p ON p.entity_id = l.ward_id AND p.place_type_code = 'ward' "
+        "WHERE l.state_code = %s",
+        (state,),
     )
-    return found is not None
+    rows = editor.ledger.cursor.fetchall()
+    gone = editor.withdrawn_among([row[0] for row in rows])
+    kept = [row for row in rows if row[0] not in gone]
+    wards = editor.ledger.fetch_required(
+        "SELECT count(*) FROM place_current WHERE place_type_code = 'ward' AND state_code = %s",
+        (state,),
+    )
+    return {
+        "pin_codes": len({row[1] for row in kept}),
+        "wards_with_a_pin": len({row[2] for row in kept}),
+        "wards": int(wards[0]),
+    }
 
 
 def _one_at_a_time(editor: Editor, state: str) -> None:
