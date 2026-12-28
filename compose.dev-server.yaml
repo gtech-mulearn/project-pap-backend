@@ -111,6 +111,44 @@ services:
       start_period: 20s
       retries: 5
 
+  # Deletes readers' old codes and sessions, and accounts unused for 12 months, once a day and
+  # at every start. Celery cannot do it: it has no database access here.
+  cleaner:
+    <<: *app
+    pull_policy: never
+    init: true
+    command: ["python", "manage.py", "clean_readers", "--daily"]
+    environment:
+      <<: *app-environment
+      POSTGRES_HOST: ${POSTGRES_HOST:?Set the PostgreSQL host}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      POSTGRES_DB: ${POSTGRES_DB:?Set the dev-server database name}
+      POSTGRES_USER: ${POSTGRES_USER:?Set the read-only database role}
+      POSTGRES_PASSWORD:
+      POSTGRES_SSLROOTCERT: /run/pap/postgres-ca.pem
+      PAP_READER_ENABLED: ${PAP_READER_ENABLED:-false}
+      POSTGRES_READER_USER: ${POSTGRES_READER_USER:-}
+      POSTGRES_READER_PASSWORD:
+      PAP_READER_KEY:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - type: bind
+        source: ${POSTGRES_CA_FILE:?Set the absolute path to the PostgreSQL CA bundle}
+        target: /run/pap/postgres-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      web:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "manage.py", "healthcheck", "cleaner"]
+      interval: 30s
+      timeout: 20s
+      start_period: 60s
+      retries: 3
+
   redis:
     image: redis:7.4-alpine
     restart: unless-stopped

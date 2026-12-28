@@ -73,6 +73,18 @@ def test_heartbeat_task_makes_beat_healthy(monkeypatch):
     call_command("healthcheck", "beat")
 
 
+def test_the_cleaner_reports_its_last_run(settings, tmp_path, capsys):
+    settings.CLEANER_STAMP_FILE = str(tmp_path / "stamp")
+    with pytest.raises(CommandError, match="not cleaned yet"):
+        call_command("healthcheck", "cleaner")
+    health.note_cleaner_run()
+    call_command("healthcheck", "cleaner")
+    assert "last run 0.0h ago" in capsys.readouterr().out
+    (tmp_path / "stamp").write_text(str(time.time() - 27 * 3600))
+    with pytest.raises(CommandError, match="last run 27h ago"):
+        call_command("healthcheck", "cleaner")
+
+
 def test_stale_heartbeat_is_unhealthy(monkeypatch):
     fake = FakeRedis()
     fake.set(HEARTBEAT_KEY, str(time.time() - 600))
