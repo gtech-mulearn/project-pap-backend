@@ -5665,7 +5665,7 @@ Each result has `type`, `subtype` (for example the place type), `id`, `name`, `s
 curl "https://pap-api.devwithpranav.in/api/v1/search?q=kalam&limit=5"
 ```
 
-Response `200`:
+Response `200` (shortened: 2 of its 5 results):
 
 ```http
 allow: GET, HEAD, OPTIONS
@@ -5675,8 +5675,22 @@ etag: "bd9a5fedfbc37e832c53f13387f964a7"
 
 ```json
 {
-  "as_of": "2026-12-19",
+  "as_of": "2026-12-28",
   "data": [
+    {
+      "id": "ocd-division/country:in/state:kl",
+      "name": {
+        "en": "Keralam",
+        "ml": "കേരളം"
+      },
+      "photo": null,
+      "roles": null,
+      "score": 0.4,
+      "slug": "keralam",
+      "subtype": "state",
+      "type": "place",
+      "url": null
+    },
     {
       "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
       "name": {
@@ -5687,20 +5701,6 @@ etag: "bd9a5fedfbc37e832c53f13387f964a7"
       "roles": null,
       "score": 0.3846154,
       "slug": "kalamassery",
-      "subtype": "assembly_constituency",
-      "type": "place",
-      "url": null
-    },
-    {
-      "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:69",
-      "name": {
-        "en": "Kaipamangalam",
-        "ml": "കയ്പമംഗലം"
-      },
-      "photo": null,
-      "roles": null,
-      "score": 0.33333334,
-      "slug": "kaipamangalam",
       "subtype": "assembly_constituency",
       "type": "place",
       "url": null
@@ -5715,15 +5715,15 @@ etag: "bd9a5fedfbc37e832c53f13387f964a7"
     "counts": {
       "election": 0,
       "party": 0,
-      "person": 0,
-      "place": 2,
+      "person": 4,
+      "place": 4,
       "promise": 0,
-      "source": 0,
-      "work": 0
+      "source": 49,
+      "work": 6
     },
     "lang": "en",
     "limit": 5,
-    "total": 2
+    "total": 63
   },
   "schema_version": "1.0.0",
   "status": 200
