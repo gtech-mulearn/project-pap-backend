@@ -50,7 +50,8 @@ def test_list_cards_name_the_head(client: Client, loaded: str) -> None:
     wards = pages.get(client, "places", parent=pages.BODY)["data"]
     ward3 = next(w for w in wards if w["id"] == pages.WARD3)
     assert ward3["head"]["role"] == "councillor"
-    [district] = pages.get(client, "places", type="district")["data"]
+    districts = pages.get(client, "places", type="district")["data"]
+    district = next(d for d in districts if d["id"] == pages.DISTRICT)
     assert district["head"] is None
 
 

@@ -40,12 +40,14 @@ A failed run is logged as an error (an alert when `SENTRY_DSN` is set) and tried
 
 ## Rebuild a database without losing facts
 
-Some sourced facts are in no collection sheet: the state's name, its 14 districts, and the heads and deputies of 23 local bodies. They are kept in `pap/ingest/reference/kl_curated_facts.json`. `load_collection` adds the missing ones after every upload. If you built the database another way, add them yourself. The command never changes a value that is already there.
+Some sourced facts are in no collection sheet: the state's name, its 14 districts, and the heads and deputies of 23 local bodies. They are kept in `pap/ingest/reference/kl_curated_facts.json`. `load_collection` adds the districts before it reads the sheet, so that seats and local bodies can link to them, and the other missing facts after the upload. If you built the database another way, add them yourself. The command never changes a value that is already there.
 
 ```sh
 docker compose exec web python manage.py load_curated_facts --check
 docker compose exec web python manage.py load_curated_facts
 ```
+
+Both commands end with a count of the districts, and of the local bodies and seats that name their district. On a complete database every line is full, such as `districts: 14 of 14`, `local bodies that name their district: 31 of 31` and `seats that name their district: 32 of 32`. A yellow line means that something is missing: check the district columns of the Seats and Local bodies tabs, then load the sheet again.
 
 Corrections typed in the staff console are only in the database. Take a `pg_dump` before you replace it.
 

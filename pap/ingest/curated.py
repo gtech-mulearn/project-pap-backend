@@ -42,8 +42,13 @@ def facts(state: str = "kl") -> dict[str, Any] | None:
     return data
 
 
-def apply(using: str, state: str = "kl", *, check: bool = False) -> Applied:
-    """Add the missing facts in one transaction. `check` rolls everything back."""
+def apply(
+    using: str, state: str = "kl", *, check: bool = False, only_districts: bool = False
+) -> Applied:
+    """Add the missing facts in one transaction. `check` rolls everything back.
+
+    An upload adds the districts first (`only_districts`), because the sheet names the
+    district of each seat and local body and links only to one that is already there."""
     # The staff app imports pap.ingest, so it is imported when it is needed.
     from pap.staff.edits import EditError, Editor
 
@@ -54,9 +59,10 @@ def apply(using: str, state: str = "kl", *, check: bool = False) -> Applied:
     connection = connections[using]
     with transaction.atomic(using=using), connection.cursor() as cursor:
         editor = Editor(cursor, connection.connection, "importer")
-        work = [(_state_name, row) for row in data["state_names"]]
-        work += [(_district, row) for row in data["districts"]]
-        work += [(_head, row) for row in data["local_body_heads"]]
+        work = [(_district, row) for row in data["districts"]]
+        if not only_districts:
+            work += [(_state_name, row) for row in data["state_names"]]
+            work += [(_head, row) for row in data["local_body_heads"]]
         for add, row in work:
             try:
                 with transaction.atomic(using=using):
@@ -67,6 +73,28 @@ def apply(using: str, state: str = "kl", *, check: bool = False) -> Applied:
         if check:
             transaction.set_rollback(True, using=using)
     return result
+
+
+def district_counts(using: str, state: str = "kl") -> list[tuple[str, int, int]]:
+    """What a rebuilt database must show (issue #75): (what, how many are there, how many
+    there should be) for the districts and for the places that name their district."""
+    data = facts(state)
+    with connections[using].cursor() as cursor:
+        cursor.execute(
+            "SELECT count(*) FILTER (WHERE place_type_code = 'district'), "
+            "count(*) FILTER (WHERE place_type_code = 'local_body' AND district_ids IS NOT NULL), "
+            "count(*) FILTER (WHERE place_type_code = 'local_body'), "
+            "count(*) FILTER (WHERE seat_type_code IN ('ac', 'pc') AND district_ids IS NOT NULL), "
+            "count(*) FILTER (WHERE seat_type_code IN ('ac', 'pc')) "
+            "FROM place_current WHERE state_code = %s",
+            (state,),
+        )
+        districts, bodies, all_bodies, seats, all_seats = cursor.fetchone()
+    return [
+        ("districts", districts, len(data["districts"]) if data else districts),
+        ("local bodies that name their district", bodies, all_bodies),
+        ("seats that name their district", seats, all_seats),
+    ]
 
 
 def _state_name(editor: Any, data: dict[str, Any], row: dict[str, Any], result: Applied) -> None:

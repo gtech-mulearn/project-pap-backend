@@ -121,6 +121,27 @@ def test_a_new_database_gets_the_districts(
 
 
 @pytest.mark.db
+def test_a_first_upload_links_places_to_the_kept_districts(
+    client: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, db: None
+) -> None:
+    """Nobody adds a district by hand: the upload adds them before it reads the sheet."""
+    cache.clear()
+    rows = pages.rows()
+    rows["Seats"] = [{**row, "districts": "Ernakulam; Thrissur"} for row in rows["Seats"]]
+    rows["Local bodies"] = [{**row, "district": "Ernakulam"} for row in rows["Local bodies"]]
+    report = pages.load(tmp_path, rows)
+    assert "districts: 14 of 14" in report
+    bodies, seats = len(rows["Local bodies"]), len(rows["Seats"])
+    assert f"local bodies that name their district: {bodies} of {bodies}" in report
+    assert f"seats that name their district: {seats} of {seats}" in report
+    pages.read_after_load(monkeypatch)
+    body = pages.get(client, f"places/{pages.BODY}")["data"]
+    assert body["district"]["id"] == f"{STATE}/district:555"
+    with connection.cursor() as cursor:
+        assert verify_chain(cursor) == []
+
+
+@pytest.mark.db
 @override_settings(**ON)
 def test_an_editors_change_is_kept(loaded: dict[str, Any]) -> None:
     client = signed_in(make_user("test.admin"))

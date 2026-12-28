@@ -37,6 +37,9 @@ class Command(BaseCommand):
         )
         for line in result.problems:
             self.stdout.write(self.style.WARNING(f"  not added: {line}"))
+        for what, count, wanted in curated.district_counts(options["database"], options["state"]):
+            style = self.style.SUCCESS if count >= wanted else self.style.WARNING
+            self.stdout.write(style(f"  {what}: {count} of {wanted}"))
         if options["check"]:
             self.stdout.write(self.style.WARNING("check only: nothing was written"))
         if result.problems:

@@ -22,6 +22,7 @@ from typing import Any
 
 from django.db import DEFAULT_DB_ALIAS, connections, transaction
 
+from pap.ingest import curated
 from pap.ingest.collection import checks
 from pap.ingest.collection.importer import CollectionImporter
 from pap.ingest.collection.reader import Collection, read_collection
@@ -132,6 +133,9 @@ def upload(
                     f"this exact file was loaded on {earlier[0]:%d-%m-%Y %H:%M}; "
                     "loading it again must add nothing",
                 )
+            # The sheet links a seat or local body only to a district that is already there.
+            for line in curated.apply(using, state, only_districts=True).problems:
+                found.add("warn", None, None, f"district not added: {line}")
             pristine = copy.deepcopy(found)
             loaded = CollectionImporter(
                 ledger, found, photo_files=photo_files, media_dir=media_dir

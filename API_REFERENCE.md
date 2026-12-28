@@ -28,9 +28,9 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
-### 28 December 2026: the 14 districts are back
+### 28 December 2026: the 14 districts are back, with their places
 
-- **Data: `GET /api/v1/places?type=district` returns the 14 districts of the state again** (issue #75), each with its official LGD code in the ID, such as `.../state:kl/district:555` for Ernakulam. **Not linked yet:** `districts` on seats and local bodies is still empty, so a district has no children (`parent`, `within`).
+- **Data: `GET /api/v1/places?type=district` returns the 14 districts of the state again** (issue #75), each with its official LGD code in the ID, such as `.../state:kl/district:555` for Ernakulam. All 32 seats and 31 local bodies name their district again in `districts`, so `?within={district}` lists them: Ernakulam has 14 Assembly seats, 4 Lok Sabha seats and 31 local bodies. A Lok Sabha seat can name two districts (Chalakudy: Ernakulam and Thrissur). Its `district` is then null, so read `districts`.
 
 ### 28 December 2026: unknown filters refused, topic words in search, faster works list
 
@@ -12965,7 +12965,7 @@ declare function goToFirstSignInStep(code: string): void;
 ## Appendix D: What is not built yet
 
 - **History (`?on=`):** answers `501` wherever it is not supported. Values are always as of today.
-- **District data:** no district rows are loaded yet, so district pages and `district` fields are empty.
+- **District data:** the 14 districts are loaded. Only the seats and local bodies on record name theirs, so most districts still have no children.
 - **Local body elections:** not loaded yet, so `election_type=local_body` returns no elections.
 - **Field observations on dev:** none loaded yet. Observation photos are not served until faces of private individuals are blurred.
 - **Government statements** about a place or a manifesto are stored but not shown; only statements about a promise appear (on the promise page).
