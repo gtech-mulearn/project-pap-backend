@@ -28,6 +28,18 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 28 December 2026: faster place lists, change log filters, PIN search without the map
+
+No database change.
+
+- **Faster: `GET /api/v1/places`** reads the heads and counts of a whole page together, so the number of database queries no longer grows with `limit` (issue #73). The answer has not changed.
+- **New: filters on `GET /api/v1/changes`** (issue #87): `id` (one record), `type` (one kind), `corrections=true` (only values that replaced an earlier one) and `order=newest`. Without them the log is as before. **Breaking only for a client that already sent one of these names,** which was ignored until now: a wrong value answers `400`, and an unknown `id` answers `404`.
+- **Changed: PIN code search has its own switch** (issue #89). `GET /api/v1/map/pins/{pin}` no longer needs the map to be on, and never answers `map_off`. It answers `404 pin_search_off` until an admin turns on `pin_search`. The answer has a new `message` (`en`, `ml`) for a PIN code with no ward, otherwise `null`, and lists only wards of `state`.
+- **New: `pin_search` in `GET /api/v1/map/config` when the map is off**, so the website can show the PIN box without a map.
+- **New: `pin_coverage` in `GET /staff/v1/settings/map`**: how many PIN codes are loaded, and how many wards have one.
+- **Changed: sign-in limits count each visitor** (issue #76). A server that calls the API for its visitors, such as the staff console, sends `X-Pap-Client-Address` and `X-Pap-Proxy-Key`, as the reader pages do. **The console must send them (project-pap#108); until then all its users still share one sign-in limit.** Renewing a session no longer counts as a sign-in try: it has its own limit of 120 a minute.
+- **Server only:** the dev server cleans readers' old codes, sessions and unused accounts every day (issue #78).
+
 ### 28 December 2026, contests without a recorded winner
 
 - **Fixed: "did not win" was shown when no result is recorded (issue #74).** `declared_winner` is now `null` for the candidates of a contest where no result is recorded. This applies to the candidates of a contest, on every address that returns them, and to `elections[]` in `GET /api/v1/people/{id}`. Before, every candidate of such a contest had `{"value": false}` (`false` on the person page). Read `null` as "result not recorded", not as "lost". Clients that read `declared_winner.value` must allow for `null`. Contests with a recorded winner have not changed.
@@ -454,7 +466,8 @@ A person who was merged into another keeps working: their old ID answers with th
 | Reader codes (`/api/v1/reader/codes`, `/codes/confirm`) | 60 an hour per connection; to one email or phone: one a minute, 5 an hour, 10 a day | `429 too_many_requests` |
 | Reader codes, over everyone | 250 emails and 200 text messages in 24 hours (server settings) | `503 daily_limit` |
 | Other reader calls | 300 an hour per connection; 10 messages an hour per reader | `429 too_many_requests` |
-| Sign-in (`/auth/login`, `/auth/login/mfa`) | 10 a minute per connection, 20 an hour per account name | `429 too_many_requests` |
+| Sign-in (`/auth/login`, `/auth/login/mfa`) | 10 a minute per visitor, 20 an hour per account name | `429 too_many_requests` |
+| Renewing a session (`/auth/refresh`) | 120 a minute per visitor | `429 too_many_requests` |
 | Staff writes (`POST`, `PUT`, `PATCH`, `DELETE` on `/staff/v1/`) | 600 an hour per connection | `429 too_many_requests` |
 | Data sheet uploads | 60 an hour per connection | `429 too_many_requests` |
 
@@ -5686,10 +5699,14 @@ Every published value recorded on or after a date, **oldest first**. Use it to b
 | Param | Meaning |
 |---|---|
 | `since` | A date (`2026-12-01`) or timestamp; read as midnight UTC of that day, that day included. |
-| `after` | A `claim_id` from this log: only the changes recorded after it. `links.next` sets it for you. |
+| `id` | One record, by its public ID: only its own changes. For a person, the changes of every ID merged into them are included, whichever of those IDs you send. Records that belong to it, such as a person's office terms, have their own IDs. Unknown, or nothing public: `404`. |
+| `type` | One kind of record, as in `type` of each item: `person`, `work`, `ward`, `office_term` and so on. Unknown: `400`. |
+| `corrections` | `true`: only changes that replaced an earlier value. Default `false`. |
+| `order` | `oldest` (default) or `newest` first. Mirrors should keep the default. |
+| `after` | A `claim_id` from this log: only the changes that follow it in the chosen order. `links.next` sets it for you and keeps the filters. |
 | `limit` | 1 to 100, default 50. |
 
-`meta.total` counts every change since the date, on all pages. Follow `links.next` until it is missing to read them all, each once. **To keep a mirror up to date,** ask again with `since` set to the day before your last read and skip the `claim_id`s you have: a long data load is dated when it starts, so its changes can appear behind newer ones.
+`meta.total` counts every change that matches the filters, on all pages. Follow `links.next` until it is missing to read them all, each once. **To keep a mirror up to date,** ask again with `since` set to the day before your last read and skip the `claim_id`s you have: a long data load is dated when it starts, so its changes can appear behind newer ones.
 
 Each item: the record `id` and `type`, the `field`, `old_value` and `new_value`, the `claim_id`, the correction `reason` (or `null`), `valid_from`, `changed_at`, and the `source`. A corrected value shows its old value only if the old value was public too.
 
@@ -11596,6 +11613,7 @@ What the map shows now. Read it first, and again every few minutes while the map
 }
 ```
 
+- When the map is off the answer is only `{"enabled": false, "state": "kl", "pin_search": false}`. `pin_search` may be true there: show the PIN box without a map.
 - `background` is `null` for a plain map. `type` is `raster` (tile images) or `pmtiles` (one file). Show `credit` as a link to `credit_url`.
 - `start` is `null` when no starting place is set or it has lost its shape: open on `bounds` (west, south, east, north).
 - `map_version` changes when shapes are published, taken back or hidden, and when a setting changes. When it changes, load every shape again, so old and new shapes never mix.
@@ -11728,10 +11746,11 @@ Errors: `400 bad_request` (a wrong level, or an area too big for the level), `40
 
 ### `GET /api/v1/map/pins/{pin}`
 
-Every ward recorded for a PIN code. Several wards can share one PIN: show them all and let the reader choose. An unknown PIN answers an empty list. Errors: `400` (not 6 digits, or starts with 0), `404 pin_search_off`, `404 map_off`.
+Every ward recorded for a PIN code. Several wards can share one PIN: show them all and let the reader choose. An unknown PIN answers an empty list and a `message` in English and Malayalam to show; otherwise `message` is `null`. It has its own switch and works while the map is off: do not link to the map then, even when `has_shape` is true. `?state=` as for the other map addresses. Errors: `400` (not 6 digits, or starts with 0), `404 pin_search_off`.
 
 ```json
 {
+  "message": null,
   "pin": "682011",
   "wards": [
     {
@@ -11896,6 +11915,8 @@ Every staff role may read the settings; only an admin may change them. `?state=`
 ```
 
 `places_with_hidden_shapes` counts places whose shapes are all withdrawn or cite a link-only source.
+
+`pin_coverage` is what PIN search would find now, such as `{"pin_codes": 2, "wards_with_a_pin": 1, "wards": 2}`: PIN codes loaded, wards that have at least one, and all wards of the state. Look at it before turning `pin_search` on.
 
 ### `POST /staff/v1/map-uploads`
 
