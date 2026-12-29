@@ -315,3 +315,83 @@ def test_a_withdrawn_candidacy_does_not_stop_a_merge(client: Client, loaded: Non
     gone = send(client, "delete", url(wrong), {"reason": REASON, "cascade": True})
     assert gone.status_code == 200, gone.json()
     assert merge(client, two, one_).status_code == 201
+
+
+@pytest.mark.parametrize(
+    ("old_ends", "refused"),
+    [
+        ("2036-05-20", False),  # the day the next term begins
+        ("2036-05-21", False),  # the outgoing House ends a day after the new one begins
+        ("2036-05-22", True),
+        (None, True),
+    ],
+)
+@override_settings(**ON)
+def test_a_re_elected_member_can_be_merged(
+    client: Client, loaded: None, old_ends: str | None, refused: bool
+) -> None:
+    first, again = _two_terms_of_one_post(client)
+    _show_dates(f"pap-term:{pages.AC77}#mla@2031", "2031-05-10", old_ends)
+    for old, kept in ((first, again), (again, first)):  # whichever record is kept
+        answer = merge(client, old, kept, check="1")
+        assert answer.status_code == (409 if refused else 200), answer.json()
+        if refused:
+            assert answer.json()["error"]["code"] == "would_clash"
+
+
+@override_settings(**ON)
+def test_a_one_day_overlap_is_a_handover_only_when_one_term_follows_the_other(
+    client: Client, loaded: None
+) -> None:
+    first, again = _two_terms_of_one_post(client)
+    # The same first day, and a day in the middle of the other's term: two holders at once.
+    for start, end in (("2036-05-20", "2036-05-21"), ("2036-06-01", "2036-06-02")):
+        _show_dates(f"pap-term:{pages.AC77}#mla@2031", start, end)
+        answer = merge(client, first, again)
+        assert answer.status_code == 409, (start, answer.json())
+        assert "both held one post" in answer.json()["error"]["details"]["clashes"][0]
+
+
+def _show_dates(term: str, start: str, end: str | None) -> None:
+    """Set the dates shown for a term. The console refuses overlapping terms; the sheet's
+    loader accepts the dates its sources give, so they are set here directly."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE office_term_current SET start_on = %s, end_on = %s WHERE public_id = %s",
+            (start, end, term),
+        )
+        assert cursor.rowcount == 1
+
+
+def _two_terms_of_one_post(client: Client) -> tuple[str, str]:
+    """One member recorded as two people: the 2031 term, and a term from 20 May 2036."""
+    house = add(
+        client, "legislature_term", {"body_code": "state_assembly", "start_on": "2036-05-10"}
+    ).json()["data"]["id"]
+    closed = send(
+        client,
+        "patch",
+        url(f"pap-term:{pages.AC77}#mla@2031"),
+        {"values": {"end_on": "2036-05-04", "end_kind_code": "term_end"}, "reason": REASON},
+    )
+    assert closed.status_code == 200, closed.json()
+    again = bare_person("Test Member Again")
+    term = add(
+        client,
+        "office_term",
+        {
+            "post_id": MLA_POST,
+            "legislature_term_id": house,
+            "person_id": again,
+            "party_id": "independent",
+            "start_on": "2036-05-20",
+            "start_kind_code": "elected",
+        },
+    )
+    assert term.status_code == 201, term.json()
+    first = one(
+        "SELECT e.public_id FROM office_term_current t JOIN entity e ON e.id = t.person_id "
+        "WHERE t.public_id = %s",
+        f"pap-term:{pages.AC77}#mla@2031",
+    )[0]
+    return first, again

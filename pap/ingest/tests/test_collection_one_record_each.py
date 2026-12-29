@@ -163,6 +163,29 @@ def test_a_merged_person_keeps_their_term_on_a_reload(tmp_path: Path) -> None:
     assert pages_now == {i for _, i in people} - {ids["Test Councillor Three"]}
 
 
+def test_a_merged_candidate_is_not_added_again_on_a_reload(tmp_path: Path) -> None:
+    data = pages.rows()
+    _load(factory.write(tmp_path / "a.xlsx", data))
+    ids = dict(_rows("SELECT name->>'en', public_id FROM person_current"))
+    people = "SELECT public_id FROM entity WHERE entity_type_code = 'person' ORDER BY 1"
+    before = _rows(people)
+    with connection.cursor() as cursor:
+        merges.merge(
+            Editor(cursor, connection.connection),
+            {
+                "from_person_id": ids["Test Candidate Two"],
+                "into_person_id": ids["Test Councillor Three"],
+                "reason": "The same person.",
+            },
+        )
+    shown = _rows("SELECT public_id FROM person_current ORDER BY 1")
+    assert (ids["Test Candidate Two"],) not in shown
+    _adds_nothing(tmp_path / "b.xlsx", data)
+    assert _rows(people) == before
+    assert _rows("SELECT public_id FROM person_current ORDER BY 1") == shown
+    assert _value("SELECT count(*) FROM person_redirect") == 1
+
+
 def test_one_document_is_evidence_for_two_works(tmp_path: Path) -> None:
     data = factory.rows()
     data["Works"].append(

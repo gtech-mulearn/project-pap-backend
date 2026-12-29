@@ -14,8 +14,9 @@ reversal is one more log row. The merged person's page goes; their office terms 
 person kept.
 
 A merge is refused when it would make one person stand twice in one contest or hold one
-post twice at the same time, when either person is withdrawn or already merged, and when it
-would point a person at themselves.
+post twice at the same time (a day's overlap between one term and the next is a handover),
+when either person is withdrawn or already merged, and when it would point a person at
+themselves.
 """
 
 from __future__ import annotations
@@ -80,7 +81,8 @@ def _family(editor: Editor, person: UUID) -> list[UUID]:
 
 
 def _clashes(editor: Editor, first: list[UUID], second: list[UUID]) -> list[str]:
-    """What the two would hold twice as one person: a contest, or one post at one time."""
+    """What the two would hold twice as one person: a contest, or one post at one time. One
+    term following another may overlap it by a day, as it does for a re-elected member."""
     problems = []
     editor.ledger.cursor.execute(
         "SELECT e.public_id, a.id, b.id FROM candidacy a JOIN candidacy b "
@@ -97,9 +99,15 @@ def _clashes(editor: Editor, first: list[UUID], second: list[UUID]) -> list[str]
         "JOIN office_term tb ON tb.post_id = ta.post_id "
         "JOIN office_term_current a ON a.entity_id = ta.id "
         "JOIN office_term_current b ON b.entity_id = tb.id "
+        "CROSS JOIN LATERAL (SELECT coalesce(a.start_on, '-infinity'::date) AS a_start, "
+        " coalesce(a.end_on, 'infinity'::date) AS a_end, "
+        " coalesce(b.start_on, '-infinity'::date) AS b_start, "
+        " coalesce(b.end_on, 'infinity'::date) AS b_end) d "
         "WHERE ta.person_id = ANY(%s) AND tb.person_id = ANY(%s) "
-        "AND coalesce(a.start_on, '-infinity'::date) < coalesce(b.end_on, 'infinity'::date) "
-        "AND coalesce(b.start_on, '-infinity'::date) < coalesce(a.end_on, 'infinity'::date) "
+        "AND a_start < b_end AND b_start < a_end "
+        # A re-elected member: the outgoing House ends a day after the new one is constituted.
+        "AND NOT (a_start < b_start AND a_end < b_end AND a_end <= b_start + 1) "
+        "AND NOT (b_start < a_start AND b_end < a_end AND b_end <= a_start + 1) "
         "ORDER BY 1, 2",
         (first, second),
     )

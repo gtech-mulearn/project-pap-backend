@@ -28,6 +28,12 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 29 December 2026: a re-elected member's two records can be merged
+
+Issue #111. No database change.
+
+- **Fixed:** `POST /staff/v1/merges` and `match_existing` in the merge queue no longer answer `409 would_clash` when the old term ends one day after the next term of the same post begins. Longer overlaps, two terms with the same start date, and two people in one contest are still refused.
+
 ### 29 December 2026: who recommended a work, when, and its category
 
 Issue #109. No database change.
@@ -10503,7 +10509,7 @@ When two person records turn out to be one real person, an editor merges them. N
 ### `POST /staff/v1/merges`
 `{from_person_id, into_person_id, reason}` (optional `source`) merges the first person into the second. The merged person's page goes; their old ID opens the kept person's page; their offices, candidacies, affidavits, works and promises show under the kept person. Answers `201` with a `merge_id`.
 
-Refused with `400` (both IDs name one person, or one is not a person), `409 already_merged` (use the person they point to), `409 withdrawn`, or `409 would_clash` (the two stood in one contest, or held one post at overlapping times; `details.clashes`).
+Refused with `400` (both IDs name one person, or one is not a person), `409 already_merged` (use the person they point to), `409 withdrawn`, or `409 would_clash` (the two stood in one contest, or held one post at overlapping times; `details.clashes`). A term may overlap the next term of the same post by one day, as it does for a re-elected member.
 
 Request (test data):
 
