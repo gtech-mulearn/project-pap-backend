@@ -1,7 +1,7 @@
 """Production: HTTPS only, strict security headers. Secrets come only from env / secrets manager."""
 
 from .base import *  # noqa: F403
-from .base import DATABASES, env, env_bool, env_list, with_logins
+from .base import DATABASES, NO_JIT, env, env_bool, env_list, with_logins
 
 DEBUG = False
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS")  # no default: must be set
@@ -18,6 +18,7 @@ if DATABASES:
                 "OPTIONS": {
                     "application_name": "pap",
                     "connect_timeout": 3,
+                    "options": NO_JIT,
                     "sslmode": "verify-full",
                     "sslrootcert": env("POSTGRES_SSLROOTCERT"),
                 },

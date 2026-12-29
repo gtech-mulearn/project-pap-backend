@@ -28,6 +28,13 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 29 December 2026: faster record tables
+
+Issue #104. No database change, no new setting, and every answer is the same as before.
+
+- **Faster:** the staff tables whose rows name other records, above all `GET /staff/v1/kinds/office_term/records`. The names of linked records are now read on their own, without the rest of each record.
+- **Faster:** the API's database connections no longer compile query plans (`jit=off`), which cost more time than it saved.
+
 ### 29 December 2026: works without a place, and Malayalam office names
 
 Issues #106 and #98. No database change.

@@ -207,6 +207,24 @@ class Facts:
             }
         return out
 
+    def label_claims(self, ids: list[UUID]) -> dict[UUID, dict[str, dict[str, Any]]]:
+        """The shown claims a label is made from, without their sources and verified marks.
+
+        A table names every record its rows link to. Reading all their claims for that took
+        most of the time of the office term list (issue #104)."""
+        if not ids:
+            return {}
+        self.cursor.execute(
+            "SELECT DISTINCT ON (entity_id, field_key) entity_id, field_key, value FROM claim "
+            "WHERE entity_id = ANY(%s::uuid[]) AND field_key = ANY(%s) "
+            "ORDER BY entity_id, field_key, valid_from DESC, chain_seq DESC",
+            ([str(i) for i in ids], sorted(LABEL_FIELDS)),
+        )
+        out: dict[UUID, dict[str, dict[str, Any]]] = {}
+        for eid, key, value in self.cursor.fetchall():
+            out.setdefault(UUID(str(eid)), {})[key] = {"value": _json(value)}
+        return out
+
     def projected(self, kind: r.Kind, ids: list[UUID]) -> dict[UUID, dict[str, Any]]:
         """Field values kept only in the kind's public row (an office term's House term)."""
         table = kind.projection
@@ -232,16 +250,18 @@ class Facts:
         return out
 
     def values(
-        self, kind: r.Kind, ids: list[UUID]
+        self, kind: r.Kind, ids: list[UUID], *, for_labels: bool = False
     ) -> tuple[dict[UUID, dict[str, Any]], dict[UUID, dict[str, dict[str, Any]]]]:
         """(values per record: identity columns, then the public row for what neither holds,
-        overlaid with shown claims; refs as public IDs; the claims themselves)."""
+        overlaid with shown claims; refs as public IDs; the claims themselves).
+
+        `for_labels` reads only the claims a label is made from (LABEL_FIELDS)."""
         rows = self.identity(kind, ids)
         for eid, extra in self.projected(kind, ids).items():
             row = rows.setdefault(eid, {})
             for key, v in extra.items():
                 row.setdefault(key, v)
-        claims = self.claims(ids)
+        claims = self.label_claims(ids) if for_labels else self.claims(ids)
         ref_uuids = {
             v
             for row in rows.values()
@@ -455,7 +475,7 @@ class Labeler:
                 for _eid, pid in items:
                     self._values.setdefault(pid, (kind_code, {}))
                 continue
-            values, _claims = self.facts.values(kind, list({e for e, _ in items}))
+            values, _claims = self.facts.values(kind, list({e for e, _ in items}), for_labels=True)
             for eid, pid in items:
                 v = values.get(eid, {})
                 self._values[pid] = (kind_code, v)
@@ -516,6 +536,19 @@ RULE_REFS = {
     "party_id", "front_id", "local_body_id", "issuer_id", "work_id", "ward_id", "candidacy_id",
     "scheme_id", "recipient_id", "borrower_local_body_id", "district_id", "assembly_seat_id",
     "party_role_id",
+}  # fmt: skip
+
+# Every field RULES reads. A rule that reads another field must add it here, or the label
+# loses that part (tests/test_lists.py compares the two).
+LABEL_FIELDS = RULE_REFS | {
+    "name.en", "name.ml", "short_name.en", "title.en", "title.ml", "alt.en", "url", "eci_number",
+    "seat_type_code", "ward_number", "link_kind_code", "name_on_ballot", "body_code", "term_key",
+    "role.en", "role_code", "post_key", "sequence_no", "promise_text.en", "promise_text.ml",
+    "event_type_code", "event_on", "statement.en", "issued_on", "order_reference",
+    "visit_kind_code", "observed_on", "qualification.en", "institution.en", "year",
+    "asset_type_code", "asset_kind_code", "owner_code", "description.en", "liability_type_code",
+    "case_number", "financial_year_start", "lender_name.en", "issuer_name.en", "version_on",
+    "met_on", "sitting_number", "item_number", "subject.en", "pin_code",
 }  # fmt: skip
 
 
