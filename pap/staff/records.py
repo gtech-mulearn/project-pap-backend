@@ -146,13 +146,12 @@ class _StaffView(APIView):
         response["Cache-Control"] = NO_STORE
         origin = request.headers.get("Origin")
         allowed = settings.STAFF_ALLOWED_ORIGINS
-        if origin and ("*" in allowed or origin in allowed):
-            response["Access-Control-Allow-Origin"] = "*" if "*" in allowed else origin
+        if origin and origin in allowed:
+            response["Access-Control-Allow-Origin"] = origin
             response["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
             response["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
             response["Access-Control-Max-Age"] = "600"
-            if "*" not in allowed:
-                response["Vary"] = "Origin"
+            response["Vary"] = "Origin"
         return response
 
     def options(self, request: Request, *args: Any, **kwargs: Any) -> Response:

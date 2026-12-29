@@ -131,10 +131,11 @@ DATABASES = with_logins(DATABASES)
 
 # Upload of the v2 collection template from the website (POST /staff/v1/collection-uploads
 # and .../check). No sign-in (owner decision, 16 Dec 2026). Off (503) unless the database
-# alias exists, which needs POSTGRES_IMPORTER_USER (staff process only). Browsers on these
-# origins may call it (comma separated; "*" for any).
+# alias exists, which needs POSTGRES_IMPORTER_USER: the limited login staff_edit (alter
+# 0027), never the database manager. Browsers on these origins may call it (comma separated;
+# "*" is ignored: list the console's address). Empty: no browser on another site may.
 UPLOAD_DATABASE = env("PAP_UPLOAD_DATABASE", "importer")
-UPLOAD_ALLOWED_ORIGINS = env_list("PAP_UPLOAD_ALLOWED_ORIGINS", "*")
+UPLOAD_ALLOWED_ORIGINS = [o for o in env_list("PAP_UPLOAD_ALLOWED_ORIGINS", "") if o != "*"]
 
 # Staff edit API (/staff/v1/kinds, /staff/v1/records/...): correct, clear, withdraw and
 # restore records. No sign-in yet (owner decision, 16 Dec 2026), so it is OFF (503) unless
@@ -142,7 +143,9 @@ UPLOAD_ALLOWED_ORIGINS = env_list("PAP_UPLOAD_ALLOWED_ORIGINS", "*")
 # go through the same write-capable alias as uploads.
 STAFF_EDITS_ENABLED = env_bool("PAP_STAFF_EDITS_ENABLED", False)
 STAFF_EDIT_DATABASE = env("PAP_STAFF_EDIT_DATABASE", UPLOAD_DATABASE)
-STAFF_ALLOWED_ORIGINS = env_list("PAP_STAFF_ALLOWED_ORIGINS", ",".join(UPLOAD_ALLOWED_ORIGINS))
+STAFF_ALLOWED_ORIGINS = [
+    o for o in env_list("PAP_STAFF_ALLOWED_ORIGINS", ",".join(UPLOAD_ALLOWED_ORIGINS)) if o != "*"
+]
 
 # Files sent through the staff API, kept on the server's own disk for now (owner decision,
 # 17 Dec 2026; object storage later, behind the same pap/staff/storage.py). Each file is

@@ -87,6 +87,8 @@ Before you start the API, set these values in `.env` (see `.env.example`):
 - `PAP_JWT_SIGNING_KEY`: at least 32 random characters, different from `DJANGO_SECRET_KEY`. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 - `PAP_MFA_KEY`: the key that encrypts the authenticator secrets. Generate one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. If you lose it, every person has to set up their authenticator again.
 - `PAP_AUTH_ALLOWED_ORIGINS`: the console's origins, separated by commas. `*` is not accepted.
+- `PAP_STAFF_ALLOWED_ORIGINS` and `PAP_UPLOAD_ALLOWED_ORIGINS`: the console's origins again, for the other staff addresses. `*` is ignored.
+- `POSTGRES_IMPORTER_USER` and `POSTGRES_IMPORTER_PASSWORD`: the staff API's database login, `staff_edit` (alter `0027`). It can add records but can't change the history or the tables. Never use the database manager's login. The database manager sets its password once with `ALTER ROLE staff_edit LOGIN PASSWORD '...'`. A new table that the staff API uses needs a grant to `staff_edit` in its own alter.
 
 If a key is missing, every staff address answers 503. To apply sign-in to an existing database, run alter `database/alters/0020_staff_sign_in.sql` first.
 

@@ -261,6 +261,7 @@ def test_pending_sign_in_steps_block_the_staff_api() -> None:
 
 
 @override_settings(**ON)
+@override_settings(STAFF_ALLOWED_ORIGINS=["https://console.example.org"])
 def test_preflight_needs_no_token() -> None:
     answer = Client().options("/staff/v1/kinds", HTTP_ORIGIN="https://console.example.org")
     assert answer.status_code == 204
