@@ -1,7 +1,7 @@
 """The checker's Verified action (redesign of 4 December 2026; migration 0013).
 
     POST /staff/v1/records/{id}/verify    {fields?, expected?, reason?}
-    GET  /staff/v1/unverified?kind=&limit=    records with values still showing "?"
+    GET  /staff/v1/unverified?kind=&page=&page_size=    records with values still showing "?"
 
 A value goes live with a "?" when it is loaded or edited. A checker, who can see everything
 the extractor loaded, clicks Verified: one `verified` event in claim_event, at most one per
@@ -16,18 +16,22 @@ Until sign-in exists every event is recorded as the staff console account (owner
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from pap.ingest.ledger import IS_SHOWN
 from pap.shared.constants import VERIFIED_EVENT, WITHDRAWN
 from pap.staff import registry as r
 from pap.staff.edits import EditError, Record, bad, parse_request
+from pap.staff.lists import Item, Lists, paging
 
 if TYPE_CHECKING:
     from pap.staff.edits import Editor
 
 DEFAULT_REASON = "Checked against the cited source."
 MAX_LISTED = 200
+MAX_PAGE = 1_000_000  # far past any real page, and small enough for the database's OFFSET
 
 
 def verify(editor: Editor, record: Record, body: Any) -> dict[str, Any]:
@@ -107,35 +111,122 @@ def _can_verify(editor: Editor) -> tuple[Any, ...]:
     return (list(r.KINDS), states, states, WITHDRAWN)
 
 
-def unverified(editor: Editor, kind_code: str | None, limit: Any) -> dict[str, Any]:
-    """Records whose current values still show "?", the longest waiting first."""
+# The values a checker still has to look at, one group per record. "Verify all" and the list
+# share it, so they never disagree on what is waiting.
+_WAITING = (
+    "FROM claim c JOIN entity e ON e.id = c.entity_id "  # noqa: S608 - constant SQL only
+    "WHERE c.field_key <> %s AND (%s::text IS NULL OR e.entity_type_code = %s) "
+    "AND " + _CAN_VERIFY + "AND " + IS_SHOWN + " "
+    "AND NOT EXISTS (SELECT 1 FROM claim_event v WHERE v.claim_id = c.id "
+    "AND v.event_type_code = %s) "
+    "GROUP BY e.id "
+)
+_LONGEST_FIRST = "ORDER BY min(c.created_at), e.public_id "
+
+
+def _waiting(editor: Editor, kind_code: str | None) -> tuple[Any, ...]:
+    """The values of _WAITING."""
     if kind_code is not None and r.kind_of(kind_code) is None:
         raise bad(f"no editable kind {kind_code!r}")
+    return (WITHDRAWN, kind_code, kind_code, *_can_verify(editor), VERIFIED_EVENT)
+
+
+def _page(params: Any) -> tuple[int, int]:
+    """`page` and `page_size`, or the older `limit` (the first page of that size)."""
+    limit = params.get("limit")
+    if limit in (None, ""):
+        page, size = paging(params)
+        if page > MAX_PAGE:
+            raise bad(f"`page` is at most {MAX_PAGE}")
+        return page, size
+    if params.get("page") or params.get("page_size"):
+        raise bad("send either `limit`, or `page` and `page_size`")
     try:
-        size = int(limit) if limit not in (None, "") else 50
+        size = int(limit)
     except (TypeError, ValueError) as exc:
         raise bad("`limit` is a whole number") from exc
     if not 1 <= size <= MAX_LISTED:
         raise bad(f"`limit` is between 1 and {MAX_LISTED}")
-    editor.ledger.cursor.execute(
-        "SELECT e.public_id, e.entity_type_code, count(*), min(c.created_at) "  # noqa: S608 - constant SQL only
-        "FROM claim c JOIN entity e ON e.id = c.entity_id "
-        "WHERE c.field_key <> %s AND (%s::text IS NULL OR e.entity_type_code = %s) "
-        "AND " + _CAN_VERIFY + "AND " + IS_SHOWN + " "
-        "AND NOT EXISTS (SELECT 1 FROM claim_event v WHERE v.claim_id = c.id "
-        "AND v.event_type_code = %s) "
-        "GROUP BY e.public_id, e.entity_type_code ORDER BY min(c.created_at), e.public_id "
-        "LIMIT %s",
-        (WITHDRAWN, kind_code, kind_code, *_can_verify(editor), VERIFIED_EVENT, size + 1),
+    return 1, size
+
+
+def unverified(editor: Editor, params: Any) -> dict[str, Any]:
+    """Records whose current values still show "?", the longest waiting first, in pages.
+
+    Each row names the record and carries only its waiting values, shaped as in the kind
+    tables: their claim IDs go back as `expected` when the checker verifies."""
+    values = _waiting(editor, params.get("kind") or None)
+    page, size = _page(params)
+    cursor = editor.ledger.cursor
+    cursor.execute(
+        "SELECT e.id, e.public_id, e.entity_type_code, e.state_code, count(*), "
+        "min(c.created_at), count(*) OVER () " + _WAITING + _LONGEST_FIRST + "LIMIT %s OFFSET %s",
+        (*values, size, (page - 1) * size),
     )
-    rows = editor.ledger.cursor.fetchall()
+    rows = cursor.fetchall()
+    if rows:
+        total = int(rows[0][6])
+    elif page == 1:
+        total = 0
+    else:  # past the last page: no row carries the total
+        cursor.execute(
+            "SELECT count(*) FROM (SELECT e.id " + _WAITING + ") waiting",  # noqa: S608 - constant SQL only
+            values,
+        )
+        total = int(cursor.fetchone()[0])
+    items = _items(editor, rows)
     return {
+        "total": total,
+        "page": page,
+        "page_size": size,
+        "pages": max(1, math.ceil(total / size)),
+        "more": page * size < total,
         "records": [
-            {"id": pid, "kind": kind, "unverified": count, "waiting_since": at.isoformat()}
-            for pid, kind, count, at in rows[:size]
+            {
+                "id": public_id,
+                "kind": kind,
+                "label": items[public_id][0],
+                "state": state,
+                "unverified": count,
+                "waiting_since": since.isoformat(),
+                "values": items[public_id][1],
+            }
+            for _id, public_id, kind, state, count, since, _total in rows
         ],
-        "more": len(rows) > size,
     }
+
+
+def _items(editor: Editor, rows: list[Any]) -> dict[str, tuple[str, dict[str, Any]]]:
+    """Public ID -> (label, waiting values), read in batches: one read per kind on the page."""
+    lists = Lists(editor)
+    by_kind: dict[str, list[tuple[UUID, str, str]]] = {}
+    for entity_id, public_id, kind, state, *_rest in rows:
+        by_kind.setdefault(kind, []).append((UUID(str(entity_id)), public_id, state))
+    items: list[Item] = []
+    for code, found in by_kind.items():
+        kind = r.KINDS[code]
+        values, claims = lists.facts.values(kind, [entity_id for entity_id, _, _ in found])
+        items.extend(
+            Item(entity_id, public_id, kind, state, values[entity_id], claims.get(entity_id, {}))
+            for entity_id, public_id, state in found
+        )
+    lists.label_items(items)
+    return {item.public_id: (item.label, _waiting_values(lists, item)) for item in items}
+
+
+def _waiting_values(lists: Lists, item: Item) -> dict[str, Any]:
+    out = {}
+    for key, claim in item.claims.items():
+        if key == WITHDRAWN or claim["verified"]:
+            continue
+        f = item.kind.field(key)
+        # A value the forms do not show (no such field) is still counted and verified.
+        out[key] = (
+            lists.value(f, item)
+            if f is not None
+            else {k: v for k, v in claim.items() if k != "publishable"}
+        )
+    return out
 
 
 MAX_BULK = 500
@@ -214,16 +305,10 @@ def bulk_verify(editor: Editor, body: Any) -> dict[str, Any]:
 
 def waiting_ids(editor: Editor, kind_code: str | None, size: int) -> tuple[list[str], bool]:
     """Public IDs of up to `size` records still showing "?", the longest waiting first."""
-    if kind_code is not None and r.kind_of(kind_code) is None:
-        raise bad(f"no editable kind {kind_code!r}")
+    values = _waiting(editor, kind_code)
     editor.ledger.cursor.execute(
-        "SELECT e.public_id FROM claim c JOIN entity e ON e.id = c.entity_id "  # noqa: S608 - constant SQL only
-        "WHERE c.field_key <> %s AND (%s::text IS NULL OR e.entity_type_code = %s) "
-        "AND " + _CAN_VERIFY + "AND " + IS_SHOWN + " "
-        "AND NOT EXISTS (SELECT 1 FROM claim_event v WHERE v.claim_id = c.id "
-        "AND v.event_type_code = %s) "
-        "GROUP BY e.public_id ORDER BY min(c.created_at), e.public_id LIMIT %s",
-        (WITHDRAWN, kind_code, kind_code, *_can_verify(editor), VERIFIED_EVENT, size + 1),
+        "SELECT e.public_id " + _WAITING + _LONGEST_FIRST + "LIMIT %s",
+        (*values, size + 1),
     )
     found = [str(row[0]) for row in editor.ledger.cursor.fetchall()]
     return found[:size], len(found) > size

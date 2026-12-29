@@ -13,10 +13,12 @@ import pytest
 from django.core.cache import cache
 from django.db import connection
 from django.test import Client, override_settings
+from django.test.utils import CaptureQueriesContext
 
 from pap.api.tests import pages
 from pap.staff.tests.conftest import ADMIN
 from pap.staff.tests.test_edits import ON, REASON, bare_person, person_id, send, url
+from pap.staff.tests.test_permissions import _state, person
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
 
@@ -135,6 +137,102 @@ def test_the_unverified_list(client: Client, loaded: None) -> None:
     assert client.get("/staff/v1/unverified?kind=nothing").status_code == 400
     assert client.get("/staff/v1/unverified?limit=0").status_code == 400
     assert client.get("/staff/v1/unverified?limit=x").status_code == 400
+
+
+def waiting(client: Client, **query: Any) -> dict[str, Any]:
+    answer = client.get("/staff/v1/unverified", query)
+    assert answer.status_code == 200, answer.content
+    data: dict[str, Any] = answer.json()["data"]
+    return data
+
+
+@override_settings(**ON)
+def test_every_waiting_record_is_reached_page_by_page(client: Client, loaded: None) -> None:
+    """Issue #101: the list stopped at 200 and gave no total."""
+    everything = waiting(client, limit=200)
+    ids = [row["id"] for row in everything["records"]]
+    assert everything["more"] is False and everything["total"] == len(ids) > 14
+    paged: list[str] = []
+    first = waiting(client, page_size=7)
+    for page in range(1, first["pages"] + 1):
+        found = waiting(client, page=page, page_size=7)
+        assert (found["page"], found["page_size"]) == (page, 7)
+        assert found["total"] == len(ids)
+        assert found["more"] is (page < first["pages"])
+        paged += [row["id"] for row in found["records"]]
+    assert paged == ids  # the same order, nothing twice, nothing left out
+    beyond = waiting(client, page=first["pages"] + 5, page_size=7)
+    assert beyond["records"] == [] and beyond["total"] == len(ids) and beyond["more"] is False
+    for wrong in (
+        "page=0",
+        "page=x",
+        "page_size=201",
+        "limit=5&page=2",
+        "page=99999999999999999999",
+    ):
+        assert client.get(f"/staff/v1/unverified?{wrong}").status_code == 400, wrong
+
+
+@override_settings(**ON)
+def test_a_row_says_what_is_waiting_and_where_it_comes_from(client: Client, loaded: None) -> None:
+    pid = person_id("Test Candidate Two")
+    assert verify(client, pid, {"fields": ["name.en"]}).status_code == 200
+    row = next(r for r in waiting(client, kind="person", limit=200)["records"] if r["id"] == pid)
+    record = client.get(url(pid)).json()["data"]
+    shown = {f["key"]: f["shown"] for f in record["fields"] if f["shown"]}
+    assert row["label"] == "Test Candidate Two" and row["state"] == "kl"
+    assert set(row["values"]) == set(shown) - {"name.en"}  # the verified name is left out
+    assert row["unverified"] == len(row["values"])
+    for key, value in row["values"].items():
+        for part in ("value", "claim_id", "source", "verified"):
+            assert value[part] == shown[key][part], (key, part)
+
+    # The claim IDs go straight back as `expected`: a value that changed meanwhile is skipped.
+    expected = {key: value["claim_id"] for key, value in row["values"].items()}
+    done = bulk(client, {"items": [{"id": pid, "expected": expected}]}).json()["data"]
+    assert done["verified_values"] == len(expected) and done["skipped"] == []
+
+
+@override_settings(**ON)
+def test_the_list_names_records_as_the_kind_tables_do(client: Client, loaded: None) -> None:
+    rows = waiting(client, limit=200)["records"]
+    kinds = {row["kind"] for row in rows}
+    assert {"office_term", "person", "party"} <= kinds
+    for kind in kinds:
+        table = client.get(f"/staff/v1/kinds/{kind}/records", {"page_size": 200}).json()["data"]
+        labels = {row["id"]: row["label"] for row in table["rows"]}
+        for row in rows:
+            if row["kind"] == kind:
+                assert row["label"] == labels[row["id"]], row["id"]
+                assert row["unverified"] == len(row["values"]) > 0, row["id"]
+    term = next(row for row in rows if row["kind"] == "office_term")
+    assert " · " in term["label"]  # the person and the post, not an ID
+
+
+@override_settings(**ON)
+def test_a_longer_page_needs_no_more_queries(client: Client, loaded: None) -> None:
+    def queries(size: int) -> int:
+        with CaptureQueriesContext(connection) as seen:
+            assert len(waiting(client, kind="person", page_size=size)["records"]) == size
+        return len(seen)
+
+    assert queries(1) == queries(4)
+
+
+@override_settings(**ON)
+def test_a_checker_of_another_state_sees_the_list_but_cannot_verify_it(
+    client: Client, loaded: None
+) -> None:
+    _state("tn")
+    away = person("checker", "tn")[1]
+    found = waiting(away, kind="person", page_size=5)
+    assert found == waiting(client, kind="person", page_size=5)
+    assert found["records"][0]["state"] == "kl"
+    ticked = [{"id": row["id"]} for row in found["records"]]
+    answer = bulk(away, {"items": ticked}).json()["data"]
+    assert answer["verified_records"] == 0
+    assert {s["reason"] for s in answer["skipped"]} == {"out_of_scope"}
+    assert waiting(client, kind="person")["total"] == found["total"]
 
 
 # ---------------------------------------------------------------- bulk verify (N42, A28)

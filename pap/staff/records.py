@@ -1040,6 +1040,5 @@ class UnverifiedView(_StaffView):
     def get(self, request: Request) -> Response:
         from pap.staff import verify
 
-        kind = request.query_params.get("kind") or None
-        limit = request.query_params.get("limit")
-        return Response(self.run(request, lambda e: verify.unverified(e, kind, limit), write=False))
+        params = request.query_params
+        return Response(self.run(request, lambda e: verify.unverified(e, params), write=False))
