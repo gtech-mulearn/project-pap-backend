@@ -16,6 +16,7 @@ from django.db import connection
 
 from pap.ingest.ledger import Ledger
 from pap.ingest.tests import collection_factory as factory
+from pap.ingest.workbooks import SourceDef
 
 AC77 = "ocd-division/country:in/state:kl/delimitation:2008/ac:77"
 
@@ -470,3 +471,32 @@ def test_a_bracket_is_part_of_a_party_name(tmp_path: Path) -> None:
     assert ("TUC",) in chosen
     assert ("TKC",) not in chosen
     assert _value(parties) == 4
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_source_staff_recorded_as_national_is_reused(tmp_path: Path) -> None:
+    """The same document is stored once (rule 2): a sheet that names a source already on
+    record under 'in' cites that record instead of stopping the whole upload."""
+    data = factory.rows()
+    row = data["Sources"][0]
+    with connection.cursor() as cursor:
+        ledger = Ledger(cursor, connection.connection)
+        ledger.act_as("staff_console")
+        national = ledger.source(
+            SourceDef(
+                key="staff",
+                title=row["title"],
+                publisher=row["issued_by"],
+                url=row["url"],
+                record_type_code="other",
+            ),
+            "in",
+        )
+    _load(factory.write(tmp_path / "a.xlsx", data))
+    assert _rows(
+        "SELECT id, state_code FROM source_record WHERE original_url = %s AND title->>'en' = %s",
+        row["url"],
+        row["title"],
+    ) == [(national.id, "in")]
+    assert _value("SELECT count(*) FROM claim WHERE source_record_id = %s", national.id) > 0
