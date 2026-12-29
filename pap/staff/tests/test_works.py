@@ -232,6 +232,7 @@ def test_a_new_order_number_is_one_work_only(client: Client, loaded: None) -> No
             "title.en": "Test footbridge",
             "scheme_id": SCHEME,
             "assembly_seat_id": pages.AC77,
+            "is_multi_seat": False,
             "project_reference": "TST-2/2031",
         },
     )
@@ -256,6 +257,7 @@ def test_a_new_order_number_is_one_work_only(client: Client, loaded: None) -> No
             "title.en": "Another road",
             "scheme_id": SCHEME,
             "assembly_seat_id": pages.AC77,
+            "is_multi_seat": False,
             "project_reference": "TST-1A/2025",
         },
     )
@@ -264,7 +266,12 @@ def test_a_new_order_number_is_one_work_only(client: Client, loaded: None) -> No
 
 @override_settings(**ON)
 def test_add_a_work_with_its_money(client: Client, loaded: None) -> None:
-    values = {"title.en": "Test drain", "scheme_id": SCHEME, "assembly_seat_id": pages.AC77}
+    values = {
+        "title.en": "Test drain",
+        "scheme_id": SCHEME,
+        "assembly_seat_id": pages.AC77,
+        "is_multi_seat": False,
+    }
     lok_sabha = add(client, "work", {**values, "assembly_seat_id": pages.PC12})
     assert lok_sabha.status_code == 400  # a work belongs to an Assembly seat
     created = add(client, "work", values)
@@ -399,7 +406,12 @@ def test_withdraw_a_work_with_its_events_places_and_checks(client: Client, loade
     created = add(
         client,
         "work",
-        {"title.en": "Test well", "scheme_id": SCHEME, "assembly_seat_id": pages.AC77},
+        {
+            "title.en": "Test well",
+            "scheme_id": SCHEME,
+            "assembly_seat_id": pages.AC77,
+            "is_multi_seat": False,
+        },
     )
     well = created.json()["data"]["id"]
     add(
@@ -468,3 +480,94 @@ def test_find_each_kind(client: Client, loaded: None) -> None:
     assert found("field_observation", "road base") == [observation()]
     assert withdraw(client, observation()).status_code == 200
     assert found("field_observation", "road base") == [observation()]
+
+
+# ---------------------------------------------------------------- works without a place (#106)
+
+
+def place_links(work: str) -> list[str]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT e.public_id FROM work_place x JOIN entity e ON e.id = x.id "
+            "JOIN entity w ON w.id = x.work_id WHERE w.public_id = %s ORDER BY 1",
+            (work,),
+        )
+        return [x[0] for x in cursor.fetchall()]
+
+
+def waiting(client: Client) -> list[str]:
+    found = client.get("/staff/v1/kinds/work/records", {"place": "none"})
+    assert found.status_code == 200, found.content
+    return [x["id"] for x in found.json()["data"]["rows"]]
+
+
+@override_settings(**ON)
+def test_a_work_can_say_its_place_is_not_stated(client: Client, loaded: None) -> None:
+    assert listed(client, place="none") == waiting(client) == []
+    assert page(client, ROAD)["data"]["place_not_stated"] is None
+
+    refused = edit(client, ROAD, {"place_not_stated": True})  # it has places
+    assert refused.status_code == 422 and "place_not_stated" in problems(refused)
+
+    links = place_links(ROAD)
+    assert links
+    for link in links:
+        gone = withdraw(client, link, source=ORDER)
+        assert gone.status_code == 200, gone.content
+    assert listed(client, place="none") == waiting(client) == [ROAD]
+
+    said = edit(client, ROAD, {"place_not_stated": True})
+    assert said.status_code == 200, said.content
+    data = page(client, ROAD)["data"]
+    assert data["places"] == []
+    assert data["place_not_stated"]["value"] is True and data["place_not_stated"]["claim_id"]
+    assert listed(client, place="none") == waiting(client) == []
+
+    # A place found later wins, with nothing else to change.
+    assert restore(client, links[0]).status_code == 200
+    data = page(client, ROAD)["data"]
+    assert data["places"] and data["place_not_stated"] is None
+    other = edit(client, ROAD, {"title.en": "Test road, renamed"})  # still editable
+    assert other.status_code == 200, other.content
+
+    # Taking the statement back puts a work without a place on the list again.
+    assert withdraw(client, links[0], source=ORDER).status_code == 200
+    assert listed(client, place="none") == []
+    assert edit(client, ROAD, {"place_not_stated": False}).status_code == 200
+    assert listed(client, place="none") == waiting(client) == [ROAD]
+    assert page(client, ROAD)["data"]["place_not_stated"] is None
+    assert verify_chain(connection.cursor()) == []
+
+
+@override_settings(**ON)
+def test_the_staff_place_filter_takes_only_none(client: Client, loaded: None) -> None:
+    refused = client.get("/staff/v1/kinds/work/records", {"place": pages.AC77})
+    assert refused.status_code == 400
+
+
+@override_settings(**ON)
+def test_a_new_work_says_whether_it_spans_seats(client: Client, loaded: None) -> None:
+    values = {"title.en": "Test wall", "scheme_id": SCHEME, "assembly_seat_id": pages.AC77}
+    refused = add(client, "work", values)
+    assert refused.status_code == 400
+    assert refused.json()["error"]["details"]["missing"] == ["is_multi_seat"]
+    both = add(client, "work", {**values, "is_multi_seat": False, "place_not_stated": True})
+    assert both.status_code == 422 and "place_not_stated" in problems(both)
+    assert add(client, "work", {**values, "is_multi_seat": False}).status_code == 201
+    cleared = edit(client, ROAD, {"is_multi_seat": None})
+    assert cleared.status_code == 400  # known now, so it cannot become unknown
+
+
+@override_settings(**ON)
+def test_the_office_and_the_fund_have_a_malayalam_name(client: Client, loaded: None) -> None:
+    """Issue #98: each language is a claim with its own source."""
+    ml = "ടെസ്റ്റ് റോഡ് വിഭാഗം"
+    saved = edit(client, ROAD, {"implementing_office_name.ml": ml, "title.ml": "ടെസ്റ്റ് റോഡ്"})
+    assert saved.status_code == 200, saved.content
+    fund = edit(client, SCHEME, {"name.ml": "ടെസ്റ്റ് ഫണ്ട്"})
+    assert fund.status_code == 200, fund.content
+    data = page(client, ROAD)["data"]
+    assert data["carried_out_by"]["ml"] == data["carried_out_by_in_source"]["ml"] == ml
+    assert data["title"]["value"]["ml"] == "ടെസ്റ്റ് റോഡ്"
+    assert data["fund"]["name"]["ml"] == "ടെസ്റ്റ് ഫണ്ട്"
+    assert edit(client, ROAD, {"implementing_office_name.ml": "Roads"}).status_code == 400

@@ -1686,18 +1686,33 @@ register(
             Field("sanction_financial_year_start", CODE, "Year sanctioned", list_name="fy"),
             Field("project_reference", PLAIN, "Order number"),
             Field("implementing_office_name.en", TEXT, "Carried out by (office)"),
+            Field("implementing_office_name.ml", TEXT, "Carried out by (office, Malayalam)"),
             Field("location_description.en", TEXT, "Where (as written)"),
             Field("proposed_by_name", PLAIN, "Proposed by (as written)"),
             # The MP or MLA who recommended the work, only when a document names them
             # (an MPLADS "Works Recommended" report lists the recommending MP).
             Field("proposed_by_person_id", REF, "Proposed by (person)", targets=("person",)),
-            Field("is_multi_seat", BOOL, "Spans several seats (left out of seat totals)"),
+            Field(
+                "is_multi_seat",
+                BOOL,
+                "Spans several seats (left out of seat totals)",
+                required_on_create=True,
+            ),
+            Field(
+                "place_not_stated",
+                BOOL,
+                "The official record names no place",
+                help="Only for a work without a place: it says why the place is empty.",
+            ),
             Field("planned_start_on", DATE, "Planned start"),
             Field("due_on", DATE, "Due by"),
         ),
         rules=(end_not_before_start("planned_start_on", "due_on"),),
         # One work per order number within a fund (the loader's alias).
-        extra={"external_key": ("project_reference", "work_order_reference", "scheme_id")},
+        extra={
+            "external_key": ("project_reference", "work_order_reference", "scheme_id"),
+            "only_without_place": "place_not_stated",
+        },
         dependents=(
             _uses("money_event", "work_id", "money events"),
             _uses("work_place", "work_id", "places"),

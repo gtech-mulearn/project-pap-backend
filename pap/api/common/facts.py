@@ -6,7 +6,9 @@ the "?" on the site: loaded from the source, not yet verified by a checker. `ver
 who confirmed it: "platform" (a checker on the platform) or the interim note (see
 interim_note). `source_url` is the real link of the source record (null if it has none), so
 "View source" can open the official page directly.
-Text values are {bcp47: text} maps (rule 8).
+Text values are {bcp47: text} maps (rule 8). Each language is a claim of its own, so a text
+fact also has "languages": {"en": {claim_id, verified, verified_by, source, source_url}, ...}.
+Its top level cites the English claim, and is verified only when every language is.
 
 Two things live here:
 
@@ -71,13 +73,17 @@ class Facts:
 
     def __init__(self) -> None:
         self._facts: list[dict[str, Any]] = []
+        self._texts: list[dict[str, Any]] = []
 
     def __call__(self, value: Any, ref: Any) -> dict[str, Any] | None:
         if value is None:
             return None
+        return self._cited({"value": value}, ref)
+
+    def _cited(self, fact: dict[str, Any], ref: Any) -> dict[str, Any]:
+        """Add a citation to a fact, or to one language of it, for resolve() to complete."""
         ref = ref if isinstance(ref, dict) else {}
-        fact = {
-            "value": value,
+        fact |= {
             "claim_id": ref.get("claim"),
             "verified": bool(ref.get("verified", False)),
             "verified_by": ref.get("verified_by"),
@@ -88,11 +94,24 @@ class Facts:
         return fact
 
     def text(self, value: Any, refs: dict[str, Any], key: str) -> dict[str, Any] | None:
-        """A language map whose per-language citations are stored as key_en / key.en."""
+        """A language map whose per-language citations are stored as key_en / key.en.
+
+        Rows may keep the English citation under the plain key. It says nothing about the
+        other languages: one without its own citation is not verified (issue #103)."""
         if not value:
             return None
-        ref = refs.get(key) or refs.get(f"{key}_en") or refs.get(f"{key}.en")
-        return self(value, ref)
+        own = {lang: refs.get(f"{key}_{lang}") or refs.get(f"{key}.{lang}") for lang in value}
+        if "en" in own:
+            own["en"] = own["en"] or refs.get(key)
+        return self.by_language(value, own)
+
+    def by_language(self, value: dict[str, str], refs: dict[str, Any]) -> dict[str, Any]:
+        """A language map as one fact, with the citation of each language."""
+        main = refs.get("en") or next((r for r in refs.values() if r), None)
+        fact = self._cited({"value": value}, main)
+        fact["languages"] = {lang: self._cited({}, refs.get(lang)) for lang in value}
+        self._texts.append(fact)
+        return fact
 
     def sources(self) -> set[str]:
         """The short IDs of the sources cited by the facts built so far."""
@@ -110,13 +129,25 @@ class Facts:
             elif note:
                 fact["verified"] = True
                 fact["verified_by"] = note
-        self._facts = []
+        for fact in self._texts:
+            _sum_up_languages(fact)
+        self._facts, self._texts = [], []
 
     def _add_source_links(self) -> None:
         """Fill in each fact's source_url from its source record (one query)."""
         urls = source_links(f["source"] for f in self._facts)
         for fact in self._facts:
             fact["source_url"] = urls.get(fact["source"])
+
+
+def _sum_up_languages(fact: dict[str, Any]) -> None:
+    """A text is verified when each of its languages is, so a client that reads only the top
+    level never shows unchecked text as verified. "platform" only when a checker verified
+    them all; otherwise it names the interim note."""
+    own = fact["languages"].values()
+    fact["verified"] = all(one["verified"] for one in own)
+    others = (one["verified_by"] for one in own if one["verified_by"] != PLATFORM)
+    fact["verified_by"] = next(others, PLATFORM) if fact["verified"] else None
 
 
 @dataclass

@@ -50,6 +50,7 @@ from pap.api.common.constants import (
 )
 from pap.api.common.facts import EntityFacts, live, published, published_facts
 from pap.api.common.merged import kept_ids
+from pap.api.common.topics import topic_labels
 from pap.api.promises.constants import MOVING
 from pap.api.works.helpers import work_statuses
 from pap.db.models import (
@@ -62,7 +63,6 @@ from pap.db.models import (
     PromiseCurrent,
     PromisePlace,
     SourceRecord,
-    Topic,
 )
 
 # ---------------------------------------------------------------- plain rule
@@ -206,9 +206,7 @@ def promise_rows(promises: Sequence[PromiseCurrent]) -> list[PromiseRow]:
     )
     issuers = issuer_labels(set(issuer_of.values()))
     sequence = dict(Promise.objects.filter(id_id__in=ids).values_list("id_id", "sequence_no"))
-    topics = {
-        t.code: t.label for t in Topic.objects.filter(code__in={p.topic_code for p in promises})
-    }
+    topics = topic_labels(p.topic_code for p in promises)
 
     out: list[PromiseRow] = []
     for p in promises:

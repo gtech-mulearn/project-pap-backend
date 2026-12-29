@@ -37,6 +37,12 @@ class Membership:
             return False
         return not (self.to_on and self.to_on < day)
 
+    def holds_in(self, period: tuple[int, int]) -> bool:
+        """True when the party was in the front at any point in those years (both included)."""
+        if self.from_on and self.from_on.year > period[1]:
+            return False
+        return not (self.to_on and self.to_on.year < period[0])
+
 
 def _day(value: Any) -> date | None:
     if isinstance(value, date):

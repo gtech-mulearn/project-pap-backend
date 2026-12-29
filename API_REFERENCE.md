@@ -28,6 +28,46 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 29 December 2026: works without a place, and Malayalam office names
+
+Issues #106 and #98. No database change.
+
+- **Added:** `GET /api/v1/works?place=none` lists the works that still wait for a place: no place on record, and no statement that the record names none. `GET /api/v1/works/departments` takes it too.
+- **Added:** `place_not_stated` on `GET /api/v1/works/{id}`: a cited fact saying that the official record names no place. `null` for every other work.
+- **Added for staff:** the same list as `GET /staff/v1/kinds/work/records?place=none`, also as CSV. The `work` form has two new fields, `place_not_stated` and `implementing_office_name.ml` (the office's name in Malayalam).
+- **Breaking for staff:** adding a work needs `is_multi_seat` (`true` or `false`). Without it: `400`. Once known, it cannot be cleared. Works already on record can still be edited without it.
+- **Unchanged:** an upload of the collection template still loads a work without a seat or without `is_multi_seat`, and warns about each.
+- **Documented:** how a work gets its Malayalam title, office and fund name. See [`GET /api/v1/works/{id}`](#get-apiv1worksid).
+
+### 29 December 2026: seats of a year, topic names and readable departments
+
+Issue #105. No database change.
+
+- **Added:** `year`, `tenure` and `election_type` on `GET /api/v1/parties`, as on `GET /api/v1/people`. With a year, `seats` counts the seats each party held at any point in that year. A wrong year answers `400`.
+- **Added:** every topic now has a `label` in English and Malayalam, on manifestos and promises. Before, `label` was `null`. The Malayalam names still need a native speaker's check.
+- **Changed:** `carried_out_by` on works, and `name` on `GET /api/v1/works/departments`, are readable: `District Collector, Ernakulam` instead of `ERNAKULAM(DISTRICT COLLECTOR ERNAKULAM_IDA)`, with Malayalam. **Added:** `carried_out_by_in_source` and `name_in_source` keep the source's wording. The department `id` has not changed.
+- **Documented:** why `place` finds no promises or manifestos today, and why some works have no year or amount. See [`GET /api/v1/promises`](#get-apiv1promises) and [`GET /api/v1/works`](#get-apiv1works).
+
+### 29 December 2026: faster staff lists, with the count of every tab
+
+Issue #104. No database change.
+
+- **Faster:** `GET /staff/v1/people` and `GET /staff/v1/overview` no longer take several seconds. Their answers are the same.
+- **Added:** `counts` on `GET /staff/v1/people`: `all`, `incomplete`, `name_ml_missing`, `unpublished` and `needs_checking`.
+- **Added:** `counts` on `GET /staff/v1/kinds/{kind}/records`: `all`, `live`, `withdrawn`, `unverified` and `verified`.
+- **For the console:** one call now gives the page and every tab's count, so the extra `page_size=1` calls can go.
+
+### 29 December 2026: each language of a text has its own check
+
+Issue #103. No database change.
+
+- **Added:** every text fact has `languages`: for each language in `value`, its own `claim_id`, `source`, `source_url`, `verified` and `verified_by`. See [a text in more than one language](#a-text-in-more-than-one-language). It is on the `title` of works, manifestos and their lists, a promise's `text`, the `name` and `short_name` of parties and fronts, a place's `name`, an office's `portfolio`, and the texts of affidavits, evidence and site checks.
+- **Changed:** the top-level `verified` of a text is `true` only when every language in `value` is verified. Before, it was the English claim's status, so Malayalam nobody had checked showed as verified.
+- **Changed:** `verified_by` is `platform` only when a checker verified every language. If the research team's offline check stands in for any of them, it names that check.
+- **Fixed:** a promise that exists only in Malayalam now gives its claim and source. Before, `claim_id` and `source` were `null`.
+- **Unchanged:** the top-level `claim_id`, `source` and `source_url` still cite the English claim when there is one. A person's `name` keeps its own shape, one fact for each language.
+- **For the website:** show the `?` from `languages[lang].verified`, where `lang` is the language on the screen.
+
 ### 29 December 2026: every waiting record on the To verify page
 
 No database change. What the address answered before is unchanged.
@@ -458,6 +498,44 @@ A value that comes from a source document is never sent bare. It comes as a **fa
 | `source_url` | The official link the value came from, or `null` if there is none. |
 | `verified` | `false` means "**?**": the value was loaded from its source, but no checker has confirmed it yet. Show a `?` next to it. `true` means a checker confirmed it, or the research team checked it offline (see `verified_by`). |
 | `verified_by` | Who confirmed it, when that is known. Present on dev while the research team's offline check stands in for checker clicks. |
+
+#### A text in more than one language
+
+Each language is a separate claim with its own source, so a text fact also has `languages`:
+
+```json
+{
+  "value": { "en": "Test road", "ml": "ടെസ്റ്റ് റോഡ്" },
+  "claim_id": "01a27da8-9c51-7351-b54d-0a2a8abcb680",
+  "source": "e6ed15f05ab6",
+  "source_url": "https://example.test/order.pdf",
+  "verified": false,
+  "verified_by": null,
+  "languages": {
+    "en": {
+      "claim_id": "01a27da8-9c51-7351-b54d-0a2a8abcb680",
+      "source": "e6ed15f05ab6",
+      "source_url": "https://example.test/order.pdf",
+      "verified": true,
+      "verified_by": "platform"
+    },
+    "ml": {
+      "claim_id": "01a27da8-a0c4-7d12-8f35-6b1f0c2d9e47",
+      "source": "0b7c19d2e4f8",
+      "source_url": "https://example.test/translation.pdf",
+      "verified": false,
+      "verified_by": null
+    }
+  }
+}
+```
+
+(Test data.) Here a checker verified the English, but nobody has checked the Malayalam.
+
+- **Read the status of the language you show:** `languages.ml.verified` on a Malayalam page. If you fall back to English, read `languages.en`.
+- The top-level `verified` is `true` only when **every** language is verified. The other top-level keys cite the English claim, or another language when there is no English.
+- A language with no stored citation has `claim_id: null` and `verified: false`. It never borrows the English one.
+- The longer examples below were taken before `languages` was added, so they leave it out.
 
 How to show each kind of value:
 
@@ -3342,6 +3420,16 @@ Every party with its seat counts. A front counts the seats of the parties in it 
 | Param | Meaning |
 |---|---|
 | `place` | Count seats only inside this place. |
+| `year` | Count the seats held at any point in this year, for example `2022`. |
+| `tenure` | The same for a span of years, for example `2021-2026`. Not together with `year`. |
+| `election_type` | `assembly`, `lok_sabha` or `local_body`. |
+
+Without `year` or `tenure`, the seats are today's. With one of them:
+
+- A seat counts once for a party, even when the period touches two of its terms.
+- A seat that changed hands counts for each party that held it, so the counts can add up to more than the number of seats. This always happens in an election year: 2026 touches the 2021 and the 2026 Assembly.
+- A front has the seats of the parties that were in it at any point in the period.
+- A year with no office holders on record answers `200` with empty `seats`.
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/parties"
@@ -4481,7 +4569,7 @@ Manifestos, with each one's promise count and counts per computed status. Issuer
 |---|---|
 | `issuer` | A party or front ID. |
 | `election` | An election ID. |
-| `place` | Only manifestos with promises for places inside this place. |
+| `place` | Only manifestos with promises for places inside this place. Finds nothing today: see [`GET /api/v1/promises`](#get-apiv1promises). |
 | `limit`, `offset` | Paging. |
 
 ```bash
@@ -4690,12 +4778,18 @@ etag: "c108f28239bba277e884e41555074c06"
       {
         "code": "agriculture",
         "count": 1,
-        "label": null
+        "label": {
+          "en": "Agriculture",
+          "ml": "കൃഷി"
+        }
       },
       {
         "code": "education",
         "count": 1,
-        "label": null
+        "label": {
+          "en": "Education",
+          "ml": "വിദ്യാഭ്യാസം"
+        }
       }
     ],
     "updated_at": "2026-12-18 14:51:11.771563+00:00"
@@ -4751,6 +4845,8 @@ Promises with their computed status. **Paged.**
 
 `meta.status_counts` counts every status **before** the `status` filter, so status tabs can show their numbers.
 
+> **Note:** `place` finds only promises whose document names the place. The manifestos on record are a party's or front's promises for the whole state or country and name no place, so today `place` finds none, and a manifesto's `scope` is `null`. We never guess a place. To show the promises behind a representative, use `?person=`: it gives the promises of the manifestos that person stood on.
+
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/promises?limit=2"
 ```
@@ -4794,7 +4890,10 @@ etag: "352f5e6fe6cefb8fe5ff26287589313d"
       },
       "topic": {
         "code": "social_welfare",
-        "label": null
+        "label": {
+          "en": "Social welfare",
+          "ml": "സാമൂഹ്യക്ഷേമം"
+        }
       }
     },
     {
@@ -4824,7 +4923,10 @@ etag: "352f5e6fe6cefb8fe5ff26287589313d"
       },
       "topic": {
         "code": "employment",
-        "label": null
+        "label": {
+          "en": "Employment",
+          "ml": "തൊഴിൽ"
+        }
       }
     }
   ],
@@ -4929,7 +5031,10 @@ etag: "5ee78b9e229f2bb5ccee93f9308180cb"
     "timeline": [],
     "topic": {
       "code": "social_welfare",
-      "label": null
+      "label": {
+        "en": "Social welfare",
+        "ml": "സാമൂഹ്യക്ഷേമം"
+      }
     },
     "updated_at": "2026-12-18 14:51:11.771563+00:00"
   },
@@ -5042,7 +5147,7 @@ Works with their money and computed status. **Paged.**
 
 | Param | Meaning |
 |---|---|
-| `place` | Works in places inside this place. (`local_body` is accepted as another name for it.) |
+| `place` | Works in places inside this place. (`local_body` is accepted as another name for it.) `none` gives the works that still wait for a place. |
 | `status` | One status code. |
 | `fund` | A fund scheme ID (`pap-scheme:in/mplads`) or a fund group (`mp_fund`). |
 | `fy` | The financial year of sanction: `2025` or `2025-26`. |
@@ -5051,6 +5156,10 @@ Works with their money and computed status. **Paged.**
 | `limit`, `offset` | Paging. |
 
 `meta.totals.sanctioned_paise` is the sum of the known sanctioned amounts of every matching work (not just this page). It is `null` when no amount is known. Multi-seat works are left out, and a work in a place split between Assembly seats counts by the seat's share of the electors. `meta.totals.works_left_out` is the number of works with an amount that is not in the total: multi-seat works, and works in a split place whose electors are not on record. A work whose `is_multi_seat` is `null` counts as lying in one seat.
+
+`carried_out_by` is the office's readable name. `carried_out_by_in_source` is the name exactly as the source prints it. They differ only for MPLADS district authorities. For example, `ERNAKULAM(DISTRICT COLLECTOR ERNAKULAM_IDA)` is shown as `District Collector, Ernakulam`.
+
+> **Note:** on 29 December 2026, 370 MPLADS works have no `financial_year_start` and no `sanctioned_paise`. They are only recommended: the MPLADS list gives a recommended date and amount, and "NA" as the sanction date. A recommended amount is not a sanctioned one, so it is not shown as one. Their status is `no_record`.
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/works?limit=2"
@@ -5169,6 +5278,12 @@ One work: money, status, places, fund, the paper trail of money events, linked p
 | `site_checks` | Field observations of the site. |
 | `promises` | Promises this work is documented to deliver. |
 | `proposed_by`, `carried_out_by` | Who proposed it and the implementing office. |
+| `carried_out_by_in_source` | The office's name as the source prints it. |
+| `places` | Where the work is. `[]` when no place is on record. |
+| `place_not_stated` | A fact with the value `true` when a checked document names no place, so `places` is empty for a reason. Otherwise `null`, also when a place is found later. |
+| `is_multi_seat` | `true`: spans several seats, left out of seat totals. `null`: not on record, so the work counts in its own seat like `false`. |
+
+**Malayalam texts.** `title`, `carried_out_by` and `fund.name` have `ml` only when staff recorded it as a claim with its own source (`title.ml` and `implementing_office_name.ml` on the work, `name.ml` on the fund scheme). `title.languages.ml` shows that claim and its source. Without one, only `en` is sent: show the English text and do not translate it. The one exception is a district authority of MPLADS, whose readable name is put together from the office and the district's own Malayalam name.
 
 A real work from the dev server:
 
@@ -5206,6 +5321,7 @@ etag: "18486a149ea546ac5385add67a6ad5d5"
     "is_multi_seat": false,
     "location_description": null,
     "paper_trail": [],
+    "place_not_stated": null,
     "places": [
       {
         "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:86",
@@ -5370,7 +5486,7 @@ Response `200`, the `data` part (test data):
 ### `GET /api/v1/works/departments`
 The offices and departments that carry out works, for a filter. Not paged. `place` (or `local_body`) counts only the works in that place.
 
-Each item: `id` (send it as `department` to `GET /api/v1/works`), `name`, and `works`, the number of works. A department that is on record as an organisation has its organisation ID. For the others the `id` is made from the name exactly as the source prints it, so two spellings are two departments until an editor joins them. A work whose source names no office is in none.
+Each item: `id` (send it as `department` to `GET /api/v1/works`), `name` (readable), `name_in_source` (as the source prints it), and `works`, the number of works. A department that is on record as an organisation has its organisation ID. For the others the `id` is made from the name exactly as the source prints it, so two spellings are two departments until an editor joins them. A work whose source names no office is in none.
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/works/departments"
@@ -5381,7 +5497,8 @@ curl "https://pap-api.devwithpranav.in/api/v1/works/departments"
   "data": [
     {
       "id": "ernakulam-district-collector-ernakulam-ida",
-      "name": {"en": "ERNAKULAM(DISTRICT COLLECTOR ERNAKULAM_IDA)"},
+      "name": {"en": "District Collector, Ernakulam", "ml": "ജില്ലാ കളക്ടർ, എറണാകുളം"},
+      "name_in_source": {"en": "ERNAKULAM(DISTRICT COLLECTOR ERNAKULAM_IDA)"},
       "works": 379
     }
   ]
@@ -7600,6 +7717,7 @@ Every record of a kind as a table, paged. Use it for every section page of the c
 |---|---|
 | `q` | Optional text to look for, in the label, the values and the labels of linked records and list values (any length). |
 | `page`, `page_size` | Page from 1; 1 to 200 rows a page, default 50. |
+| `place` | Only for `work`, and only `none`: the works that still wait for a place. |
 | `sort` | `label` (the default for most kinds), `id`, `verified`, `unverified`, any field key, or a worked-out column (see below); put `-` in front for the reverse order. Empty values go last. |
 | `withdrawn` | `true` or `false`; default both (withdrawn records are listed with a flag, so they can be restored). |
 | `unverified` | `true`: records with at least one value still showing `?`; `false`: fully verified. |
@@ -7610,6 +7728,10 @@ Every record of a kind as a table, paged. Use it for every section page of the c
 
 **The answer:**
 - `total`, `page`, `page_size`, `pages`, and `columns` (as in `GET /staff/v1/kinds`).
+- `counts`: how many records each tab holds, with every other filter in use (`q`, `state`, fields, `current`, `merged`). It does not change with the `withdrawn` and `unverified` filters.
+  - `all`, `live` and `withdrawn`.
+  - `unverified`: live records with a value still showing `?` (`withdrawn=false&unverified=true`).
+  - `verified`: live records with none (`withdrawn=false&unverified=false`).
 - `rows`, one per record:
   - `id`, `entity_id`, `label`: a readable name such as "Test Candidate One" or "Councillor · Ward 3 Test Ward, Testtown Municipality".
   - `withdrawn`, `merged_into`, `current`, `state`.
@@ -8230,6 +8352,16 @@ The Person page table: every person in the database, published or not, withdrawn
 | `complete` | `true`: all 7 completeness items filled; `false`: at least one missing. |
 | `needs_checking` | `true`: the person or one of their live records still has a value showing `?`. |
 | `sort` | Also `completeness` and `family_verification` (fewest first; `-` for the reverse). |
+
+**`counts`** here holds the total of each tab of this page, with every other filter in use. It does not change with the four filters it counts.
+
+| Count | The same as asking for |
+|---|---|
+| `all` | none of the four |
+| `incomplete` | `complete=false` |
+| `name_ml_missing` | `missing=name_ml` |
+| `unpublished` | `published=false` |
+| `needs_checking` | `needs_checking=true` |
 
 **Each row adds:**
 - `published`.
@@ -12856,9 +12988,11 @@ Can be added here: yes.
 | `sanction_financial_year_start` | Year sanctioned | `code` |  |  | `2009`, `2010`, `2011`, `2012`, `2013`, `2014`, `2015`, `2016`, `2017`, `2018`, `2019`, `2020` … (22 codes) |
 | `project_reference` | Order number | `plain` |  |  |  |
 | `implementing_office_name.en` | Carried out by (office) | `text` |  |  |  |
+| `implementing_office_name.ml` | Carried out by (office, Malayalam) | `text` |  |  |  |
 | `location_description.en` | Where (as written) | `text` |  |  |  |
 | `proposed_by_name` | Proposed by (as written) | `plain` |  |  |  |
-| `is_multi_seat` | Spans several seats (left out of seat totals) | `bool` |  |  |  |
+| `is_multi_seat` | Spans several seats (left out of seat totals) | `bool` | when added |  |  |
+| `place_not_stated` | The official record names no place | `bool` |  |  | Refused (`422`) while the work has a place |
 | `planned_start_on` | Planned start | `date` |  |  |  |
 | `due_on` | Due by | `date` |  |  |  |
 

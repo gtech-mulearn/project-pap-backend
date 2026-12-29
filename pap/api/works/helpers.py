@@ -38,7 +38,7 @@ from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any
 from uuid import UUID
 
-from django.db.models import OuterRef, QuerySet, Subquery
+from django.db.models import OuterRef, Q, QuerySet, Subquery
 from django.utils import timezone
 
 from pap.api.common.constants import (
@@ -60,12 +60,15 @@ from pap.api.works.constants import (
     STALL_MONTHS,
     TENTH,
 )
+from pap.api.works.offices import district_names, readable
 from pap.api.works.shares import split_shares, work_share
 from pap.db.models import (
+    Claim,
     FundSchemeCurrent,
     MoneyEvent,
     OrganisationCurrent,
     PersonCurrent,
+    PlaceCurrent,
     WorkCurrent,
     WorkPlace,
 )
@@ -198,6 +201,7 @@ class WorkRow:
     financial_year_start: int | None
     project_reference: str | None
     carried_out_by: Any
+    carried_out_by_in_source: Any
     proposed_by: dict[str, Any] | None
     status: str
     sanctioned_paise: int | None
@@ -296,6 +300,7 @@ def work_rows(works: Sequence[WorkCurrent]) -> list[WorkRow]:
         )
     }
     people = {pid: found_people.get(kept.get(pid, pid)) for pid in proposers}
+    districts = district_names(w.implementing_office_name for w in works)
     today = timezone.localdate()
     out: list[WorkRow] = []
     for w in works:
@@ -304,6 +309,7 @@ def work_rows(works: Sequence[WorkCurrent]) -> list[WorkRow]:
         scheme = schemes.get(w.scheme_id) if w.scheme_id else None
         org = orgs.get(w.implementing_org_id) if w.implementing_org_id else None
         person = people.get(w.proposed_by_person_id) if w.proposed_by_person_id else None
+        office = org.name if org and org.name is not None else w.implementing_office_name
         out.append(
             WorkRow(
                 entity_id=w.entity_id,
@@ -319,9 +325,8 @@ def work_rows(works: Sequence[WorkCurrent]) -> list[WorkRow]:
                 else None,
                 financial_year_start=w.sanction_financial_year_start,
                 project_reference=w.project_reference,
-                carried_out_by=org.name
-                if org and org.name is not None
-                else w.implementing_office_name,
+                carried_out_by=readable(office, districts),
+                carried_out_by_in_source=office,
                 proposed_by={"id": person.public_id, "name": person.name} if person else None,
                 status=work_status(w.due_on, own, today),
                 sanctioned_paise=money.sanctioned_paise,
@@ -342,6 +347,26 @@ def works_in(place_ids: Iterable[UUID]) -> QuerySet[WorkCurrent]:
     """Published works located in any of the given places."""
     return WorkCurrent.objects.filter(
         entity_id__in=live(WorkPlace.objects.filter(place_id__in=list(place_ids))).values("work_id")
+    )
+
+
+PLACE_NOT_STATED = "place_not_stated"
+
+
+def works_without_place(works: QuerySet[WorkCurrent]) -> QuerySet[WorkCurrent]:
+    """The works still waiting for a place: no place on record that the API can show, and no
+    published statement that the official record names none."""
+    placed = live(WorkPlace.objects.filter(place_id__in=PlaceCurrent.objects.values("entity_id")))
+    latest = (
+        shown_claims()
+        .filter(field_key=PLACE_NOT_STATED)
+        .order_by("entity_id", "-valid_from", "-chain_seq")
+        .distinct("entity_id")
+        .values("id")
+    )
+    explained = Claim.objects.filter(Q(value=True) | Q(value="true"), id__in=latest)
+    return works.exclude(entity_id__in=placed.values("work_id")).exclude(
+        entity_id__in=explained.values("entity_id")
     )
 
 

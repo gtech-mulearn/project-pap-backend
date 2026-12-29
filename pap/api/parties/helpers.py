@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import defaultdict
 from uuid import UUID
 
 from django.db.models import F, QuerySet
@@ -22,6 +22,7 @@ from pap.api.people.holdings import (
     holdings,
     level_rank,
     representation_by_party,
+    seats_by_party,
 )
 from pap.api.places.helpers import descendant_ids, descendant_ids_of_all
 from pap.db.models import PartyCurrent, PlaceCurrent
@@ -52,25 +53,35 @@ def inside_lok_sabha_seats() -> set[UUID]:
     return descendant_ids_of_all(seat.public_id for seat in lok_sabha_seats())
 
 
-def seat_counts(scope: PlaceCurrent | None) -> dict[PartyKey, dict[str, int]]:
+def seat_counts(
+    scope: PlaceCurrent | None, filters: PeopleFilters | None = None
+) -> dict[PartyKey, dict[str, int]]:
     """Seats per party or front (entity ID) and level inside one place; without a place,
-    inside all Lok Sabha seats together. A seat is counted once per office term. A front counts
-    the parties in it today, as its own page does. INDEPENDENT and NOT_ON_RECORD hold the
-    seats with no party to show."""
+    inside all Lok Sabha seats together. INDEPENDENT and NOT_ON_RECORD hold the seats with no
+    party to show.
+
+    Today's seats are counted once per office term, and a front counts the parties in it today,
+    as its own page does. With a year or tenure in `filters`, a party has every seat it held at
+    any point then, each once however many terms the period touches; a front has the seats of
+    the parties that were in it at any point then. A seat that changed hands counts for both.
+    """
+    f = filters or PeopleFilters()
     places = descendant_ids(scope) if scope else inside_lok_sabha_seats()
-    by_party: dict[PartyKey, Counter[str]] = {}
-    for (level, key), seats in representation_by_party(places).items():
-        by_party.setdefault(key, Counter())[level] += seats
+    terms = filter_terms(holding_rows() if f.wants_history else current_holding_rows(), f)
+    unit = "post_id" if f.wants_history else "entity_id"
+    held: dict[PartyKey, dict[str, set[UUID]]] = defaultdict(lambda: defaultdict(set))
+    for (level, key), seats in seats_by_party(places, terms, unit).items():
+        held[key][level] |= seats
     today = timezone.localdate()
     members: dict[UUID, set[UUID]] = {}
     for m in memberships():
-        if m.holds_on(today):
+        if m.holds_in(f.period) if f.period else m.holds_on(today):
             members.setdefault(m.front_id, set()).add(m.party_id)
-    fronts = {
-        front_id: sum((by_party[p] for p in parties if p in by_party), Counter())
-        for front_id, parties in members.items()
-    }
-    return {key: dict(levels) for key, levels in (by_party | fronts).items()}
+    for front_id, parties in members.items():
+        for levels in [held[p] for p in parties if p in held]:
+            for level, seats in levels.items():
+                held[front_id][level] |= seats
+    return {key: {lv: len(seats) for lv, seats in levels.items()} for key, levels in held.items()}
 
 
 def kind_of(party: PartyCurrent) -> str:

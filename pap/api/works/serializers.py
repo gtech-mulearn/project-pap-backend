@@ -13,7 +13,7 @@ from pap.api.common.record import check_summary, last_changed_at
 from pap.api.observations.helpers import observations_of_work
 from pap.api.observations.serializers import ObservationSerializer
 from pap.api.promises.helpers import promise_queryset, promise_rows
-from pap.api.works.helpers import EventRow, WorkRow
+from pap.api.works.helpers import PLACE_NOT_STATED, EventRow, WorkRow
 from pap.db.models import EvidenceLink, PlaceCurrent, SourceRecord
 
 
@@ -25,6 +25,7 @@ class WorkSerializer(serializers.Serializer):  # type: ignore[type-arg]
     financial_year_start = serializers.ReadOnlyField()
     project_reference = serializers.ReadOnlyField()
     carried_out_by = serializers.ReadOnlyField()
+    carried_out_by_in_source = serializers.ReadOnlyField()
     proposed_by = serializers.ReadOnlyField()
     status = serializers.ReadOnlyField()
     sanctioned_paise = serializers.ReadOnlyField()
@@ -69,6 +70,7 @@ def _event_source(obj: EventRow) -> Any:
 class WorkDetailSerializer(WorkSerializer):
     paper_trail = PaperTrailSerializer(many=True, read_only=True, source="events")
     places = serializers.SerializerMethodField()
+    place_not_stated = serializers.SerializerMethodField()
     location_description = serializers.SerializerMethodField()
     promises = serializers.SerializerMethodField()
     site_checks = serializers.SerializerMethodField()
@@ -79,6 +81,16 @@ class WorkDetailSerializer(WorkSerializer):
     def get_location_description(self, obj: WorkRow) -> Any:
         found = published_facts([obj.entity_id]).get(obj.entity_id)
         return text_fact(self.context["facts"], found, "location_description")
+
+    def get_place_not_stated(self, obj: WorkRow) -> Any:
+        """The cited statement that the official record names no place. A place found later
+        wins, so this is null as soon as the work has one."""
+        found = published_facts([obj.entity_id]).get(obj.entity_id)
+        if found is None or found.facts.get(PLACE_NOT_STATED) not in (True, "true"):
+            return None
+        if self.get_places(obj):
+            return None
+        return self.context["facts"](True, found.refs.get(PLACE_NOT_STATED))
 
     def get_promises(self, obj: WorkRow) -> list[dict[str, Any]]:
         """Promises this work is linked to by a document or its proposer (never inferred)."""
@@ -143,4 +155,5 @@ class WorkDetailSerializer(WorkSerializer):
 class DepartmentSerializer(serializers.Serializer):  # type: ignore[type-arg]
     id = serializers.ReadOnlyField()  # send it as ?department= on GET /works
     name = serializers.ReadOnlyField()
+    name_in_source = serializers.ReadOnlyField()
     works = serializers.ReadOnlyField()

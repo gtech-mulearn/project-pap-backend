@@ -153,3 +153,151 @@ def test_who_holds_a_post_today(seed: Seed) -> None:
         assert rows.update(start_on=start, end_on=end) == 1
         current = current_holding_rows().filter(public_id=f"pap-term:test-{number}")
         assert current.exists() is held, number
+
+
+# ---------------------------------------------------------------- seats held in a year (#105)
+
+
+def _house(seed: Seed, key: str) -> Item:
+    house = seed.entity(f"pap-legterm:test/{key}", "legislature_term")
+    seed.ledger.identity(
+        "legislature_term",
+        house.id,
+        {
+            "state_code": STATE,
+            "body_code": "state_assembly",
+            "body_place_id": seed.places["body"].id,
+            "term_key": key,
+        },
+    )
+    return house
+
+
+def _mla(seed: Seed, key: str, house: Item | None, party: Item | None) -> None:
+    """One MLA term of the seat AC 77 in the given House."""
+    seat = seed.places["ac"]
+    post = seed.entity(f"pap-post:{seat.public_id}#mla", "post")
+    seed.ledger.identity(
+        "post",
+        post.id,
+        {"state_code": STATE, "place_id": seat.id, "role_code": "mla", "post_key": ""},
+    )
+    person = seed.entity(f"pap-person:mla-{key}", "person")
+    seed.ledger.identity("person", person.id, {"state_code": STATE})
+    seed.current("person_current", person, {"name": {"en": f"MLA {key}"}})
+    term = seed.entity(f"pap-term:mla-{key}", "office_term")
+    seed.current(
+        "office_term_current",
+        term,
+        {
+            "post_id": post.id,
+            "person_id": person.id,
+            "place_id": seat.id,
+            "party_id": party.id if party else None,
+            "legislature_term_id": house.id if house else None,
+        },
+    )
+
+
+def _party(seed: Seed, code: str) -> Item:
+    party = seed.entity(f"pap-party:in/{code}", "party", "in")
+    seed.ledger.identity("party", party.id, {"state_code": "in"})
+    seed.ledger.upsert_current(
+        "party_current",
+        party.id,
+        party.public_id,
+        "in",
+        {"name": {"en": code}, "short_name": {"en": code}, "slug": code},
+        {},
+    )
+    return party
+
+
+def _front(seed: Seed, party: Item, start: str, end: str) -> Item:
+    front = seed.entity("pap-front:in/ggg", "front", "in")
+    seed.ledger.identity("front", front.id, {"state_code": "in"})
+    seed.ledger.upsert_current(
+        "party_current",
+        front.id,
+        front.public_id,
+        "in",
+        {"name": {"en": "GGG"}, "short_name": {"en": "GGG"}, "slug": "ggg"},
+        {},
+    )
+    link = seed.entity(f"pap-membership:{party.public_id}", "front_membership", "in")
+    seed.ledger.identity(
+        "front_membership",
+        link.id,
+        {
+            "state_code": "in",
+            "front_id": front.id,
+            "party_id": party.id,
+            "membership_key": start,
+        },
+    )
+    for field, value in (("from_on", start), ("to_on", end)):
+        seed.ledger.claim(link.id, "in", field, value, LONG_AGO, seed.source, {})
+    return front
+
+
+def _seats(client: Client, **params: str) -> dict[str, dict[str, int]]:
+    body = client.get("/api/v1/parties", params).json()
+    return {r["id"]: r["seats"] for r in body["data"] if r["seats"]}
+
+
+@pytest.fixture
+def two_houses() -> Seed:
+    """AC 77: party `old` in the 2016 and 2021 Houses, party `new` in the 2026 House."""
+    seed = Seed()
+    old, new = _party(seed, "old"), _party(seed, "new")
+    _front(seed, old, "2016-01-01", "2023-06-30")
+    _mla(seed, "a", _house(seed, "2016"), old)
+    _mla(seed, "b", _house(seed, "2021"), old)
+    _mla(seed, "c", _house(seed, "2026"), new)
+    return seed
+
+
+def test_seats_of_a_year(client: Client, two_houses: Seed) -> None:
+    old, new, front = "pap-party:in/old", "pap-party:in/new", "pap-front:in/ggg"
+    one = {"mla": 1}
+    assert _seats(client) == {new: one}  # today, as before
+    assert _seats(client, year="2022") == {old: one, front: one}
+    # 2021 touches two Houses, but it is still one seat.
+    assert _seats(client, year="2021") == {old: one, front: one}
+    # The seat changed hands in 2026: both parties held it. The front had lost the party.
+    assert _seats(client, year="2026") == {old: one, new: one}
+    assert _seats(client, tenure="2016-2026") == {old: one, new: one, front: one}
+    assert _seats(client, year="1999") == _seats(client, year="0000") == {}
+    assert _seats(client, year="2099") == {}
+
+
+def test_a_year_goes_with_the_other_filters(client: Client, two_houses: Seed) -> None:
+    ac, other = (two_houses.places[k].public_id for k in ("ac", "other_ac"))
+    assert _seats(client, year="2022", place=ac) == _seats(client, year="2022")
+    assert _seats(client, year="2022", place=other) == {}
+    assert _seats(client, year="2022", election_type="assembly") == _seats(client, year="2022")
+    assert _seats(client, year="2022", election_type="lok_sabha") == {}
+    assert _seats(client, election_type="local_body") == {}
+
+
+def test_seats_without_a_party_in_a_year(client: Client) -> None:
+    seed = Seed()
+    _mla(seed, "a", _house(seed, "2021"), None)
+    _mla(seed, "b", None, None)  # no House on record: in no year, as on /people
+    meta = client.get("/api/v1/parties", {"year": "2022"}).json()["meta"]
+    assert meta["party_not_on_record"] == {"seats": {"mla": 1}}
+    assert meta["independents"] == {"seats": {}}
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"year": "22"},
+        {"year": "next"},
+        {"year": "2022", "tenure": "2020-2025"},
+        {"tenure": "2025-2020"},
+        {"election_type": "village"},
+    ],
+)
+def test_a_wrong_year_is_refused(client: Client, seed: Seed, params: dict[str, str]) -> None:
+    assert client.get("/api/v1/parties", params).status_code == 400

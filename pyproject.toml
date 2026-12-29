@@ -3,6 +3,7 @@ name = "pap-backend"
 version = "0.1.0"
 description = "Political Accountability Platform: database, public API and data pipeline"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "django~=5.2.0",

@@ -8,7 +8,7 @@ the last day of a House, does not end it today).
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
@@ -16,7 +16,6 @@ from uuid import UUID
 from django.db.models import (
     BooleanField,
     Case,
-    Count,
     ExpressionWrapper,
     F,
     IntegerField,
@@ -148,12 +147,14 @@ def holdings(rows: Iterable[OfficeTermCurrent]) -> list[Holding]:
     return [Holding(row) for row in rows]
 
 
-def representation_by_party(scope_place_ids: Iterable[UUID]) -> Counter[tuple[str, PartyKey]]:
-    """Current seats per (level, party) among the given places; one count per office term.
+def seats_by_party(
+    scope_place_ids: Iterable[UUID], terms: QuerySet[OfficeTermCurrent], unit: str = "entity_id"
+) -> dict[tuple[str, PartyKey], set[UUID]]:
+    """The seats of these office terms per (level, party) among the given places. `unit` says
+    what a seat is: the office term, or "post_id" when several terms of one post may be there.
     Declared independents and members whose party is not on record have a key of their own."""
-    grouped = (
-        current_holding_rows()
-        .filter(place_id__in=list(scope_place_ids))
+    rows = (
+        terms.filter(place_id__in=list(scope_place_ids))
         .annotate(
             declared=Case(
                 When(DECLARED_INDEPENDENT, then=Value(True)),
@@ -161,15 +162,17 @@ def representation_by_party(scope_place_ids: Iterable[UUID]) -> Counter[tuple[st
                 output_field=BooleanField(),
             )
         )
-        .values("post__post__role_code", "party__party_current__entity_id", "declared")
-        .annotate(seats=Count("entity_id", distinct=True))
+        .values_list("post__post__role_code", "party__party_current__entity_id", "declared", unit)
     )
-    counts: Counter[tuple[str, PartyKey]] = Counter()
-    for item in grouped:
-        party = item["party__party_current__entity_id"] or (
-            INDEPENDENT if item["declared"] else NOT_ON_RECORD
-        )
-        level = level_of(item["post__post__role_code"])
+    seats: dict[tuple[str, PartyKey], set[UUID]] = defaultdict(set)
+    for role, party_id, declared, seat in rows:
+        level = level_of(role)
         if level in STRIP_LEVELS:
-            counts[(level, party)] += item["seats"]
-    return counts
+            seats[(level, party_id or (INDEPENDENT if declared else NOT_ON_RECORD))].add(seat)
+    return dict(seats)
+
+
+def representation_by_party(scope_place_ids: Iterable[UUID]) -> Counter[tuple[str, PartyKey]]:
+    """Current seats per (level, party) among the given places; one count per office term."""
+    held = seats_by_party(scope_place_ids, current_holding_rows())
+    return Counter({key: len(seats) for key, seats in held.items()})

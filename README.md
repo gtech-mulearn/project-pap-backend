@@ -99,3 +99,7 @@ docker compose exec web python manage.py create_admin --username <name> --displa
 ```
 
 The email is stored only as its SHA-256 hash, and people can sign in with it or with the username. The frontend contract is the "Signing in" section of `api-staff-edits-frontend.md` in the workspace.
+
+## Licence
+
+The code is under the [MIT licence](LICENSE). The licence covers the code only. The data has its own terms: each source record carries its licence, and the licence for open data releases is not chosen yet.

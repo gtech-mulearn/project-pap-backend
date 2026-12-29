@@ -17,6 +17,7 @@ from uuid import UUID
 from django.db.models import Count, Q, QuerySet
 from django.utils.text import slugify
 
+from pap.api.works.offices import district_names, readable
 from pap.db.models import OrganisationCurrent, WorkCurrent
 from pap.shared.constants import LANGUAGES
 from pap.util.response import bad_request
@@ -25,8 +26,9 @@ from pap.util.response import bad_request
 @dataclass
 class Department:
     id: str
-    name: Any
+    name_in_source: Any
     works: int = 0
+    name: Any = None  # the readable name; filled in by listed()
     org_ids: set[UUID] = field(default_factory=set)
     names: list[Any] = field(default_factory=list)  # every spelling, as recorded
 
@@ -85,4 +87,7 @@ def of_department(works: QuerySet[WorkCurrent], asked: str) -> QuerySet[WorkCurr
 def listed(works: QuerySet[WorkCurrent]) -> list[Department]:
     """Departments with works here, by name (never by how many works they have)."""
     rows = [d for d in departments(works).values() if d.works]
+    districts = district_names(d.name_in_source for d in rows)
+    for row in rows:
+        row.name = readable(row.name_in_source, districts)
     return sorted(rows, key=lambda d: (name_id(d.name), d.id))
