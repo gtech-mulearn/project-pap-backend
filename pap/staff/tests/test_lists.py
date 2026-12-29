@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 import pytest
+from django.db import connection
 from django.test import Client, override_settings
 
 from pap.api.tests import pages
+from pap.staff import labels as lb
 from pap.staff import registry as r
 from pap.staff.tests.test_edits import ON, REASON, person_id, send, url
 from pap.staff.tests.test_new_places import add
@@ -137,3 +140,33 @@ def test_a_local_body_election_offers_wards(client: Client, loaded: None) -> Non
     wards = data(client.get("/staff/v1/options/ward", election))["options"]
     assert pages.WARD3 in [o["id"] for o in wards]
     assert data(client.get("/staff/v1/options/constituency", election))["options"] == []
+
+
+def test_label_fields_are_exactly_what_the_label_rules_read() -> None:
+    """A field missing here would silently drop part of a label."""
+    source = Path(lb.__file__).read_text(encoding="utf-8")
+    rules = source[source.index("Rule = Callable") : source.index("class Labeler")]
+    read = set(re.findall(r"""(?:v\.get\(|v\[|code\()["']([a-z_.]+)["']""", rules))
+    assert len(read) > 40
+    assert read == lb.LABEL_FIELDS
+
+
+@override_settings(**ON)
+def test_labels_read_alone_match_labels_from_every_claim(client: Client, loaded: None) -> None:
+    """Linked records are read with only their label's fields; the text must not change."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT public_id FROM entity")
+        ids = [row[0] for row in cursor.fetchall()]
+        short = lb.Labeler(cursor)
+        short.prepare(ids)
+        full = lb.Labeler(cursor)
+        full.facts.label_claims = full.facts.claims  # type: ignore[method-assign]
+        full.prepare(ids)
+        assert len(ids) > 20
+        assert {i: short.label(i) for i in ids} == {i: full.label(i) for i in ids}
+
+
+def test_the_database_does_not_compile_plans() -> None:
+    with connection.cursor() as cursor:
+        cursor.execute("SHOW jit")
+        assert cursor.fetchone() == ("off",)

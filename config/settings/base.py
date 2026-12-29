@@ -86,6 +86,10 @@ ASGI_APPLICATION = "config.asgi.application"
 # PostgreSQL is an EXTERNAL database: the schema lives in database/ as SQL scripts.
 # Django never creates or alters tables, so migrations are switched off for every app.
 # Hosted Celery runs the P0 heartbeat with Redis access alone.
+# PostgreSQL compiles the plan of a query it expects to be long ("JIT"). Ours are short: on the
+# dev server, compiling took 0.2 s of a 0.24 s query (issue #104).
+NO_JIT = "-c jit=off"
+
 DATABASES = {}
 if env("PAP_PROCESS", "web") != "celery":
     DATABASES = {
@@ -98,7 +102,11 @@ if env("PAP_PROCESS", "web") != "celery":
             "PASSWORD": env("POSTGRES_PASSWORD"),
             "CONN_MAX_AGE": 60,
             "CONN_HEALTH_CHECKS": True,
-            "OPTIONS": {"application_name": "pap", "connect_timeout": 3},
+            "OPTIONS": {
+                "application_name": "pap",
+                "connect_timeout": 3,
+                "options": NO_JIT,
+            },
         }
     }
 
