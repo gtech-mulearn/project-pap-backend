@@ -13,7 +13,7 @@ from pap.api.common.record import check_summary, last_changed_at
 from pap.api.observations.helpers import observations_of_work
 from pap.api.observations.serializers import ObservationSerializer
 from pap.api.promises.helpers import promise_queryset, promise_rows
-from pap.api.works.helpers import PLACE_NOT_STATED, EventRow, WorkRow
+from pap.api.works.helpers import PLACE_NOT_STATED, RECOMMENDED_ON, EventRow, WorkRow
 from pap.db.models import EvidenceLink, PlaceCurrent, SourceRecord
 
 
@@ -71,6 +71,7 @@ class WorkDetailSerializer(WorkSerializer):
     paper_trail = PaperTrailSerializer(many=True, read_only=True, source="events")
     places = serializers.SerializerMethodField()
     place_not_stated = serializers.SerializerMethodField()
+    recommended_on = serializers.SerializerMethodField()
     location_description = serializers.SerializerMethodField()
     promises = serializers.SerializerMethodField()
     site_checks = serializers.SerializerMethodField()
@@ -91,6 +92,14 @@ class WorkDetailSerializer(WorkSerializer):
         if self.get_places(obj):
             return None
         return self.context["facts"](True, found.refs.get(PLACE_NOT_STATED))
+
+    def get_recommended_on(self, obj: WorkRow) -> Any:
+        """The date the proposer recommended the work, as its document prints it."""
+        found = published_facts([obj.entity_id]).get(obj.entity_id)
+        value = found.facts.get(RECOMMENDED_ON) if found else None
+        if found is None or value is None:
+            return None
+        return self.context["facts"](value, found.refs.get(RECOMMENDED_ON))
 
     def get_promises(self, obj: WorkRow) -> list[dict[str, Any]]:
         """Promises this work is linked to by a document or its proposer (never inferred)."""

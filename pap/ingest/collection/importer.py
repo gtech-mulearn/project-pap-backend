@@ -1852,6 +1852,9 @@ class CollectionImporter:
             "project_reference": order,
             "implementing_office_name.en": row.get("implementing_office"),
             "proposed_by_name": row.get("proposed_by"),
+            "proposed_by_person_id": self._proposer(row, entity_id),
+            "recommended_on": row.get("recommended_on"),
+            "category_code": row.get("work_category"),
             "is_multi_seat": row.get("is_multi_seat"),
         }
         refs = self.claims(
@@ -1908,6 +1911,34 @@ class CollectionImporter:
             {"title": refs.get("title.en"), "scheme": refs.get("scheme_id")},
         )
         return Done(entity_id, public_id, {"seat": seat})
+
+    def _proposer(self, row: Row, work_id: UUID) -> str | None:
+        """The person the document names as recommending the work, when exactly one fits: an
+        office holder of that name on the day, or in the year, of the work. Otherwise the name
+        stays as written and is reported. Never worked out from the order number."""
+        name = row.get("proposed_by")
+        if not name:
+            return None
+        period: tuple[date, date] | None = None
+        if row.get("recommended_on"):
+            period = (row.get("recommended_on"), row.get("recommended_on"))
+        elif row.get("sanction_fy"):
+            year = int(row.get("sanction_fy"))
+            period = (date(year, 4, 1), date(year + 1, 3, 31))
+        found = self.resolve.office_holders_named(str(name), period)
+        if len(found) == 1:
+            return found[0][1]
+        problem = (
+            f"{len(found)} office holders are called {name!r}"
+            if found
+            else f"no office holder called {name!r} is on record"
+        )
+        if period:
+            problem += " for that date" if row.get("recommended_on") else " for that year"
+        linked = self._shown(work_id, "proposed_by_person_id")
+        kept = "the person linked before stays" if linked else "not linked to a person"
+        self.warn(row, f"{problem}; {kept}", "proposed_by")
+        return None
 
     def _was(self, row: Row) -> tuple[UUID, UUID | None] | None:
         """The record this row was last loaded as, and the source it cited (the audit trail)."""

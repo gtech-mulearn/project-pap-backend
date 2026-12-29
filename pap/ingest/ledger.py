@@ -24,7 +24,7 @@ from django.utils import timezone
 from psycopg import sql
 
 from pap.ingest import ids
-from pap.ingest.constants import CHAIN_COLUMNS, HASH_VERSION, SCHEMA_VERSION
+from pap.ingest.constants import CHAIN_COLUMNS, HASH_VERSION, NATIONAL, SCHEMA_VERSION
 from pap.ingest.workbooks import SourceDef
 from pap.shared.constants import VERIFIED_EVENT
 
@@ -319,6 +319,15 @@ class Ledger:
     def source(self, definition: SourceDef, state_code: str) -> SourceRow:
         link_key = hashlib.sha256(f"{definition.url}#{definition.title}".encode()).digest()
         public_id = ids.link_source(link_key.hex())
+        # The same document may already be on record as a national source (staff add those
+        # under 'in'). It is stored once (rule 2), so a state's sheet cites that record.
+        known = self.fetchone(
+            "SELECT state_code FROM entity WHERE public_id = %s "
+            "AND entity_type_code = 'source_record'",
+            (public_id,),
+        )
+        if known is not None and known[0] == NATIONAL:
+            state_code = NATIONAL
         entity_id = self.entity(public_id, "source_record", state_code)
         self.cursor.execute(
             "INSERT INTO source_record (id, state_code, link_key, record_type_code, title, "

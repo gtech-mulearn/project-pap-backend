@@ -673,8 +673,8 @@ class Projector:
     ) -> None:
         """work_current: the claims give the title, fund, year, order number, office,
         location, multi-seat flag, dates and the proposer (a person public ID, set when a
-        document names who recommended the work); a column never claimed (a department, a
-        category) keeps the row's value. Status and money are not
+        document names who recommended the work); a column never claimed (a department)
+        keeps the row's value. Status and money are not
         stored: they are worked out from the money events when asked."""
         row = {column: kept.get(column) for column in WORK_COLUMNS}
         for column in ("title", "implementing_office_name", "location_description"):
@@ -699,7 +699,7 @@ class Projector:
         if "sanction_financial_year_start" in claims:
             year = value(claims, "sanction_financial_year_start")
             row["sanction_financial_year_start"] = int(year) if year is not None else None
-        for column in ("is_multi_seat", "project_reference"):
+        for column in ("is_multi_seat", "project_reference", "category_code"):
             if column in claims:
                 row[column] = value(claims, column)
         for column in ("planned_start_on", "due_on"):
@@ -709,6 +709,7 @@ class Projector:
             "sanction_financial_year_start",
             "is_multi_seat",
             "project_reference",
+            "category_code",
             "planned_start_on",
             "due_on",
         ):

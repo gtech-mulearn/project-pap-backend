@@ -22069,8 +22069,41 @@
        ]
       },
       "proposed_by": {
+       "properties": {
+        "id": {
+         "type": [
+          "string"
+         ]
+        },
+        "name": {
+         "properties": {
+          "en": {
+           "type": [
+            "string"
+           ]
+          },
+          "ml": {
+           "type": [
+            "string"
+           ]
+          }
+         },
+         "required": [
+          "en",
+          "ml"
+         ],
+         "type": [
+          "object"
+         ]
+        }
+       },
+       "required": [
+        "id",
+        "name"
+       ],
        "type": [
-        "null"
+        "null",
+        "object"
        ]
       },
       "released_paise": {
@@ -23182,8 +23215,87 @@
       ]
      },
      "proposed_by": {
+      "properties": {
+       "id": {
+        "type": [
+         "string"
+        ]
+       },
+       "name": {
+        "properties": {
+         "en": {
+          "type": [
+           "string"
+          ]
+         },
+         "ml": {
+          "type": [
+           "string"
+          ]
+         }
+        },
+        "required": [
+         "en",
+         "ml"
+        ],
+        "type": [
+         "object"
+        ]
+       }
+      },
+      "required": [
+       "id",
+       "name"
+      ],
       "type": [
-       "null"
+       "null",
+       "object"
+      ]
+     },
+     "recommended_on": {
+      "properties": {
+       "claim_id": {
+        "type": [
+         "string"
+        ]
+       },
+       "source": {
+        "type": [
+         "string"
+        ]
+       },
+       "source_url": {
+        "type": [
+         "string"
+        ]
+       },
+       "value": {
+        "type": [
+         "string"
+        ]
+       },
+       "verified": {
+        "type": [
+         "boolean"
+        ]
+       },
+       "verified_by": {
+        "type": [
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "claim_id",
+       "source",
+       "source_url",
+       "value",
+       "verified",
+       "verified_by"
+      ],
+      "type": [
+       "null",
+       "object"
       ]
      },
      "released_paise": {

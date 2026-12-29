@@ -20,7 +20,7 @@ from pap.ingest import ids
 from pap.ingest.ledger import Ledger, verify_chain
 from pap.ingest.projector import WORK_COLUMNS, Projector
 from pap.staff import registry as r
-from pap.staff.tests.test_edits import ON, REASON, send, url
+from pap.staff.tests.test_edits import ON, REASON, person_id, send, url
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
 
@@ -537,6 +537,31 @@ def test_a_work_can_say_its_place_is_not_stated(client: Client, loaded: None) ->
     assert listed(client, place="none") == waiting(client) == [ROAD]
     assert page(client, ROAD)["data"]["place_not_stated"] is None
     assert verify_chain(connection.cursor()) == []
+
+
+@override_settings(**ON)
+def test_a_work_says_who_recommended_it_when_and_its_category(client: Client, loaded: None) -> None:
+    before = page(client, ROAD)["data"]
+    assert before["proposed_by"] is before["category"] is before["recommended_on"] is None
+
+    person = person_id("Test Candidate One")
+    values = {
+        "proposed_by_person_id": person,
+        "recommended_on": "2031-05-20",
+        "category_code": "normal_others",
+    }
+    assert edit(client, ROAD, values, source=ORDER).status_code == 200
+    data = page(client, ROAD)["data"]
+    assert data["proposed_by"]["id"] == person
+    assert data["category"] == "normal_others"
+    assert data["recommended_on"]["value"] == "2031-05-20"
+    assert data["recommended_on"]["claim_id"] and data["recommended_on"]["source"]
+    assert listed(client, category="normal_others") == [ROAD]
+    assert listed(client, category="trust_and_society") == []
+
+    assert edit(client, ROAD, {"category_code": "road"}).status_code in (400, 422)
+    assert edit(client, ROAD, {"recommended_on": None}).status_code == 200
+    assert page(client, ROAD)["data"]["recommended_on"] is None
 
 
 @override_settings(**ON)

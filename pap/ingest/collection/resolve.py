@@ -415,6 +415,27 @@ class Resolver:
             (UUID(str(r[0])), r[1]) for r in rows if name_key(text.person_name(r[2] or "")) == key
         ]
 
+    def office_holders_named(
+        self, name: str, period: tuple[date, date] | None
+    ) -> list[tuple[UUID, str]]:
+        """Everyone of this name who held an office in the period (any time, without one).
+
+        One person may be on record twice, once for each term, until an editor merges them:
+        the period tells which record is meant, and a merged pair counts as one person."""
+        named = {self.kept_person(person_id) for person_id, _ in self.people_named(name)}
+        if not named:
+            return []
+        first, last = period or (date.min, date.max)
+        rows = self._rows(
+            "SELECT DISTINCT e.id, e.public_id FROM office_term_current t "
+            "LEFT JOIN person_redirect p ON p.retired_person_id = t.person_id "
+            "JOIN entity e ON e.id = coalesce(p.target_person_id, t.person_id) "
+            "WHERE e.id = ANY(%s::uuid[]) AND (t.start_on IS NULL OR t.start_on <= %s) "
+            "AND (t.end_on IS NULL OR t.end_on >= %s) ORDER BY e.public_id",
+            ([str(i) for i in named], last, first),
+        )
+        return [(UUID(str(r[0])), str(r[1])) for r in rows]
+
     def people_named_locally(self, name: str | None, lang: str) -> list[tuple[UUID, str]]:
         """Every person of this state with the same name in the local script. It catches one
         person under two English spellings ("P Rajeev", "P Rajeeve")."""

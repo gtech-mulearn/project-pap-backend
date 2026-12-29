@@ -131,3 +131,6 @@ BODY_POSTS = {
 # What the sheets write for a candidate or member who stood for no party (compared without
 # case). A blank cell is not one of them: it means the party is not on record.
 INDEPENDENT_LABELS = {"ind", "independent"}
+
+# The state code national (all-India) records are filed under.
+NATIONAL = "in"

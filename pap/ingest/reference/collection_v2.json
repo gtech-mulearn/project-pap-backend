@@ -2094,6 +2094,20 @@
      "list_name": null
     },
     {
+     "key": "recommended_on",
+     "label": "Recommended on",
+     "required": false,
+     "kind": "Date",
+     "list_name": null
+    },
+    {
+     "key": "work_category",
+     "label": "Work category",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "work_category"
+    },
+    {
      "key": "is_multi_seat",
      "label": "Covers several seats?",
      "required": true,
@@ -4299,6 +4313,11 @@
    "acquitted": "acquitted",
    "discharged": "discharged",
    "other": "other"
+  },
+  "work_category": {
+   "normal others": "normal_others",
+   "repair and renovation": "repair_and_renovation",
+   "trust and society": "trust_and_society"
   },
   "yes_no": {
    "yes": "yes",
