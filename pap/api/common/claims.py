@@ -38,14 +38,12 @@ def fact(facts: Any, found: EntityFacts | None, key: str) -> dict[str, Any] | No
 
 
 def text_fact(facts: Any, found: EntityFacts | None, key: str) -> dict[str, Any] | None:
-    """A language map as one fact, cited by its English claim (else any language)."""
+    """A language map as one fact, with the citation of each language."""
     texts = text_value(found, key)
     if not texts or found is None:
         return None
-    ref = found.refs.get(f"{key}.en") or next(
-        (found.refs[f"{key}.{lang}"] for lang in texts if f"{key}.{lang}" in found.refs), None
-    )
-    return facts(texts, ref)  # type: ignore[no-any-return]
+    refs = {lang: found.refs.get(f"{key}.{lang}") for lang in texts}
+    return facts.by_language(texts, refs)  # type: ignore[no-any-return]
 
 
 def first_source(found: EntityFacts | None) -> str | None:

@@ -35,7 +35,7 @@ class FactField(serializers.Field):
 
 
 class FactTextField(FactField):
-    """A language map ({"en": ..., "ml": ...}) with its citation."""
+    """A language map ({"en": ..., "ml": ...}) with the citation of each language."""
 
     def to_representation(self, obj: Any) -> Any:
         refs = _get(obj, self.refs) or {}

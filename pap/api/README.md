@@ -41,6 +41,8 @@ class PlaceListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
 
 A value that comes from a source is shown as
 `{"value": ..., "claim_id": ..., "verified": false, "source": "<hash12>", "source_url": "<real link>"}`.
+A text also has `languages`, the same citation for each language it is written in; its own
+`verified` is true only when every language is.
 `verified: false` is the "?"; `source_url` is the official page the value came from. In a serializer use `FactField("attr")` / `FactTextField("name")`, or
 `self.context["facts"](value, refs.get("key"))` inside a `SerializerMethodField`. The view
 marks the verified ones once at the end. Values of records that have no `*_current` row

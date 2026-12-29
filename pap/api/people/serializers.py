@@ -79,7 +79,7 @@ class HoldingSerializer(serializers.Serializer):  # type: ignore[type-arg]
         return self.context["facts"](obj.start_on, obj.fact_refs.get("start_on"))
 
     def get_portfolio(self, obj: Holding) -> Any:
-        return self.context["facts"](obj.portfolio, obj.fact_refs.get("portfolio"))
+        return self.context["facts"].text(obj.portfolio, obj.fact_refs, "portfolio")
 
 
 class RepresentativeSerializer(serializers.Serializer):  # type: ignore[type-arg]
@@ -114,7 +114,7 @@ class RepresentativeSerializer(serializers.Serializer):  # type: ignore[type-arg
         return self.context["facts"](obj.start_on, obj.fact_refs.get("start_on"))
 
     def get_portfolio(self, obj: Holding) -> Any:
-        return self.context["facts"](obj.portfolio, obj.fact_refs.get("portfolio"))
+        return self.context["facts"].text(obj.portfolio, obj.fact_refs, "portfolio")
 
 
 class DirectoryHoldingSerializer(HoldingSerializer):

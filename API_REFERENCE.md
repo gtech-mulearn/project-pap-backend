@@ -28,6 +28,17 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 29 December 2026: each language of a text has its own check
+
+Issue #103. No database change.
+
+- **Added:** every text fact has `languages`: for each language in `value`, its own `claim_id`, `source`, `source_url`, `verified` and `verified_by`. See [a text in more than one language](#a-text-in-more-than-one-language). It is on the `title` of works, manifestos and their lists, a promise's `text`, the `name` and `short_name` of parties and fronts, a place's `name`, an office's `portfolio`, and the texts of affidavits, evidence and site checks.
+- **Changed:** the top-level `verified` of a text is `true` only when every language in `value` is verified. Before, it was the English claim's status, so Malayalam nobody had checked showed as verified.
+- **Changed:** `verified_by` is `platform` only when a checker verified every language. If the research team's offline check stands in for any of them, it names that check.
+- **Fixed:** a promise that exists only in Malayalam now gives its claim and source. Before, `claim_id` and `source` were `null`.
+- **Unchanged:** the top-level `claim_id`, `source` and `source_url` still cite the English claim when there is one. A person's `name` keeps its own shape, one fact for each language.
+- **For the website:** show the `?` from `languages[lang].verified`, where `lang` is the language on the screen.
+
 ### 29 December 2026: every waiting record on the To verify page
 
 No database change. What the address answered before is unchanged.
@@ -458,6 +469,44 @@ A value that comes from a source document is never sent bare. It comes as a **fa
 | `source_url` | The official link the value came from, or `null` if there is none. |
 | `verified` | `false` means "**?**": the value was loaded from its source, but no checker has confirmed it yet. Show a `?` next to it. `true` means a checker confirmed it, or the research team checked it offline (see `verified_by`). |
 | `verified_by` | Who confirmed it, when that is known. Present on dev while the research team's offline check stands in for checker clicks. |
+
+#### A text in more than one language
+
+Each language is a separate claim with its own source, so a text fact also has `languages`:
+
+```json
+{
+  "value": { "en": "Test road", "ml": "ടെസ്റ്റ് റോഡ്" },
+  "claim_id": "01a27da8-9c51-7351-b54d-0a2a8abcb680",
+  "source": "e6ed15f05ab6",
+  "source_url": "https://example.test/order.pdf",
+  "verified": false,
+  "verified_by": null,
+  "languages": {
+    "en": {
+      "claim_id": "01a27da8-9c51-7351-b54d-0a2a8abcb680",
+      "source": "e6ed15f05ab6",
+      "source_url": "https://example.test/order.pdf",
+      "verified": true,
+      "verified_by": "platform"
+    },
+    "ml": {
+      "claim_id": "01a27da8-a0c4-7d12-8f35-6b1f0c2d9e47",
+      "source": "0b7c19d2e4f8",
+      "source_url": "https://example.test/translation.pdf",
+      "verified": false,
+      "verified_by": null
+    }
+  }
+}
+```
+
+(Test data.) Here a checker verified the English, but nobody has checked the Malayalam.
+
+- **Read the status of the language you show:** `languages.ml.verified` on a Malayalam page. If you fall back to English, read `languages.en`.
+- The top-level `verified` is `true` only when **every** language is verified. The other top-level keys cite the English claim, or another language when there is no English.
+- A language with no stored citation has `claim_id: null` and `verified: false`. It never borrows the English one.
+- The longer examples below were taken before `languages` was added, so they leave it out.
 
 How to show each kind of value:
 

@@ -288,6 +288,100 @@
           "string"
          ]
         },
+        "languages": {
+         "properties": {
+          "en": {
+           "properties": {
+            "claim_id": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source_url": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "verified": {
+             "type": [
+              "boolean"
+             ]
+            },
+            "verified_by": {
+             "type": [
+              "null",
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "claim_id",
+            "source",
+            "source_url",
+            "verified",
+            "verified_by"
+           ],
+           "type": [
+            "object"
+           ]
+          },
+          "ml": {
+           "properties": {
+            "claim_id": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source_url": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "verified": {
+             "type": [
+              "boolean"
+             ]
+            },
+            "verified_by": {
+             "type": [
+              "null",
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "claim_id",
+            "source",
+            "source_url",
+            "verified",
+            "verified_by"
+           ],
+           "type": [
+            "object"
+           ]
+          }
+         },
+         "required": [],
+         "type": [
+          "object"
+         ]
+        },
         "source": {
          "type": [
           "string"
@@ -326,6 +420,7 @@
        },
        "required": [
         "claim_id",
+        "languages",
         "source",
         "source_url",
         "value",
@@ -770,6 +865,100 @@
             "string"
            ]
           },
+          "languages": {
+           "properties": {
+            "en": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            },
+            "ml": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            }
+           },
+           "required": [],
+           "type": [
+            "object"
+           ]
+          },
           "source": {
            "type": [
             "string"
@@ -1002,6 +1191,100 @@
             "string"
            ]
           },
+          "languages": {
+           "properties": {
+            "en": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            },
+            "ml": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            }
+           },
+           "required": [],
+           "type": [
+            "object"
+           ]
+          },
           "source": {
            "type": [
             "string"
@@ -1040,6 +1323,7 @@
          },
          "required": [
           "claim_id",
+          "languages",
           "source",
           "source_url",
           "value",
@@ -1213,6 +1497,100 @@
             "string"
            ]
           },
+          "languages": {
+           "properties": {
+            "en": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            },
+            "ml": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            }
+           },
+           "required": [],
+           "type": [
+            "object"
+           ]
+          },
           "source": {
            "type": [
             "string"
@@ -1268,6 +1646,100 @@
           "claim_id": {
            "type": [
             "string"
+           ]
+          },
+          "languages": {
+           "properties": {
+            "en": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            },
+            "ml": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            }
+           },
+           "required": [],
+           "type": [
+            "object"
            ]
           },
           "source": {
@@ -1653,6 +2125,100 @@
        "claim_id": {
         "type": [
          "string"
+        ]
+       },
+       "languages": {
+        "properties": {
+         "en": {
+          "properties": {
+           "claim_id": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source_url": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "verified": {
+            "type": [
+             "boolean"
+            ]
+           },
+           "verified_by": {
+            "type": [
+             "null",
+             "string"
+            ]
+           }
+          },
+          "required": [
+           "claim_id",
+           "source",
+           "source_url",
+           "verified",
+           "verified_by"
+          ],
+          "type": [
+           "object"
+          ]
+         },
+         "ml": {
+          "properties": {
+           "claim_id": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source_url": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "verified": {
+            "type": [
+             "boolean"
+            ]
+           },
+           "verified_by": {
+            "type": [
+             "null",
+             "string"
+            ]
+           }
+          },
+          "required": [
+           "claim_id",
+           "source",
+           "source_url",
+           "verified",
+           "verified_by"
+          ],
+          "type": [
+           "object"
+          ]
+         }
+        },
+        "required": [],
+        "type": [
+         "object"
         ]
        },
        "source": {
@@ -6685,6 +7251,100 @@
           "string"
          ]
         },
+        "languages": {
+         "properties": {
+          "en": {
+           "properties": {
+            "claim_id": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source_url": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "verified": {
+             "type": [
+              "boolean"
+             ]
+            },
+            "verified_by": {
+             "type": [
+              "null",
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "claim_id",
+            "source",
+            "source_url",
+            "verified",
+            "verified_by"
+           ],
+           "type": [
+            "object"
+           ]
+          },
+          "ml": {
+           "properties": {
+            "claim_id": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source_url": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "verified": {
+             "type": [
+              "boolean"
+             ]
+            },
+            "verified_by": {
+             "type": [
+              "null",
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "claim_id",
+            "source",
+            "source_url",
+            "verified",
+            "verified_by"
+           ],
+           "type": [
+            "object"
+           ]
+          }
+         },
+         "required": [],
+         "type": [
+          "object"
+         ]
+        },
         "source": {
          "type": [
           "string"
@@ -7256,6 +7916,100 @@
        "claim_id": {
         "type": [
          "string"
+        ]
+       },
+       "languages": {
+        "properties": {
+         "en": {
+          "properties": {
+           "claim_id": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source_url": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "verified": {
+            "type": [
+             "boolean"
+            ]
+           },
+           "verified_by": {
+            "type": [
+             "null",
+             "string"
+            ]
+           }
+          },
+          "required": [
+           "claim_id",
+           "source",
+           "source_url",
+           "verified",
+           "verified_by"
+          ],
+          "type": [
+           "object"
+          ]
+         },
+         "ml": {
+          "properties": {
+           "claim_id": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source_url": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "verified": {
+            "type": [
+             "boolean"
+            ]
+           },
+           "verified_by": {
+            "type": [
+             "null",
+             "string"
+            ]
+           }
+          },
+          "required": [
+           "claim_id",
+           "source",
+           "source_url",
+           "verified",
+           "verified_by"
+          ],
+          "type": [
+           "object"
+          ]
+         }
+        },
+        "required": [],
+        "type": [
+         "object"
         ]
        },
        "source": {
@@ -8461,6 +9215,100 @@
         "claim_id": {
          "type": [
           "string"
+         ]
+        },
+        "languages": {
+         "properties": {
+          "en": {
+           "properties": {
+            "claim_id": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source_url": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "verified": {
+             "type": [
+              "boolean"
+             ]
+            },
+            "verified_by": {
+             "type": [
+              "null",
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "claim_id",
+            "source",
+            "source_url",
+            "verified",
+            "verified_by"
+           ],
+           "type": [
+            "object"
+           ]
+          },
+          "ml": {
+           "properties": {
+            "claim_id": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source_url": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "verified": {
+             "type": [
+              "boolean"
+             ]
+            },
+            "verified_by": {
+             "type": [
+              "null",
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "claim_id",
+            "source",
+            "source_url",
+            "verified",
+            "verified_by"
+           ],
+           "type": [
+            "object"
+           ]
+          }
+         },
+         "required": [],
+         "type": [
+          "object"
          ]
         },
         "source": {
@@ -10066,6 +10914,100 @@
             "string"
            ]
           },
+          "languages": {
+           "properties": {
+            "en": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            },
+            "ml": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            }
+           },
+           "required": [],
+           "type": [
+            "object"
+           ]
+          },
           "source": {
            "type": [
             "string"
@@ -10274,6 +11216,100 @@
         "type": [
          "null",
          "string"
+        ]
+       },
+       "languages": {
+        "properties": {
+         "en": {
+          "properties": {
+           "claim_id": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source_url": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "verified": {
+            "type": [
+             "boolean"
+            ]
+           },
+           "verified_by": {
+            "type": [
+             "null",
+             "string"
+            ]
+           }
+          },
+          "required": [
+           "claim_id",
+           "source",
+           "source_url",
+           "verified",
+           "verified_by"
+          ],
+          "type": [
+           "object"
+          ]
+         },
+         "ml": {
+          "properties": {
+           "claim_id": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source_url": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "verified": {
+            "type": [
+             "boolean"
+            ]
+           },
+           "verified_by": {
+            "type": [
+             "null",
+             "string"
+            ]
+           }
+          },
+          "required": [
+           "claim_id",
+           "source",
+           "source_url",
+           "verified",
+           "verified_by"
+          ],
+          "type": [
+           "object"
+          ]
+         }
+        },
+        "required": [],
+        "type": [
+         "object"
         ]
        },
        "source": {
@@ -10636,6 +11672,100 @@
         "type": [
          "null",
          "string"
+        ]
+       },
+       "languages": {
+        "properties": {
+         "en": {
+          "properties": {
+           "claim_id": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source_url": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "verified": {
+            "type": [
+             "boolean"
+            ]
+           },
+           "verified_by": {
+            "type": [
+             "null",
+             "string"
+            ]
+           }
+          },
+          "required": [
+           "claim_id",
+           "source",
+           "source_url",
+           "verified",
+           "verified_by"
+          ],
+          "type": [
+           "object"
+          ]
+         },
+         "ml": {
+          "properties": {
+           "claim_id": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source_url": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "verified": {
+            "type": [
+             "boolean"
+            ]
+           },
+           "verified_by": {
+            "type": [
+             "null",
+             "string"
+            ]
+           }
+          },
+          "required": [
+           "claim_id",
+           "source",
+           "source_url",
+           "verified",
+           "verified_by"
+          ],
+          "type": [
+           "object"
+          ]
+         }
+        },
+        "required": [],
+        "type": [
+         "object"
         ]
        },
        "source": {
@@ -11488,6 +12618,100 @@
             "string"
            ]
           },
+          "languages": {
+           "properties": {
+            "en": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            },
+            "ml": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            }
+           },
+           "required": [],
+           "type": [
+            "object"
+           ]
+          },
           "source": {
            "type": [
             "string"
@@ -11526,6 +12750,7 @@
          },
          "required": [
           "claim_id",
+          "languages",
           "source",
           "source_url",
           "value",
@@ -11985,6 +13210,100 @@
            "string"
           ]
          },
+         "languages": {
+          "properties": {
+           "en": {
+            "properties": {
+             "claim_id": {
+              "type": [
+               "null",
+               "string"
+              ]
+             },
+             "source": {
+              "type": [
+               "null",
+               "string"
+              ]
+             },
+             "source_url": {
+              "type": [
+               "null",
+               "string"
+              ]
+             },
+             "verified": {
+              "type": [
+               "boolean"
+              ]
+             },
+             "verified_by": {
+              "type": [
+               "null",
+               "string"
+              ]
+             }
+            },
+            "required": [
+             "claim_id",
+             "source",
+             "source_url",
+             "verified",
+             "verified_by"
+            ],
+            "type": [
+             "object"
+            ]
+           },
+           "ml": {
+            "properties": {
+             "claim_id": {
+              "type": [
+               "null",
+               "string"
+              ]
+             },
+             "source": {
+              "type": [
+               "null",
+               "string"
+              ]
+             },
+             "source_url": {
+              "type": [
+               "null",
+               "string"
+              ]
+             },
+             "verified": {
+              "type": [
+               "boolean"
+              ]
+             },
+             "verified_by": {
+              "type": [
+               "null",
+               "string"
+              ]
+             }
+            },
+            "required": [
+             "claim_id",
+             "source",
+             "source_url",
+             "verified",
+             "verified_by"
+            ],
+            "type": [
+             "object"
+            ]
+           }
+          },
+          "required": [],
+          "type": [
+           "object"
+          ]
+         },
          "source": {
           "type": [
            "string"
@@ -12023,6 +13342,7 @@
         },
         "required": [
          "claim_id",
+         "languages",
          "source",
          "source_url",
          "value",
@@ -12955,6 +14275,100 @@
             "string"
            ]
           },
+          "languages": {
+           "properties": {
+            "en": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            },
+            "ml": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            }
+           },
+           "required": [],
+           "type": [
+            "object"
+           ]
+          },
           "source": {
            "type": [
             "string"
@@ -13296,6 +14710,100 @@
           "claim_id": {
            "type": [
             "string"
+           ]
+          },
+          "languages": {
+           "properties": {
+            "en": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            },
+            "ml": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            }
+           },
+           "required": [],
+           "type": [
+            "object"
            ]
           },
           "source": {
@@ -13835,6 +15343,100 @@
          "type": [
           "null",
           "string"
+         ]
+        },
+        "languages": {
+         "properties": {
+          "en": {
+           "properties": {
+            "claim_id": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source_url": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "verified": {
+             "type": [
+              "boolean"
+             ]
+            },
+            "verified_by": {
+             "type": [
+              "null",
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "claim_id",
+            "source",
+            "source_url",
+            "verified",
+            "verified_by"
+           ],
+           "type": [
+            "object"
+           ]
+          },
+          "ml": {
+           "properties": {
+            "claim_id": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source_url": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "verified": {
+             "type": [
+              "boolean"
+             ]
+            },
+            "verified_by": {
+             "type": [
+              "null",
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "claim_id",
+            "source",
+            "source_url",
+            "verified",
+            "verified_by"
+           ],
+           "type": [
+            "object"
+           ]
+          }
+         },
+         "required": [],
+         "type": [
+          "object"
          ]
         },
         "source": {
@@ -14408,6 +16010,100 @@
         "type": [
          "null",
          "string"
+        ]
+       },
+       "languages": {
+        "properties": {
+         "en": {
+          "properties": {
+           "claim_id": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source_url": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "verified": {
+            "type": [
+             "boolean"
+            ]
+           },
+           "verified_by": {
+            "type": [
+             "null",
+             "string"
+            ]
+           }
+          },
+          "required": [
+           "claim_id",
+           "source",
+           "source_url",
+           "verified",
+           "verified_by"
+          ],
+          "type": [
+           "object"
+          ]
+         },
+         "ml": {
+          "properties": {
+           "claim_id": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source_url": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "verified": {
+            "type": [
+             "boolean"
+            ]
+           },
+           "verified_by": {
+            "type": [
+             "null",
+             "string"
+            ]
+           }
+          },
+          "required": [
+           "claim_id",
+           "source",
+           "source_url",
+           "verified",
+           "verified_by"
+          ],
+          "type": [
+           "object"
+          ]
+         }
+        },
+        "required": [],
+        "type": [
+         "object"
         ]
        },
        "source": {
@@ -14989,6 +16685,100 @@
           "claim_id": {
            "type": [
             "string"
+           ]
+          },
+          "languages": {
+           "properties": {
+            "en": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            },
+            "ml": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            }
+           },
+           "required": [],
+           "type": [
+            "object"
            ]
           },
           "source": {
@@ -17411,6 +19201,100 @@
           "string"
          ]
         },
+        "languages": {
+         "properties": {
+          "en": {
+           "properties": {
+            "claim_id": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source_url": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "verified": {
+             "type": [
+              "boolean"
+             ]
+            },
+            "verified_by": {
+             "type": [
+              "null",
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "claim_id",
+            "source",
+            "source_url",
+            "verified",
+            "verified_by"
+           ],
+           "type": [
+            "object"
+           ]
+          },
+          "ml": {
+           "properties": {
+            "claim_id": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source_url": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "verified": {
+             "type": [
+              "boolean"
+             ]
+            },
+            "verified_by": {
+             "type": [
+              "null",
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "claim_id",
+            "source",
+            "source_url",
+            "verified",
+            "verified_by"
+           ],
+           "type": [
+            "object"
+           ]
+          }
+         },
+         "required": [],
+         "type": [
+          "object"
+         ]
+        },
         "source": {
          "type": [
           "string"
@@ -17748,6 +19632,100 @@
             "string"
            ]
           },
+          "languages": {
+           "properties": {
+            "en": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            },
+            "ml": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            }
+           },
+           "required": [],
+           "type": [
+            "object"
+           ]
+          },
           "source": {
            "type": [
             "string"
@@ -18061,6 +20039,100 @@
             "string"
            ]
           },
+          "languages": {
+           "properties": {
+            "en": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            },
+            "ml": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            }
+           },
+           "required": [],
+           "type": [
+            "object"
+           ]
+          },
           "source": {
            "type": [
             "string"
@@ -18353,6 +20425,100 @@
        "claim_id": {
         "type": [
          "string"
+        ]
+       },
+       "languages": {
+        "properties": {
+         "en": {
+          "properties": {
+           "claim_id": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source_url": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "verified": {
+            "type": [
+             "boolean"
+            ]
+           },
+           "verified_by": {
+            "type": [
+             "null",
+             "string"
+            ]
+           }
+          },
+          "required": [
+           "claim_id",
+           "source",
+           "source_url",
+           "verified",
+           "verified_by"
+          ],
+          "type": [
+           "object"
+          ]
+         },
+         "ml": {
+          "properties": {
+           "claim_id": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source_url": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "verified": {
+            "type": [
+             "boolean"
+            ]
+           },
+           "verified_by": {
+            "type": [
+             "null",
+             "string"
+            ]
+           }
+          },
+          "required": [
+           "claim_id",
+           "source",
+           "source_url",
+           "verified",
+           "verified_by"
+          ],
+          "type": [
+           "object"
+          ]
+         }
+        },
+        "required": [],
+        "type": [
+         "object"
         ]
        },
        "source": {
@@ -19888,6 +22054,100 @@
           "string"
          ]
         },
+        "languages": {
+         "properties": {
+          "en": {
+           "properties": {
+            "claim_id": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source_url": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "verified": {
+             "type": [
+              "boolean"
+             ]
+            },
+            "verified_by": {
+             "type": [
+              "null",
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "claim_id",
+            "source",
+            "source_url",
+            "verified",
+            "verified_by"
+           ],
+           "type": [
+            "object"
+           ]
+          },
+          "ml": {
+           "properties": {
+            "claim_id": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "source_url": {
+             "type": [
+              "null",
+              "string"
+             ]
+            },
+            "verified": {
+             "type": [
+              "boolean"
+             ]
+            },
+            "verified_by": {
+             "type": [
+              "null",
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "claim_id",
+            "source",
+            "source_url",
+            "verified",
+            "verified_by"
+           ],
+           "type": [
+            "object"
+           ]
+          }
+         },
+         "required": [],
+         "type": [
+          "object"
+         ]
+        },
         "source": {
          "type": [
           "null",
@@ -20620,6 +22880,100 @@
             "string"
            ]
           },
+          "languages": {
+           "properties": {
+            "en": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            },
+            "ml": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            }
+           },
+           "required": [],
+           "type": [
+            "object"
+           ]
+          },
           "source": {
            "type": [
             "string"
@@ -20774,6 +23128,100 @@
           "claim_id": {
            "type": [
             "string"
+           ]
+          },
+          "languages": {
+           "properties": {
+            "en": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            },
+            "ml": {
+             "properties": {
+              "claim_id": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "source_url": {
+               "type": [
+                "null",
+                "string"
+               ]
+              },
+              "verified": {
+               "type": [
+                "boolean"
+               ]
+              },
+              "verified_by": {
+               "type": [
+                "null",
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "claim_id",
+              "source",
+              "source_url",
+              "verified",
+              "verified_by"
+             ],
+             "type": [
+              "object"
+             ]
+            }
+           },
+           "required": [],
+           "type": [
+            "object"
            ]
           },
           "source": {
@@ -21204,6 +23652,100 @@
          "string"
         ]
        },
+       "languages": {
+        "properties": {
+         "en": {
+          "properties": {
+           "claim_id": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source_url": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "verified": {
+            "type": [
+             "boolean"
+            ]
+           },
+           "verified_by": {
+            "type": [
+             "null",
+             "string"
+            ]
+           }
+          },
+          "required": [
+           "claim_id",
+           "source",
+           "source_url",
+           "verified",
+           "verified_by"
+          ],
+          "type": [
+           "object"
+          ]
+         },
+         "ml": {
+          "properties": {
+           "claim_id": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "source_url": {
+            "type": [
+             "null",
+             "string"
+            ]
+           },
+           "verified": {
+            "type": [
+             "boolean"
+            ]
+           },
+           "verified_by": {
+            "type": [
+             "null",
+             "string"
+            ]
+           }
+          },
+          "required": [
+           "claim_id",
+           "source",
+           "source_url",
+           "verified",
+           "verified_by"
+          ],
+          "type": [
+           "object"
+          ]
+         }
+        },
+        "required": [],
+        "type": [
+         "object"
+        ]
+       },
        "source": {
         "type": [
          "null",
@@ -21219,6 +23761,11 @@
        "value": {
         "properties": {
          "en": {
+          "type": [
+           "string"
+          ]
+         },
+         "ml": {
           "type": [
            "string"
           ]
