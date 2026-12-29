@@ -28,6 +28,15 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 29 December 2026: faster staff lists, with the count of every tab
+
+Issue #104. No database change.
+
+- **Faster:** `GET /staff/v1/people` and `GET /staff/v1/overview` no longer take several seconds. Their answers are the same.
+- **Added:** `counts` on `GET /staff/v1/people`: `all`, `incomplete`, `name_ml_missing`, `unpublished` and `needs_checking`.
+- **Added:** `counts` on `GET /staff/v1/kinds/{kind}/records`: `all`, `live`, `withdrawn`, `unverified` and `verified`.
+- **For the console:** one call now gives the page and every tab's count, so the extra `page_size=1` calls can go.
+
 ### 29 December 2026: each language of a text has its own check
 
 Issue #103. No database change.
@@ -7659,6 +7668,10 @@ Every record of a kind as a table, paged. Use it for every section page of the c
 
 **The answer:**
 - `total`, `page`, `page_size`, `pages`, and `columns` (as in `GET /staff/v1/kinds`).
+- `counts`: how many records each tab holds, with every other filter in use (`q`, `state`, fields, `current`, `merged`). It does not change with the `withdrawn` and `unverified` filters.
+  - `all`, `live` and `withdrawn`.
+  - `unverified`: live records with a value still showing `?` (`withdrawn=false&unverified=true`).
+  - `verified`: live records with none (`withdrawn=false&unverified=false`).
 - `rows`, one per record:
   - `id`, `entity_id`, `label`: a readable name such as "Test Candidate One" or "Councillor · Ward 3 Test Ward, Testtown Municipality".
   - `withdrawn`, `merged_into`, `current`, `state`.
@@ -8279,6 +8292,16 @@ The Person page table: every person in the database, published or not, withdrawn
 | `complete` | `true`: all 7 completeness items filled; `false`: at least one missing. |
 | `needs_checking` | `true`: the person or one of their live records still has a value showing `?`. |
 | `sort` | Also `completeness` and `family_verification` (fewest first; `-` for the reverse). |
+
+**`counts`** here holds the total of each tab of this page, with every other filter in use. It does not change with the four filters it counts.
+
+| Count | The same as asking for |
+|---|---|
+| `all` | none of the four |
+| `incomplete` | `complete=false` |
+| `name_ml_missing` | `missing=name_ml` |
+| `unpublished` | `published=false` |
+| `needs_checking` | `needs_checking=true` |
 
 **Each row adds:**
 - `published`.

@@ -75,17 +75,20 @@ def facts(editor: Editor, person_ids: list[UUID] | None = None) -> dict[UUID, di
     cursor.execute("SELECT entity_id, photo_file IS NOT NULL FROM person_current")
     published = {UUID(str(a)): bool(b) for a, b in cursor.fetchall()}
     cursor.execute(
-        f"WITH fam AS ({_family_sql()}), "  # noqa: S608 - fixed SQL
-        f"live AS (SELECT * FROM fam f WHERE NOT EXISTS (SELECT 1 FROM ({_WITHDRAWN}) w "
-        "WHERE w.entity_id = f.eid AND w.value = 'true'::jsonb)), "
-        "latest AS (SELECT DISTINCT ON (c.entity_id, c.field_key) c.entity_id, c.id "
-        "FROM claim c JOIN live l ON l.eid = c.entity_id WHERE c.field_key <> 'withdrawn' "
-        "ORDER BY c.entity_id, c.field_key, c.valid_from DESC, c.chain_seq DESC) "
-        "SELECT l.person_id, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM claim_event v "
-        "WHERE v.claim_id = t.id AND v.event_type_code = 'verified')), "
-        "count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM claim_event v "
-        "WHERE v.claim_id = t.id AND v.event_type_code = 'verified')) "
-        "FROM latest t JOIN live l ON l.eid = t.entity_id GROUP BY l.person_id"
+        # Each part is worked out once and joined. Asking claim_event again for every value took
+        # about 3 seconds on 1,000 people (issue #104).
+        f"WITH fam AS MATERIALIZED ({_family_sql()}), "  # noqa: S608 - fixed SQL
+        "latest AS MATERIALIZED (SELECT DISTINCT ON (c.entity_id, c.field_key) "
+        "c.entity_id, c.field_key, c.id, c.value FROM claim c "
+        "WHERE c.entity_id IN (SELECT eid FROM fam) "
+        "ORDER BY c.entity_id, c.field_key, c.valid_from DESC, c.chain_seq DESC), "
+        "checked AS MATERIALIZED (SELECT DISTINCT claim_id FROM claim_event "
+        "WHERE event_type_code = 'verified') "
+        "SELECT f.person_id, count(k.claim_id), count(*) - count(k.claim_id) "
+        "FROM latest t JOIN fam f ON f.eid = t.entity_id "
+        "LEFT JOIN checked k ON k.claim_id = t.id WHERE t.field_key <> 'withdrawn' "
+        "AND NOT EXISTS (SELECT 1 FROM latest w WHERE w.entity_id = t.entity_id "
+        "AND w.field_key = 'withdrawn' AND w.value = 'true'::jsonb) GROUP BY f.person_id"
     )
     verification = {UUID(str(a)): (int(b), int(c)) for a, b, c in cursor.fetchall()}
     out: dict[UUID, dict[str, Any]] = {}
@@ -164,7 +167,18 @@ def people(editor: Editor, params: Any) -> dict[str, Any]:
                 return False
         return family_unverified is None or (f.get("not_verified", 0) > 0) == family_unverified
 
-    return lists.table(kind, params, extras=_decorate(people_facts), keep=keep)
+    def counts(items: list[Item]) -> dict[str, int]:
+        """The total of each tab of the page, under the other filters in use."""
+        of = [(i, people_facts.get(i.entity_id, {})) for i in items]
+        return {
+            "all": len(of),
+            "incomplete": sum(completeness(i, f)["filled"] < len(ITEMS) for i, f in of),
+            "name_ml_missing": sum(i.values.get("name.ml") in (None, "") for i, _ in of),
+            "unpublished": sum(not f.get("published") for _, f in of),
+            "needs_checking": sum(f.get("not_verified", 0) > 0 for _, f in of),
+        }
+
+    return lists.table(kind, params, extras=_decorate(people_facts), keep=keep, counts=counts)
 
 
 def person(editor: Editor, ref: str, params: Any) -> dict[str, Any]:

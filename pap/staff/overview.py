@@ -37,10 +37,6 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "Sources and reference": ("source_record", "entity_image", "organisation"),
 }  # fmt: skip
 
-_VERIFIED = (
-    "EXISTS (SELECT 1 FROM claim_event v WHERE v.claim_id = c.id AND v.event_type_code = %s)"
-)
-
 
 def overview(editor: Editor, params: Any) -> dict[str, Any]:
     try:
@@ -65,12 +61,16 @@ def overview(editor: Editor, params: Any) -> dict[str, Any]:
 
     # Values shown now (the latest claim of each field), verified or still showing "?".
     cursor.execute(
-        "SELECT e.entity_type_code, count(*) FILTER (WHERE " + _VERIFIED + "), "
-        "count(*) FILTER (WHERE NOT " + _VERIFIED + ") "
-        "FROM claim c JOIN entity e ON e.id = c.entity_id "
-        "WHERE c.field_key <> %s AND " + IS_SHOWN + " "
-        "AND (%s::text IS NULL OR e.state_code = %s) GROUP BY 1",
-        (VERIFIED_EVENT, VERIFIED_EVENT, WITHDRAWN, state, state),
+        # The order picks the same claim as IS_SHOWN, in one pass over the claims (issue #104).
+        "WITH latest AS (SELECT DISTINCT ON (c.state_code, c.entity_id, c.field_key) "
+        "c.entity_id, c.id FROM claim c WHERE c.field_key <> %s "
+        "ORDER BY c.state_code, c.entity_id, c.field_key, c.valid_from DESC, c.chain_seq DESC), "
+        "checked AS (SELECT DISTINCT claim_id FROM claim_event WHERE event_type_code = %s) "
+        "SELECT e.entity_type_code, count(k.claim_id), count(*) - count(k.claim_id) "
+        "FROM latest t JOIN entity e ON e.id = t.entity_id "
+        "LEFT JOIN checked k ON k.claim_id = t.id "
+        "WHERE (%s::text IS NULL OR e.state_code = %s) GROUP BY 1",
+        (WITHDRAWN, VERIFIED_EVENT, state, state),
     )
     values = {kind: (int(yes), int(no)) for kind, yes, no in cursor.fetchall()}
 

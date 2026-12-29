@@ -215,12 +215,19 @@ class Lists:
         where: tuple[str, str] | None = None,
         default_sort: str = "label",
         keep: Callable[[Item], bool] | None = None,
+        counts: Callable[[list[Item]], dict[str, int]] | None = None,
     ) -> dict[str, Any]:
+        """A page of rows. `counts` holds the total of every tab, so a client needs no call
+        for each; people() gives its own tabs."""
         items = self.items(kind, where)
         self.label_items(items)
         if extras is not None:
             extras(self, items)  # before the filter, so a search also finds worked-out values
-        items = self.filter(kind, items, params)
+        items = self.narrow(kind, items, params)
+        tabs = None if counts else tab_counts(items)
+        items = self.tab(items, params)
+        if counts is not None:
+            tabs = counts(items)
         if keep is not None:
             items = [i for i in items if keep(i)]
         items = self.sort(kind, items, params.get("sort") or default_sort)
@@ -234,20 +241,29 @@ class Lists:
             "page": page,
             "page_size": size,
             "pages": max(1, math.ceil(total / size)),
+            "counts": tabs,
             "columns": columns(kind),
             "rows": [self.row(i) for i in shown],
         }
 
     def filter(self, kind: r.Kind, items: list[Item], params: Any) -> list[Item]:
+        return self.tab(self.narrow(kind, items, params), params)
+
+    def tab(self, items: list[Item], params: Any) -> list[Item]:
+        """The filters a table offers as tabs, counted by tab_counts()."""
         withdrawn = flag(params.get("withdrawn"), "withdrawn")
         if withdrawn is not None:
             items = [i for i in items if i.withdrawn == withdrawn]
-        merged = flag(params.get("merged"), "merged")
-        if merged is not None:
-            items = [i for i in items if (i.merged_into is not None) == merged]
         unverified = flag(params.get("unverified"), "unverified")
         if unverified is not None:
             items = [i for i in items if (i.unverified > 0) == unverified]
+        return items
+
+    def narrow(self, kind: r.Kind, items: list[Item], params: Any) -> list[Item]:
+        """Every other filter: the search, the state, the fields."""
+        merged = flag(params.get("merged"), "merged")
+        if merged is not None:
+            items = [i for i in items if (i.merged_into is not None) == merged]
         current = flag(params.get("current"), "current")
         if current is not None:
             items = [i for i in items if i.current == current]
@@ -359,6 +375,19 @@ class Lists:
                 for i in shown
             ],
         }
+
+
+def tab_counts(items: list[Item]) -> dict[str, int]:
+    """Records of a table by tab. A withdrawn record is not waiting for a checker."""
+    live = [i for i in items if not i.withdrawn]
+    waiting = sum(i.unverified > 0 for i in live)
+    return {
+        "all": len(items),
+        "live": len(live),
+        "withdrawn": len(items) - len(live),
+        "unverified": waiting,
+        "verified": len(live) - waiting,
+    }
 
 
 def _newest(item: Item) -> Any:
