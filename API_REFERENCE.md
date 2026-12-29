@@ -28,6 +28,13 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 29 December 2026: the staff API is open only to the console, and writes with a limited login
+
+No change to addresses, fields or answers. **Database:** alter `0027_staff_edit_login.sql`; apply it before deploying.
+
+- **Changed: a browser may call `/staff/v1/` only from the console's address** (issue #33). Before, any website was accepted. `*` in `PAP_STAFF_ALLOWED_ORIGINS` or `PAP_UPLOAD_ALLOWED_ORIGINS` is now ignored. Sign-in already worked this way. Calls from the console's own server need no change.
+- **Server only:** the staff API uses the database login `staff_edit`, which can add records but cannot change the history, drop a table or add a role.
+
 ### 28 December 2026: fixes from a review of the whole code (on `dev`, not deployed yet)
 
 No database change.
@@ -546,7 +553,7 @@ A person who was merged into another keeps working: their old ID answers with th
 ### Cross-origin calls (CORS)
 - **Public API:** open to every origin, for reading.
 - **Readers' addresses (`/api/v1/reader/`):** no CORS headers at all, although they are under `/api/v1/`. They hold private messages, so only our own website may use them, through its own server. A write from another origin gets `403 origin_not_allowed`.
-- **Staff API (`/staff/v1/`):** open to the origins the server lists in `PAP_STAFF_ALLOWED_ORIGINS` (`*` on dev).
+- **Staff API (`/staff/v1/`):** open only to the console origins in `PAP_STAFF_ALLOWED_ORIGINS` (uploads: `PAP_UPLOAD_ALLOWED_ORIGINS`). `*` is ignored. On dev that is `http://localhost:3000`. Calls made by a server, not a browser, are not affected.
 - **Sign-in calls (`/staff/v1/auth/`):** open only to the console origins in `PAP_AUTH_ALLOWED_ORIGINS`, with credentials (cookies). On dev that is `http://localhost:3000`. Any other origin gets `403 origin_not_allowed`.
 
 ### Rate limits

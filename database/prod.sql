@@ -34,6 +34,14 @@ BEGIN
 END
 $$;
 
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'staff_edit') THEN
+        CREATE ROLE staff_edit NOLOGIN;
+    END IF;
+END
+$$;
+
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
@@ -10759,6 +10767,30 @@ CREATE POLICY claim_event_public_read ON public.claim_event FOR SELECT TO pap_re
 COMMENT ON POLICY claim_event_public_read ON public.claim_event IS 'Events of published claims only (the claim policy filters the subquery).';
 
 --
+-- Name: claim_event claim_event_staff_add; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY claim_event_staff_add ON public.claim_event FOR INSERT TO staff_edit WITH CHECK (true);
+
+--
+-- Name: POLICY claim_event_staff_add ON claim_event; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON POLICY claim_event_staff_add ON public.claim_event IS 'Staff add events (Verified); no policy lets them change or delete one.';
+
+--
+-- Name: claim_event claim_event_staff_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY claim_event_staff_read ON public.claim_event FOR SELECT TO staff_edit USING (true);
+
+--
+-- Name: POLICY claim_event_staff_read ON claim_event; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON POLICY claim_event_staff_read ON public.claim_event IS 'Staff see the events of every claim.';
+
+--
 -- Name: claim claim_public_read; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -10771,59 +10803,104 @@ CREATE POLICY claim_public_read ON public.claim FOR SELECT TO pap_read USING (pu
 COMMENT ON POLICY claim_public_read ON public.claim IS 'The public read login sees published claims only (link-only sources stay closed).';
 
 --
+-- Name: claim claim_staff_add; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY claim_staff_add ON public.claim FOR INSERT TO staff_edit WITH CHECK (true);
+
+--
+-- Name: POLICY claim_staff_add ON claim; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON POLICY claim_staff_add ON public.claim IS 'Staff add claims; no policy lets them change or delete one.';
+
+--
+-- Name: claim claim_staff_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY claim_staff_read ON public.claim FOR SELECT TO staff_edit USING (true);
+
+--
+-- Name: POLICY claim_staff_read ON claim; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON POLICY claim_staff_read ON public.claim IS 'Staff see every claim, link-only sources included.';
+
+--
 -- Name: SCHEMA public; Type: ACL; Schema: -; Owner: -
 --
 
 GRANT USAGE ON SCHEMA public TO pap_read;
 GRANT USAGE ON SCHEMA public TO reader_intake;
+GRANT USAGE ON SCHEMA public TO staff_edit;
 
 --
 -- Name: TABLE affidavit; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.affidavit TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.affidavit TO staff_edit;
 
 --
 -- Name: TABLE affidavit_asset; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.affidavit_asset TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.affidavit_asset TO staff_edit;
 
 --
 -- Name: TABLE affidavit_case; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.affidavit_case TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.affidavit_case TO staff_edit;
 
 --
 -- Name: TABLE affidavit_current; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.affidavit_current TO pap_read;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.affidavit_current TO staff_edit;
 
 --
 -- Name: TABLE affidavit_education; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.affidavit_education TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.affidavit_education TO staff_edit;
 
 --
 -- Name: TABLE affidavit_liability; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.affidavit_liability TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.affidavit_liability TO staff_edit;
+
+--
+-- Name: TABLE auth_event; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.auth_event TO staff_edit;
 
 --
 -- Name: TABLE boundary; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.boundary TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.boundary TO staff_edit;
 
 --
 -- Name: TABLE candidacy; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.candidacy TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.candidacy TO staff_edit;
+
+--
+-- Name: TABLE claim; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.claim TO staff_edit;
 
 --
 -- Name: COLUMN claim.id; Type: ACL; Schema: public; Owner: -
@@ -10922,6 +10999,12 @@ GRANT SELECT(publishable) ON TABLE public.claim TO pap_read;
 GRANT SELECT(chain_seq) ON TABLE public.claim TO pap_read;
 
 --
+-- Name: TABLE claim_event; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.claim_event TO staff_edit;
+
+--
 -- Name: COLUMN claim_event.id; Type: ACL; Schema: public; Owner: -
 --
 
@@ -10958,16 +11041,48 @@ GRANT SELECT(claim_id) ON TABLE public.claim_event TO pap_read;
 GRANT SELECT(event_type_code) ON TABLE public.claim_event TO pap_read;
 
 --
+-- Name: TABLE constituency; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.constituency TO staff_edit;
+
+--
 -- Name: TABLE contest; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.contest TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.contest TO staff_edit;
+
+--
+-- Name: TABLE contribution_event; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.contribution_event TO staff_edit;
 
 --
 -- Name: TABLE correction_note; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.correction_note TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.correction_note TO staff_edit;
+
+--
+-- Name: TABLE council_decision; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.council_decision TO staff_edit;
+
+--
+-- Name: TABLE council_meeting; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.council_meeting TO staff_edit;
+
+--
+-- Name: TABLE coverage_entry; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,UPDATE ON TABLE public.coverage_entry TO staff_edit;
 
 --
 -- Name: COLUMN coverage_entry.id; Type: ACL; Schema: public; Owner: -
@@ -11006,16 +11121,42 @@ GRANT SELECT(coverage_state_code) ON TABLE public.coverage_entry TO pap_read;
 GRANT SELECT(last_checked_at) ON TABLE public.coverage_entry TO pap_read;
 
 --
+-- Name: TABLE data_release; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.data_release TO staff_edit;
+
+--
+-- Name: TABLE data_release_file; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.data_release_file TO staff_edit;
+
+--
+-- Name: TABLE district; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.district TO staff_edit;
+
+--
+-- Name: TABLE election; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.election TO staff_edit;
+
+--
 -- Name: TABLE election_current; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.election_current TO pap_read;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.election_current TO staff_edit;
 
 --
 -- Name: TABLE entity; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.entity TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.entity TO staff_edit;
 
 --
 -- Name: COLUMN entity.id; Type: ACL; Schema: public; Owner: -
@@ -11036,10 +11177,29 @@ GRANT SELECT(public_id) ON TABLE public.entity TO reader_intake;
 GRANT SELECT(entity_type_code) ON TABLE public.entity TO reader_intake;
 
 --
+-- Name: TABLE entity_image; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.entity_image TO staff_edit;
+
+--
 -- Name: TABLE evidence_link; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.evidence_link TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.evidence_link TO staff_edit;
+
+--
+-- Name: TABLE external_id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,UPDATE ON TABLE public.external_id TO staff_edit;
+
+--
+-- Name: TABLE feature_switch; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.feature_switch TO staff_edit;
 
 --
 -- Name: COLUMN feature_switch.id; Type: ACL; Schema: public; Owner: -
@@ -11067,72 +11227,138 @@ GRANT SELECT(is_on) ON TABLE public.feature_switch TO pap_read;
 --
 
 GRANT SELECT ON TABLE public.field_observation TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.field_observation TO staff_edit;
 
 --
 -- Name: TABLE field_observation_source; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.field_observation_source TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.field_observation_source TO staff_edit;
 
 --
 -- Name: TABLE front; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.front TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.front TO staff_edit;
 
 --
 -- Name: TABLE front_membership; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.front_membership TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.front_membership TO staff_edit;
+
+--
+-- Name: TABLE fund_position; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.fund_position TO staff_edit;
 
 --
 -- Name: TABLE fund_position_current; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.fund_position_current TO pap_read;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.fund_position_current TO staff_edit;
+
+--
+-- Name: TABLE fund_scheme; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.fund_scheme TO staff_edit;
 
 --
 -- Name: TABLE fund_scheme_current; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.fund_scheme_current TO pap_read;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.fund_scheme_current TO staff_edit;
 
 --
 -- Name: TABLE government_claim; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.government_claim TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.government_claim TO staff_edit;
+
+--
+-- Name: TABLE import_batch; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,UPDATE ON TABLE public.import_batch TO staff_edit;
+
+--
+-- Name: TABLE import_batch_file; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.import_batch_file TO staff_edit;
+
+--
+-- Name: TABLE import_row; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,UPDATE ON TABLE public.import_row TO staff_edit;
+
+--
+-- Name: TABLE import_sheet; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,UPDATE ON TABLE public.import_sheet TO staff_edit;
 
 --
 -- Name: TABLE legislature_term; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.legislature_term TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.legislature_term TO staff_edit;
+
+--
+-- Name: TABLE loan; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.loan TO staff_edit;
 
 --
 -- Name: TABLE loan_current; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.loan_current TO pap_read;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.loan_current TO staff_edit;
+
+--
+-- Name: TABLE local_body; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.local_body TO staff_edit;
 
 --
 -- Name: TABLE local_body_district; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.local_body_district TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.local_body_district TO staff_edit;
 
 --
 -- Name: TABLE local_body_type; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.local_body_type TO pap_read;
+GRANT SELECT,UPDATE ON TABLE public.local_body_type TO staff_edit;
 
 --
 -- Name: TABLE manifesto; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.manifesto TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.manifesto TO staff_edit;
+
+--
+-- Name: TABLE map_setting; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.map_setting TO staff_edit;
 
 --
 -- Name: COLUMN map_setting.id; Type: ACL; Schema: public; Owner: -
@@ -11159,94 +11385,193 @@ GRANT SELECT(code) ON TABLE public.map_setting TO pap_read;
 GRANT SELECT(value) ON TABLE public.map_setting TO pap_read;
 
 --
+-- Name: TABLE map_upload; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.map_upload TO staff_edit;
+
+--
+-- Name: TABLE map_upload_event; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.map_upload_event TO staff_edit;
+
+--
+-- Name: TABLE map_upload_item; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,UPDATE ON TABLE public.map_upload_item TO staff_edit;
+
+--
+-- Name: TABLE merge_log; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.merge_log TO staff_edit;
+
+--
+-- Name: COLUMN merge_log.id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(id) ON TABLE public.merge_log TO staff_edit;
+
+--
+-- Name: TABLE merge_queue_item; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,UPDATE ON TABLE public.merge_queue_item TO staff_edit;
+
+--
 -- Name: TABLE money_event; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.money_event TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.money_event TO staff_edit;
+
+--
+-- Name: TABLE office_term; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.office_term TO staff_edit;
 
 --
 -- Name: TABLE office_term_current; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.office_term_current TO pap_read;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.office_term_current TO staff_edit;
+
+--
+-- Name: TABLE organisation; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.organisation TO staff_edit;
 
 --
 -- Name: TABLE organisation_current; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.organisation_current TO pap_read;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.organisation_current TO staff_edit;
+
+--
+-- Name: TABLE party; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.party TO staff_edit;
 
 --
 -- Name: TABLE party_current; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.party_current TO pap_read;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.party_current TO staff_edit;
+
+--
+-- Name: TABLE party_position; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.party_position TO staff_edit;
+
+--
+-- Name: TABLE party_role; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.party_role TO staff_edit;
+
+--
+-- Name: TABLE person; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.person TO staff_edit;
 
 --
 -- Name: TABLE person_current; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.person_current TO pap_read;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.person_current TO staff_edit;
 
 --
 -- Name: TABLE person_link; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.person_link TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.person_link TO staff_edit;
+
+--
+-- Name: TABLE person_match_input; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.person_match_input TO staff_edit;
 
 --
 -- Name: TABLE person_redirect; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.person_redirect TO pap_read;
+GRANT SELECT,INSERT,DELETE ON TABLE public.person_redirect TO staff_edit;
 
 --
 -- Name: TABLE pin_code_ward; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.pin_code_ward TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.pin_code_ward TO staff_edit;
 
 --
 -- Name: TABLE place_current; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.place_current TO pap_read;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.place_current TO staff_edit;
 
 --
 -- Name: TABLE place_overlap; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.place_overlap TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.place_overlap TO staff_edit;
 
 --
 -- Name: TABLE post; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.post TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.post TO staff_edit;
 
 --
 -- Name: TABLE promise; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.promise TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.promise TO staff_edit;
 
 --
 -- Name: TABLE promise_current; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.promise_current TO pap_read;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.promise_current TO staff_edit;
 
 --
 -- Name: TABLE promise_place; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.promise_place TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.promise_place TO staff_edit;
+
+--
+-- Name: TABLE publish_outbox; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.publish_outbox TO staff_edit;
 
 --
 -- Name: TABLE reader; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT,INSERT,UPDATE ON TABLE public.reader TO reader_intake;
+GRANT SELECT,UPDATE ON TABLE public.reader TO staff_edit;
 
 --
 -- Name: TABLE reader_challenge; Type: ACL; Schema: public; Owner: -
@@ -11259,12 +11584,26 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.reader_challenge TO reader_int
 --
 
 GRANT SELECT,INSERT,DELETE ON TABLE public.reader_session TO reader_intake;
+GRANT DELETE ON TABLE public.reader_session TO staff_edit;
+
+--
+-- Name: COLUMN reader_session.reader_id; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT(reader_id) ON TABLE public.reader_session TO staff_edit;
 
 --
 -- Name: TABLE report; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT,INSERT ON TABLE public.report TO reader_intake;
+GRANT SELECT,UPDATE ON TABLE public.report TO staff_edit;
+
+--
+-- Name: TABLE report_reply; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,UPDATE ON TABLE public.report_reply TO staff_edit;
 
 --
 -- Name: COLUMN report_reply.id; Type: ACL; Schema: public; Owner: -
@@ -11291,10 +11630,53 @@ GRANT SELECT(report_id) ON TABLE public.report_reply TO reader_intake;
 GRANT SELECT(body) ON TABLE public.report_reply TO reader_intake;
 
 --
+-- Name: TABLE report_source; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.report_source TO staff_edit;
+
+--
+-- Name: TABLE roles; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.roles TO staff_edit;
+
+--
+-- Name: TABLE rti_reply; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.rti_reply TO staff_edit;
+
+--
+-- Name: TABLE rti_request; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,UPDATE ON TABLE public.rti_request TO staff_edit;
+
+--
+-- Name: TABLE search_alias; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.search_alias TO staff_edit;
+
+--
 -- Name: TABLE source_current; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.source_current TO pap_read;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.source_current TO staff_edit;
+
+--
+-- Name: TABLE source_page_text; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.source_page_text TO staff_edit;
+
+--
+-- Name: TABLE source_record; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.source_record TO staff_edit;
 
 --
 -- Name: COLUMN source_record.id; Type: ACL; Schema: public; Owner: -
@@ -11307,12 +11689,32 @@ GRANT SELECT(id) ON TABLE public.source_record TO pap_read;
 --
 
 GRANT SELECT(publishable) ON TABLE public.source_record TO pap_read;
+GRANT UPDATE(publishable) ON TABLE public.source_record TO staff_edit;
+
+--
+-- Name: TABLE state; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.state TO staff_edit;
 
 --
 -- Name: TABLE topic; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.topic TO pap_read;
+GRANT SELECT,INSERT,UPDATE ON TABLE public.topic TO staff_edit;
+
+--
+-- Name: TABLE topic_organisation; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE ON TABLE public.topic_organisation TO staff_edit;
+
+--
+-- Name: TABLE "user"; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,UPDATE ON TABLE public."user" TO staff_edit;
 
 --
 -- Name: COLUMN "user".id; Type: ACL; Schema: public; Owner: -
@@ -11327,16 +11729,48 @@ GRANT SELECT(id) ON TABLE public."user" TO reader_intake;
 GRANT SELECT(service_key) ON TABLE public."user" TO reader_intake;
 
 --
+-- Name: TABLE user_credential; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,UPDATE ON TABLE public.user_credential TO staff_edit;
+
+--
+-- Name: TABLE user_link_role; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,UPDATE ON TABLE public.user_link_role TO staff_edit;
+
+--
+-- Name: TABLE user_session; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,UPDATE ON TABLE public.user_session TO staff_edit;
+
+--
 -- Name: TABLE vocabulary_term; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.vocabulary_term TO pap_read;
+GRANT SELECT ON TABLE public.vocabulary_term TO staff_edit;
+
+--
+-- Name: TABLE ward; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.ward TO staff_edit;
+
+--
+-- Name: TABLE work; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.work TO staff_edit;
 
 --
 -- Name: TABLE work_current; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT ON TABLE public.work_current TO pap_read;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.work_current TO staff_edit;
 
 --
 -- Name: COLUMN work_current.entity_id; Type: ACL; Schema: public; Owner: -
@@ -11355,12 +11789,14 @@ GRANT SELECT(public_id) ON TABLE public.work_current TO reader_intake;
 --
 
 GRANT SELECT ON TABLE public.work_place TO pap_read;
+GRANT SELECT,INSERT ON TABLE public.work_place TO staff_edit;
 
 --
 -- Name: TABLE work_rating; Type: ACL; Schema: public; Owner: -
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.work_rating TO reader_intake;
+GRANT SELECT ON TABLE public.work_rating TO staff_edit;
 
 --
 -- Name: COLUMN work_rating.work_id; Type: ACL; Schema: public; Owner: -
@@ -11379,6 +11815,7 @@ GRANT SELECT(score) ON TABLE public.work_rating TO pap_read;
 --
 
 GRANT SELECT(is_counted) ON TABLE public.work_rating TO pap_read;
+GRANT UPDATE(is_counted) ON TABLE public.work_rating TO staff_edit;
 
 --
 -- PostgreSQL database dump complete
@@ -11414,3 +11851,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0023', 'ver
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0024', 'merged_people_read', '062003fd2a0a6abca42f5e4fdf0ebd0e22e4b917fd7cf9134ddac21c14b0e0af');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0025', 'reader_feedback', '6f809055151347150d2500b2b1fa1056474d0268de33bf8858af0be731630b58');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0026', 'map', 'f37edadcbf69f68e40290cea8e7debef14647b5ec4cda74656599125fc075c60');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0027', 'staff_edit_login', 'e8ad19670f13594200f09b22bb62ba58317706f019a26255bafeda73b4cec9ba');

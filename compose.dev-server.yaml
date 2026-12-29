@@ -44,15 +44,15 @@ services:
       # Our own street background for the map, one PMTiles file (empty = not offered to admins).
       PAP_MAP_TILES_URL: ${PAP_MAP_TILES_URL:-}
       # Staff API /staff/v1/ (staff sign-in with JSON Web Tokens, pap/accounts/). Off (503)
-      # unless PAP_STAFF_EDITS_ENABLED is true. Writes need POSTGRES_IMPORTER_USER/PASSWORD; on the
-      # dev server this is pap_admin (owner decision 18 Dec 2026, dev only: staging and
-      # production use a least-privilege login). One container serves both APIs (owner
-      # decision 22 Dec 2026); sign-in and roles guard /staff/v1/.
+      # unless PAP_STAFF_EDITS_ENABLED is true. Writes need POSTGRES_IMPORTER_USER/PASSWORD: the
+      # limited login staff_edit (alter 0027), never the database manager pap_admin. One
+      # container serves both APIs (owner decision 22 Dec 2026); sign-in and roles guard
+      # /staff/v1/.
       PAP_STAFF_EDITS_ENABLED: ${PAP_STAFF_EDITS_ENABLED:-false}
       POSTGRES_IMPORTER_USER: ${POSTGRES_IMPORTER_USER:-}
       POSTGRES_IMPORTER_PASSWORD:
-      PAP_STAFF_ALLOWED_ORIGINS: ${PAP_STAFF_ALLOWED_ORIGINS:-*}
-      PAP_UPLOAD_ALLOWED_ORIGINS: ${PAP_UPLOAD_ALLOWED_ORIGINS:-*}
+      PAP_STAFF_ALLOWED_ORIGINS: ${PAP_STAFF_ALLOWED_ORIGINS:-${PAP_AUTH_ALLOWED_ORIGINS:-}}
+      PAP_UPLOAD_ALLOWED_ORIGINS: ${PAP_UPLOAD_ALLOWED_ORIGINS:-${PAP_AUTH_ALLOWED_ORIGINS:-}}
       # Staff sign-in: every /staff/v1/ address answers 503 until PAP_JWT_SIGNING_KEY is set
       # (32+ random characters). PAP_MFA_KEY (Fernet) is needed for admins and editors (2FA).
       # Browser sign-in only from PAP_AUTH_ALLOWED_ORIGINS (the console's origins; "*" ignored).

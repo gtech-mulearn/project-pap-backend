@@ -45,8 +45,9 @@ def normalise(dump: str) -> str:
 def pg_dump_schema(dbname: str | None) -> str:
     command = shlex.split(os.environ.get("PAP_PG_DUMP", "pg_dump"))
     # Owners are environment-specific (database/roles/, P5). Grants are kept only for the
-    # zone logins (see keep_public_read_grants): the snapshot records alters 0011, 0012 and 0025 as
-    # applied, so a database built from it must already have what they granted.
+    # zone logins (see keep_public_read_grants): the snapshot records alters
+    # 0011, 0012, 0025 and 0027 as applied, so a database built from it must already
+    # have what they granted.
     command += ["--schema-only", "--no-owner"]
     if dbname:
         command += ["--dbname", dbname]
@@ -67,8 +68,8 @@ def pg_dump_schema(dbname: str | None) -> str:
 # Logins of the zones that touch the tables: the public read login and the reader login
 # (ratings and messages; it replaced report_intake in alter 0025, which keeps no access).
 # Each is created without login here (the database manager adds a password on hosted
-# databases); alters 0011, 0012 and 0025 grant them access.
-GRANTED_ROLES = ("pap_read", "report_intake", "reader_intake")
+# databases); alters 0011, 0012, 0025 and 0027 grant them access.
+GRANTED_ROLES = ("pap_read", "report_intake", "reader_intake", "staff_edit")
 
 
 def _create_roles() -> str:
