@@ -28,6 +28,13 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 29 December 2026: every waiting record on the To verify page
+
+No database change. What the address answered before is unchanged.
+
+- **New: pages in `GET /staff/v1/unverified`** (issue #101): `page` and `page_size`, and `total`, `page`, `page_size` and `pages` in the answer. Before, a checker could not get past the 200 records that had waited longest. `limit` and `more` work as before.
+- **New on each record: `label`, `state` and `values`**, the values that still show `?` with their claim IDs and sources. The page no longer needs one more call for each row.
+
 ### 29 December 2026: the staff API is open only to the console, and writes with a limited login
 
 No change to addresses, fields or answers. **Database:** alter `0027_staff_edit_login.sql`; apply it before deploying.
@@ -9740,13 +9747,28 @@ Cache-Control: no-store
 }
 ```
 
-### `GET /staff/v1/unverified?kind=&limit=`
-The checker's work queue: records whose current values still show **?**, those waiting longest first. `kind` narrows to one kind; `limit` is up to 200. `more: true` says there are more.
+### `GET /staff/v1/unverified?kind=&page=&page_size=`
+The checker's work queue: records whose current values still show **?**, those waiting longest first. One call gives everything a row of the To verify page needs.
+
+| Parameter | Meaning |
+|---|---|
+| `kind` | Optional: one kind only, such as `person`. |
+| `page`, `page_size` | The page, from 1, and its size, 1 to 200 (50 when left out). |
+| `limit` | The older way: the first 1 to 200 records. It cannot be sent together with `page` or `page_size` (`400`). |
+
+**The answer:** `total` (every record waiting, an exact number), `page`, `page_size`, `pages`, `more` (whether a later page exists) and `records`. Each record has:
+
+- `label`: its readable name, the same as in the kind tables.
+- `state`: the state it belongs to. The list shows every state; a checker can verify only the states they cover.
+- `unverified`: how many of its values show **?**, and `waiting_since`: when the oldest of them was recorded.
+- `values`: only the values that show **?**, field → value, in the same shape as in the kind tables (`value`, `label` for links and codes, `claim_id`, `source`, `source_kind`, `valid_from`). Send the claim IDs back as `expected` in `POST /staff/v1/verify`, so a record that changed meanwhile is skipped.
+
+Records leave the list as they are verified, so after verifying, read page 1 again instead of going on to the next page.
 
 Request (test data):
 
 ```http
-GET /staff/v1/unverified?limit=1
+GET /staff/v1/unverified?kind=office_term&page=1&page_size=1
 ```
 
 Response `200`:
@@ -9761,19 +9783,62 @@ Cache-Control: no-store
   "as_of": "2032-01-01",
   "data": {
     "more": true,
+    "page": 1,
+    "page_size": 1,
+    "pages": 5,
     "records": [
       {
-        "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
-        "kind": "constituency",
+        "id": "pap-term:ocd-division/country:in/state:kl/delimitation:2008/ac:77#mla@2031",
+        "kind": "office_term",
+        "label": "Test Candidate One · MLA · Testac (AC 77)",
+        "state": "kl",
         "unverified": 4,
-        "waiting_since": "2026-12-18T19:07:02.343376+00:00"
+        "values": {
+          "party_id": {
+            "claim_id": "01a2c04c-c474-728d-9908-994218b046c9",
+            "label": "Test Party Alpha (TPA)",
+            "source": "0a2e5d331c11",
+            "source_kind": "official_document",
+            "valid_from": "2026-12-29",
+            "value": "pap-party:in/tpa",
+            "verified": false
+          },
+          "person_id": {
+            "claim_id": "01a2c04c-c470-7b0a-93cf-d89c445ec49f",
+            "label": "Test Candidate One",
+            "source": "0a2e5d331c11",
+            "source_kind": "official_document",
+            "valid_from": "2026-12-29",
+            "value": "pap-person:01a2c04c-c3ef-7dfb-b1f3-9bbb17247aed",
+            "verified": false
+          },
+          "start_kind_code": {
+            "claim_id": "01a2c04c-c483-77b4-b1ab-cc1087f4df41",
+            "label": "Elected",
+            "source": "0a2e5d331c11",
+            "source_kind": "official_document",
+            "valid_from": "2026-12-29",
+            "value": "elected",
+            "verified": false
+          },
+          "start_on": {
+            "claim_id": "01a2c04c-c478-7b95-96fa-856221a890ea",
+            "source": "0a2e5d331c11",
+            "source_kind": "official_document",
+            "valid_from": "2026-12-29",
+            "value": "2031-05-10",
+            "verified": false
+          }
+        },
+        "waiting_since": "2026-12-29T05:36:24.490140+00:00"
       }
-    ]
+    ],
+    "total": 5
   },
   "error": null,
   "has_error": false,
   "links": {
-    "self": "/staff/v1/unverified?limit=1"
+    "self": "/staff/v1/unverified?kind=office_term&page=1&page_size=1"
   },
   "meta": {
     "lang": "en"
