@@ -16,8 +16,9 @@ from uuid import UUID
 from django.db.models import Q, QuerySet
 
 from pap.api.common.facts import EntityFacts, live, published_facts
+from pap.api.common.topics import topic_labels as labels_of
 from pap.api.promises.helpers import PromiseRow, issuer_labels, promise_queryset, promise_rows
-from pap.db.models import ElectionCurrent, Entity, Manifesto, PlaceCurrent, PromisePlace, Topic
+from pap.db.models import ElectionCurrent, Entity, Manifesto, PlaceCurrent, PromisePlace
 from pap.util.response import not_found
 
 
@@ -141,5 +142,4 @@ def get_manifesto(public_id: str) -> ManifestoRow:
 
 
 def topic_labels(rows: Iterable[ManifestoRow]) -> dict[str, Any]:
-    codes = {p.topic_code for r in rows for p in r.promises if p.topic_code}
-    return dict(Topic.objects.filter(code__in=codes).values_list("code", "label"))
+    return labels_of(p.topic_code for r in rows for p in r.promises)

@@ -47,7 +47,7 @@ def test_promise_without_evidence_says_no_official_record_yet(client: Client, se
     assert data["number"] == 1
     assert data["manifesto_id"] == manifesto.public_id
     assert data["issuer"] == {"id": "pap-party:in/aaa", "name": {"en": "AAA"}}
-    assert data["topic"] == {"code": "health", "label": {"en": "Health"}}
+    assert data["topic"] == {"code": "health", "label": {"en": "Health", "ml": "ആരോഗ്യം"}}
     assert data["target_quantity"] == 500
     assert data["target_unit"] == "homes"
     assert data["text"]["value"] == {"en": "Promise 1"}

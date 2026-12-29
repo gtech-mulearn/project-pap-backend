@@ -28,6 +28,15 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 29 December 2026: seats of a year, topic names and readable departments
+
+Issue #105. No database change.
+
+- **Added:** `year`, `tenure` and `election_type` on `GET /api/v1/parties`, as on `GET /api/v1/people`. With a year, `seats` counts the seats each party held at any point in that year. A wrong year answers `400`.
+- **Added:** every topic now has a `label` in English and Malayalam, on manifestos and promises. Before, `label` was `null`. The Malayalam names still need a native speaker's check.
+- **Changed:** `carried_out_by` on works, and `name` on `GET /api/v1/works/departments`, are readable: `District Collector, Ernakulam` instead of `ERNAKULAM(DISTRICT COLLECTOR ERNAKULAM_IDA)`, with Malayalam. **Added:** `carried_out_by_in_source` and `name_in_source` keep the source's wording. The department `id` has not changed.
+- **Documented:** why `place` finds no promises or manifestos today, and why some works have no year or amount. See [`GET /api/v1/promises`](#get-apiv1promises) and [`GET /api/v1/works`](#get-apiv1works).
+
 ### 29 December 2026: faster staff lists, with the count of every tab
 
 Issue #104. No database change.
@@ -3400,6 +3409,16 @@ Every party with its seat counts. A front counts the seats of the parties in it 
 | Param | Meaning |
 |---|---|
 | `place` | Count seats only inside this place. |
+| `year` | Count the seats held at any point in this year, for example `2022`. |
+| `tenure` | The same for a span of years, for example `2021-2026`. Not together with `year`. |
+| `election_type` | `assembly`, `lok_sabha` or `local_body`. |
+
+Without `year` or `tenure`, the seats are today's. With one of them:
+
+- A seat counts once for a party, even when the period touches two of its terms.
+- A seat that changed hands counts for each party that held it, so the counts can add up to more than the number of seats. This always happens in an election year: 2026 touches the 2021 and the 2026 Assembly.
+- A front has the seats of the parties that were in it at any point in the period.
+- A year with no office holders on record answers `200` with empty `seats`.
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/parties"
@@ -4539,7 +4558,7 @@ Manifestos, with each one's promise count and counts per computed status. Issuer
 |---|---|
 | `issuer` | A party or front ID. |
 | `election` | An election ID. |
-| `place` | Only manifestos with promises for places inside this place. |
+| `place` | Only manifestos with promises for places inside this place. Finds nothing today: see [`GET /api/v1/promises`](#get-apiv1promises). |
 | `limit`, `offset` | Paging. |
 
 ```bash
@@ -4748,12 +4767,18 @@ etag: "c108f28239bba277e884e41555074c06"
       {
         "code": "agriculture",
         "count": 1,
-        "label": null
+        "label": {
+          "en": "Agriculture",
+          "ml": "കൃഷി"
+        }
       },
       {
         "code": "education",
         "count": 1,
-        "label": null
+        "label": {
+          "en": "Education",
+          "ml": "വിദ്യാഭ്യാസം"
+        }
       }
     ],
     "updated_at": "2026-12-18 14:51:11.771563+00:00"
@@ -4809,6 +4834,8 @@ Promises with their computed status. **Paged.**
 
 `meta.status_counts` counts every status **before** the `status` filter, so status tabs can show their numbers.
 
+> **Note:** `place` finds only promises whose document names the place. The manifestos on record are a party's or front's promises for the whole state or country and name no place, so today `place` finds none, and a manifesto's `scope` is `null`. We never guess a place. To show the promises behind a representative, use `?person=`: it gives the promises of the manifestos that person stood on.
+
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/promises?limit=2"
 ```
@@ -4852,7 +4879,10 @@ etag: "352f5e6fe6cefb8fe5ff26287589313d"
       },
       "topic": {
         "code": "social_welfare",
-        "label": null
+        "label": {
+          "en": "Social welfare",
+          "ml": "സാമൂഹ്യക്ഷേമം"
+        }
       }
     },
     {
@@ -4882,7 +4912,10 @@ etag: "352f5e6fe6cefb8fe5ff26287589313d"
       },
       "topic": {
         "code": "employment",
-        "label": null
+        "label": {
+          "en": "Employment",
+          "ml": "തൊഴിൽ"
+        }
       }
     }
   ],
@@ -4987,7 +5020,10 @@ etag: "5ee78b9e229f2bb5ccee93f9308180cb"
     "timeline": [],
     "topic": {
       "code": "social_welfare",
-      "label": null
+      "label": {
+        "en": "Social welfare",
+        "ml": "സാമൂഹ്യക്ഷേമം"
+      }
     },
     "updated_at": "2026-12-18 14:51:11.771563+00:00"
   },
@@ -5110,6 +5146,10 @@ Works with their money and computed status. **Paged.**
 
 `meta.totals.sanctioned_paise` is the sum of the known sanctioned amounts of every matching work (not just this page). It is `null` when no amount is known. Multi-seat works are left out, and a work in a place split between Assembly seats counts by the seat's share of the electors. `meta.totals.works_left_out` is the number of works with an amount that is not in the total: multi-seat works, and works in a split place whose electors are not on record. A work whose `is_multi_seat` is `null` counts as lying in one seat.
 
+`carried_out_by` is the office's readable name. `carried_out_by_in_source` is the name exactly as the source prints it. They differ only for MPLADS district authorities. For example, `ERNAKULAM(DISTRICT COLLECTOR ERNAKULAM_IDA)` is shown as `District Collector, Ernakulam`.
+
+> **Note:** on 29 December 2026, 370 MPLADS works have no `financial_year_start` and no `sanctioned_paise`. They are only recommended: the MPLADS list gives a recommended date and amount, and "NA" as the sanction date. A recommended amount is not a sanctioned one, so it is not shown as one. Their status is `no_record`.
+
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/works?limit=2"
 ```
@@ -5227,6 +5267,7 @@ One work: money, status, places, fund, the paper trail of money events, linked p
 | `site_checks` | Field observations of the site. |
 | `promises` | Promises this work is documented to deliver. |
 | `proposed_by`, `carried_out_by` | Who proposed it and the implementing office. |
+| `carried_out_by_in_source` | The office's name as the source prints it. |
 
 A real work from the dev server:
 
@@ -5428,7 +5469,7 @@ Response `200`, the `data` part (test data):
 ### `GET /api/v1/works/departments`
 The offices and departments that carry out works, for a filter. Not paged. `place` (or `local_body`) counts only the works in that place.
 
-Each item: `id` (send it as `department` to `GET /api/v1/works`), `name`, and `works`, the number of works. A department that is on record as an organisation has its organisation ID. For the others the `id` is made from the name exactly as the source prints it, so two spellings are two departments until an editor joins them. A work whose source names no office is in none.
+Each item: `id` (send it as `department` to `GET /api/v1/works`), `name` (readable), `name_in_source` (as the source prints it), and `works`, the number of works. A department that is on record as an organisation has its organisation ID. For the others the `id` is made from the name exactly as the source prints it, so two spellings are two departments until an editor joins them. A work whose source names no office is in none.
 
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/works/departments"
@@ -5439,7 +5480,8 @@ curl "https://pap-api.devwithpranav.in/api/v1/works/departments"
   "data": [
     {
       "id": "ernakulam-district-collector-ernakulam-ida",
-      "name": {"en": "ERNAKULAM(DISTRICT COLLECTOR ERNAKULAM_IDA)"},
+      "name": {"en": "District Collector, Ernakulam", "ml": "ജില്ലാ കളക്ടർ, എറണാകുളം"},
+      "name_in_source": {"en": "ERNAKULAM(DISTRICT COLLECTOR ERNAKULAM_IDA)"},
       "works": 379
     }
   ]

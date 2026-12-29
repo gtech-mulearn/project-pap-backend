@@ -37,7 +37,7 @@ LISTS = {
     "observations": ("kind", "place", "work"),
     "funds": ("place", "fy"),
     "loans": ("place",),
-    "parties": ("place",),
+    "parties": ("place", "year", "tenure", "election_type"),
     "overview": ("place",),
     "search": ("q", "type"),
     "changes": ("since", "after", "id", "type", "corrections", "order"),

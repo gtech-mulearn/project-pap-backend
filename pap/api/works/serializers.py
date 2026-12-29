@@ -25,6 +25,7 @@ class WorkSerializer(serializers.Serializer):  # type: ignore[type-arg]
     financial_year_start = serializers.ReadOnlyField()
     project_reference = serializers.ReadOnlyField()
     carried_out_by = serializers.ReadOnlyField()
+    carried_out_by_in_source = serializers.ReadOnlyField()
     proposed_by = serializers.ReadOnlyField()
     status = serializers.ReadOnlyField()
     sanctioned_paise = serializers.ReadOnlyField()
@@ -143,4 +144,5 @@ class WorkDetailSerializer(WorkSerializer):
 class DepartmentSerializer(serializers.Serializer):  # type: ignore[type-arg]
     id = serializers.ReadOnlyField()  # send it as ?department= on GET /works
     name = serializers.ReadOnlyField()
+    name_in_source = serializers.ReadOnlyField()
     works = serializers.ReadOnlyField()
