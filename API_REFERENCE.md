@@ -28,6 +28,17 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 29 December 2026: works without a place, and Malayalam office names
+
+Issues #106 and #98. No database change.
+
+- **Added:** `GET /api/v1/works?place=none` lists the works that still wait for a place: no place on record, and no statement that the record names none. `GET /api/v1/works/departments` takes it too.
+- **Added:** `place_not_stated` on `GET /api/v1/works/{id}`: a cited fact saying that the official record names no place. `null` for every other work.
+- **Added for staff:** the same list as `GET /staff/v1/kinds/work/records?place=none`, also as CSV. The `work` form has two new fields, `place_not_stated` and `implementing_office_name.ml` (the office's name in Malayalam).
+- **Breaking for staff:** adding a work needs `is_multi_seat` (`true` or `false`). Without it: `400`. Once known, it cannot be cleared. Works already on record can still be edited without it.
+- **Unchanged:** an upload of the collection template still loads a work without a seat or without `is_multi_seat`, and warns about each.
+- **Documented:** how a work gets its Malayalam title, office and fund name. See [`GET /api/v1/works/{id}`](#get-apiv1worksid).
+
 ### 29 December 2026: seats of a year, topic names and readable departments
 
 Issue #105. No database change.
@@ -5136,7 +5147,7 @@ Works with their money and computed status. **Paged.**
 
 | Param | Meaning |
 |---|---|
-| `place` | Works in places inside this place. (`local_body` is accepted as another name for it.) |
+| `place` | Works in places inside this place. (`local_body` is accepted as another name for it.) `none` gives the works that still wait for a place. |
 | `status` | One status code. |
 | `fund` | A fund scheme ID (`pap-scheme:in/mplads`) or a fund group (`mp_fund`). |
 | `fy` | The financial year of sanction: `2025` or `2025-26`. |
@@ -5268,6 +5279,11 @@ One work: money, status, places, fund, the paper trail of money events, linked p
 | `promises` | Promises this work is documented to deliver. |
 | `proposed_by`, `carried_out_by` | Who proposed it and the implementing office. |
 | `carried_out_by_in_source` | The office's name as the source prints it. |
+| `places` | Where the work is. `[]` when no place is on record. |
+| `place_not_stated` | A fact with the value `true` when a checked document names no place, so `places` is empty for a reason. Otherwise `null`, also when a place is found later. |
+| `is_multi_seat` | `true`: spans several seats, left out of seat totals. `null`: not on record, so the work counts in its own seat like `false`. |
+
+**Malayalam texts.** `title`, `carried_out_by` and `fund.name` have `ml` only when staff recorded it as a claim with its own source (`title.ml` and `implementing_office_name.ml` on the work, `name.ml` on the fund scheme). `title.languages.ml` shows that claim and its source. Without one, only `en` is sent: show the English text and do not translate it. The one exception is a district authority of MPLADS, whose readable name is put together from the office and the district's own Malayalam name.
 
 A real work from the dev server:
 
@@ -5305,6 +5321,7 @@ etag: "18486a149ea546ac5385add67a6ad5d5"
     "is_multi_seat": false,
     "location_description": null,
     "paper_trail": [],
+    "place_not_stated": null,
     "places": [
       {
         "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:86",
@@ -7700,6 +7717,7 @@ Every record of a kind as a table, paged. Use it for every section page of the c
 |---|---|
 | `q` | Optional text to look for, in the label, the values and the labels of linked records and list values (any length). |
 | `page`, `page_size` | Page from 1; 1 to 200 rows a page, default 50. |
+| `place` | Only for `work`, and only `none`: the works that still wait for a place. |
 | `sort` | `label` (the default for most kinds), `id`, `verified`, `unverified`, any field key, or a worked-out column (see below); put `-` in front for the reverse order. Empty values go last. |
 | `withdrawn` | `true` or `false`; default both (withdrawn records are listed with a flag, so they can be restored). |
 | `unverified` | `true`: records with at least one value still showing `?`; `false`: fully verified. |
@@ -12970,9 +12988,11 @@ Can be added here: yes.
 | `sanction_financial_year_start` | Year sanctioned | `code` |  |  | `2009`, `2010`, `2011`, `2012`, `2013`, `2014`, `2015`, `2016`, `2017`, `2018`, `2019`, `2020` … (22 codes) |
 | `project_reference` | Order number | `plain` |  |  |  |
 | `implementing_office_name.en` | Carried out by (office) | `text` |  |  |  |
+| `implementing_office_name.ml` | Carried out by (office, Malayalam) | `text` |  |  |  |
 | `location_description.en` | Where (as written) | `text` |  |  |  |
 | `proposed_by_name` | Proposed by (as written) | `plain` |  |  |  |
-| `is_multi_seat` | Spans several seats (left out of seat totals) | `bool` |  |  |  |
+| `is_multi_seat` | Spans several seats (left out of seat totals) | `bool` | when added |  |  |
+| `place_not_stated` | The official record names no place | `bool` |  |  | Refused (`422`) while the work has a place |
 | `planned_start_on` | Planned start | `date` |  |  |  |
 | `due_on` | Due by | `date` |  |  |  |
 

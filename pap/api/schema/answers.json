@@ -22547,19 +22547,36 @@
         "type": [
          "string"
         ]
+       },
+       "ml": {
+        "type": [
+         "string"
+        ]
        }
       },
-      "required": [
-       "en"
-      ],
+      "required": [],
       "type": [
        "null",
        "object"
       ]
      },
      "carried_out_by_in_source": {
+      "properties": {
+       "en": {
+        "type": [
+         "string"
+        ]
+       },
+       "ml": {
+        "type": [
+         "string"
+        ]
+       }
+      },
+      "required": [],
       "type": [
-       "null"
+       "null",
+       "object"
       ]
      },
      "category": {
@@ -22846,6 +22863,52 @@
       },
       "type": [
        "array"
+      ]
+     },
+     "place_not_stated": {
+      "properties": {
+       "claim_id": {
+        "type": [
+         "string"
+        ]
+       },
+       "source": {
+        "type": [
+         "string"
+        ]
+       },
+       "source_url": {
+        "type": [
+         "string"
+        ]
+       },
+       "value": {
+        "type": [
+         "boolean"
+        ]
+       },
+       "verified": {
+        "type": [
+         "boolean"
+        ]
+       },
+       "verified_by": {
+        "type": [
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "claim_id",
+       "source",
+       "source_url",
+       "value",
+       "verified",
+       "verified_by"
+      ],
+      "type": [
+       "null",
+       "object"
       ]
      },
      "places": {
@@ -23538,6 +23601,11 @@
           "title": {
            "properties": {
             "en": {
+             "type": [
+              "string"
+             ]
+            },
+            "ml": {
              "type": [
               "string"
              ]

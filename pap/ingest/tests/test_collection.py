@@ -113,6 +113,18 @@ def test_planted_errors_skip_the_row(
     assert not found.rejected  # the other rows still load
 
 
+@pytest.mark.parametrize("column", ["assembly_seat", "is_multi_seat"])
+def test_a_work_without_its_place_or_seat_flag_loads_with_a_warning(
+    tmp_path: Path, column: str
+) -> None:
+    """The owner's rule for uploads (14 December 2026): warn and load, never refuse the row.
+    The work then waits on GET /works?place=none until its place is found (issue #106)."""
+    found = _read(tmp_path, _set("Works", 0, **{column: None}))
+    assert found.ok("Works")
+    warned = [i for i in found.issues if i.tab == "Works" and i.column == column]
+    assert [i.level for i in warned] == ["warn"] and "loaded without" in warned[0].message
+
+
 def test_a_skipped_row_takes_the_rows_that_point_at_it(tmp_path: Path) -> None:
     found = _read(tmp_path, _set("Works", 0, source_ref=None))
     assert found.ok("Work money") == []

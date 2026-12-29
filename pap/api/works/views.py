@@ -1,7 +1,7 @@
 """Work endpoints (Django REST framework generic views and mixins).
 
 GET /works         works (?place= ?status= ?fund= ?fy= ?category= ?department=), with the total
-                   sanctioned
+                   sanctioned; ?place=none lists the works still waiting for a place
 GET /works/departments   the departments that carry out works, with how many each has
 GET /works/{id}    one work with its paper trail and places
 GET /works/{id}/rating   what readers think of it: average out of 10 and how many rated
@@ -25,23 +25,39 @@ from pap.api.common.pagination import read_paging
 from pap.api.places.helpers import descendant_ids, get_place
 from pap.api.works import serializers as s
 from pap.api.works.departments import listed, of_department
-from pap.api.works.helpers import WorkRow, list_totals, money_totals, work_rows, works_in
+from pap.api.works.helpers import (
+    WorkRow,
+    list_totals,
+    money_totals,
+    work_rows,
+    works_in,
+    works_without_place,
+)
 from pap.db.models import FundSchemeCurrent, WorkCurrent
 from pap.reader.switches import ratings_shown
 from pap.util.constants import CACHE_CONTROL_SHORT
 from pap.util.opinion import summary
 from pap.util.response import bad_request, not_found
 
+NO_PLACE = "none"  # ?place=none
+
+
+def asked_place(params: Any) -> str | None:
+    place: str | None = params.get("place") or params.get("local_body")
+    return place
+
 
 def work_scope(params: Any) -> set[UUID] | None:
-    """The places the request asks about (None: no place filter)."""
-    place = params.get("place") or params.get("local_body")
-    return descendant_ids(get_place(place)) if place else None
+    """The places the request asks about (None: no place filter, or works without a place)."""
+    place = asked_place(params)
+    return descendant_ids(get_place(place)) if place and place != NO_PLACE else None
 
 
 def work_queryset(params: Any, scope: set[UUID] | None) -> QuerySet[WorkCurrent]:
     """Works matching the filters that the database can apply (the status is worked out later)."""
     rows = WorkCurrent.objects.all() if scope is None else works_in(scope)
+    if asked_place(params) == NO_PLACE:
+        rows = works_without_place(rows)
     if params.get("status") and params["status"] not in STATUS_CODES:
         raise bad_request(f"status must be one of {', '.join(STATUS_CODES)}")
     if params.get("fund"):

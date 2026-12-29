@@ -350,3 +350,46 @@ def test_the_quick_totals_equal_the_rule(seed: Seed) -> None:
     assert check()[2]["works_left_out"] == 6  # wide, and five in the body, whose share is not known
     seed.claims(seed.body_overlap, {"electors_in_part": 300})
     check()
+
+
+# ---------------------------------------------------------------- works without a place (#106)
+
+
+def test_place_none_lists_the_works_waiting_for_a_place(client: Client) -> None:
+    seed = Seed()
+    seed.work("placed")
+    bare = seed.work("bare", places=(), multi_seat=None)
+    said = seed.work("said", places=())
+    seed.claims(said, {"place_not_stated": True})
+    unsaid = seed.work("unsaid", places=())  # said once, then taken back
+    seed.claims(unsaid, {"place_not_stated": True})
+    seed.claims(unsaid, {"place_not_stated": False}, valid_from=seed.ago(1))
+    hidden = seed.work("hidden", places=())  # the statement cites a source we may not show
+    seed.claims(hidden, {"place_not_stated": True}, source=seed.hidden_source)
+    seed.event(bare, "s", "administrative_sanction", seed.ago(30), 500)
+
+    answer = get(client, "works", place="none")
+    waiting = {bare.public_id, unsaid.public_id, hidden.public_id}
+    assert {w["id"] for w in answer["data"]} == waiting
+    assert answer["meta"]["total"] == 3
+    assert answer["meta"]["totals"] == {"sanctioned_paise": 500, "works_left_out": 0}
+    assert get(client, "works", local_body="none")["meta"]["total"] == 3
+    assert get(client, "works", place="none", status="no_record")["meta"]["total"] == 2
+    assert get(client, "works/departments", place="none")["data"] == []
+    assert client.get("/api/v1/works", {"place": "nowhere"}).status_code == 404
+
+    shown = get(client, f"works/{said.public_id}")["data"]
+    assert shown["place_not_stated"]["value"] is True
+    for work in (bare, unsaid, hidden):
+        assert get(client, f"works/{work.public_id}")["data"]["place_not_stated"] is None
+
+
+def test_an_unknown_multi_seat_flag_counts_as_one_seat(client: Client) -> None:
+    """The written rule: null is shown as null, and the money counts in the work's own seat."""
+    seed = Seed()
+    for slug, flag, amount in (("null", None, 100), ("one", False, 20), ("many", True, 3)):
+        work = seed.work(slug, multi_seat=flag)
+        seed.event(work, "s", "administrative_sanction", seed.ago(30), amount)
+    answer = get(client, "works", place=seed.places["ac"].public_id)
+    assert {w["is_multi_seat"] for w in answer["data"]} == {None, False, True}
+    assert answer["meta"]["totals"] == {"sanctioned_paise": 120, "works_left_out": 1}

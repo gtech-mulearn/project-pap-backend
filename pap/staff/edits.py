@@ -772,6 +772,14 @@ class Editor:
             known = before.get(key) is not None and before.get(other) is not None
             if both and not known:
                 problems.append((other, message))
+        no_place = record.kind.extra.get("only_without_place")
+        if no_place and after.get(no_place) is True and before.get(no_place) is not True:
+            self.ledger.cursor.execute(
+                "SELECT id FROM work_place WHERE work_id = %s", (record.entity_id,)
+            )
+            links = {UUID(str(x[0])) for x in self.ledger.cursor.fetchall()}
+            if links - self.withdrawn_among(list(links)):
+                problems.append((no_place, "this work has a place; withdraw the place first"))
         original = record.kind.extra.get("original_text")
         if original:
             language = self.ledger.fetchone(original, (record.entity_id,))

@@ -38,7 +38,7 @@ from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any
 from uuid import UUID
 
-from django.db.models import OuterRef, QuerySet, Subquery
+from django.db.models import OuterRef, Q, QuerySet, Subquery
 from django.utils import timezone
 
 from pap.api.common.constants import (
@@ -63,10 +63,12 @@ from pap.api.works.constants import (
 from pap.api.works.offices import district_names, readable
 from pap.api.works.shares import split_shares, work_share
 from pap.db.models import (
+    Claim,
     FundSchemeCurrent,
     MoneyEvent,
     OrganisationCurrent,
     PersonCurrent,
+    PlaceCurrent,
     WorkCurrent,
     WorkPlace,
 )
@@ -345,6 +347,26 @@ def works_in(place_ids: Iterable[UUID]) -> QuerySet[WorkCurrent]:
     """Published works located in any of the given places."""
     return WorkCurrent.objects.filter(
         entity_id__in=live(WorkPlace.objects.filter(place_id__in=list(place_ids))).values("work_id")
+    )
+
+
+PLACE_NOT_STATED = "place_not_stated"
+
+
+def works_without_place(works: QuerySet[WorkCurrent]) -> QuerySet[WorkCurrent]:
+    """The works still waiting for a place: no place on record that the API can show, and no
+    published statement that the official record names none."""
+    placed = live(WorkPlace.objects.filter(place_id__in=PlaceCurrent.objects.values("entity_id")))
+    latest = (
+        shown_claims()
+        .filter(field_key=PLACE_NOT_STATED)
+        .order_by("entity_id", "-valid_from", "-chain_seq")
+        .distinct("entity_id")
+        .values("id")
+    )
+    explained = Claim.objects.filter(Q(value=True) | Q(value="true"), id__in=latest)
+    return works.exclude(entity_id__in=placed.values("work_id")).exclude(
+        entity_id__in=explained.values("entity_id")
     )
 
 

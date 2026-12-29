@@ -267,6 +267,16 @@ class Lists:
         current = flag(params.get("current"), "current")
         if current is not None:
             items = [i for i in items if i.current == current]
+        if kind.code == "work" and (place := params.get("place")):
+            if place != "none":
+                raise bad("`place` takes only `none` here: the works without a place")
+            links = [i for i in self.items(r.KINDS["work_place"]) if not i.withdrawn]
+            placed = {str(i.values.get("work_id")) for i in links}
+            items = [
+                i
+                for i in items
+                if i.public_id not in placed and i.values.get("place_not_stated") is not True
+            ]
         if state := params.get("state"):
             items = [i for i in items if i.state == state]
         for f in kind.fields:
