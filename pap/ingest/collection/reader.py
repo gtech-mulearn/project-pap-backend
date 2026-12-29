@@ -26,6 +26,7 @@ from pap.ingest.collection import values
 from pap.ingest.collection.constants import (
     FIRST_DATA_ROW,
     GUIDE_TABS,
+    LATER_COLUMNS,
     NAME_LANGUAGE,
     NAME_STATE,
     NOT_STORED_TABS,
@@ -310,8 +311,15 @@ def _read_tab(found: Collection, tab: Tab, ws: Any) -> None:
     rows = found.rows.setdefault(tab.name, [])
     header = [text.clean(c.value) for c in next(ws.iter_rows(min_row=ROW_KEYS, max_row=ROW_KEYS))]
     positions = {str(key): i for i, key in enumerate(header) if key}
-    # The verification columns are optional: a file made before template 2.1 has none.
-    missing = [c for c in tab.columns if c.key not in positions and c.key not in VERIFY_COLUMNS]
+    # The verification columns are optional: a file made before template 2.1 has none. So are
+    # the columns added since.
+    missing = [
+        c
+        for c in tab.columns
+        if c.key not in positions
+        and c.key not in VERIFY_COLUMNS
+        and (tab.name, c.key) not in LATER_COLUMNS
+    ]
     for column in missing:
         level = "skip" if _blocking(tab, column.key) else "warn"
         found.add(level, tab.name, None, "column is missing from row 2", column.key)

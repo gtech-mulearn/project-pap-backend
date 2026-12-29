@@ -351,6 +351,7 @@ def works_in(place_ids: Iterable[UUID]) -> QuerySet[WorkCurrent]:
 
 
 PLACE_NOT_STATED = "place_not_stated"
+RECOMMENDED_ON = "recommended_on"
 
 
 def works_without_place(works: QuerySet[WorkCurrent]) -> QuerySet[WorkCurrent]:

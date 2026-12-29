@@ -28,6 +28,16 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 29 December 2026: who recommended a work, when, and its category
+
+Issue #109. No database change.
+
+- **Fixed:** an upload now links the "Proposed by" name of a work to the person, so `proposed_by` on `GET /api/v1/works` and `GET /api/v1/works/{id}` is filled. It links only when exactly one office holder of that name held office on the day the work was recommended, or in its sanction year. Otherwise the upload warns and names the row.
+- **Added:** `recommended_on` on `GET /api/v1/works/{id}`: a cited date, or `null`.
+- **Filled:** `category`, from the MPLADS column "Work category": `normal_others`, `repair_and_renovation` or `trust_and_society`.
+- **Added to the collection template:** two optional columns on the Works tab, `recommended_on` (a date) and `work_category`. A file without them loads as before.
+- **Added for staff:** `recommended_on` and `category_code` on the `work` form.
+
 ### 29 December 2026: faster record tables
 
 Issue #104. No database change, no new setting, and every answer is the same as before.
@@ -5158,7 +5168,7 @@ Works with their money and computed status. **Paged.**
 | `status` | One status code. |
 | `fund` | A fund scheme ID (`pap-scheme:in/mplads`) or a fund group (`mp_fund`). |
 | `fy` | The financial year of sanction: `2025` or `2025-26`. |
-| `category` | A work category code. |
+| `category` | A work category code: `normal_others`, `repair_and_renovation` or `trust_and_society` (the MPLADS work categories). |
 | `department` | An `id` from `GET /api/v1/works/departments`. Unknown: `400`. |
 | `limit`, `offset` | Paging. |
 
@@ -5284,7 +5294,8 @@ One work: money, status, places, fund, the paper trail of money events, linked p
 | `paper_trail` | Every money event (sanction, release, spend, completion), oldest first, each with its source. |
 | `site_checks` | Field observations of the site. |
 | `promises` | Promises this work is documented to deliver. |
-| `proposed_by`, `carried_out_by` | Who proposed it and the implementing office. |
+| `proposed_by`, `carried_out_by` | Who proposed it and the implementing office. `proposed_by` is `null` when no document names one known person. |
+| `recommended_on` | A cited date: when the proposer recommended the work. `null` when not on record. |
 | `carried_out_by_in_source` | The office's name as the source prints it. |
 | `places` | Where the work is. `[]` when no place is on record. |
 | `place_not_stated` | A fact with the value `true` when a checked document names no place, so `places` is empty for a reason. Otherwise `null`, also when a place is found later. |
@@ -5329,6 +5340,7 @@ etag: "18486a149ea546ac5385add67a6ad5d5"
     "location_description": null,
     "paper_trail": [],
     "place_not_stated": null,
+    "recommended_on": null,
     "places": [
       {
         "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:86",
@@ -12998,6 +13010,9 @@ Can be added here: yes.
 | `implementing_office_name.ml` | Carried out by (office, Malayalam) | `text` |  |  |  |
 | `location_description.en` | Where (as written) | `text` |  |  |  |
 | `proposed_by_name` | Proposed by (as written) | `plain` |  |  |  |
+| `proposed_by_person_id` | Proposed by (person) | `ref` |  |  | → `person` |
+| `recommended_on` | Recommended on | `date` |  |  |  |
+| `category_code` | Work category | `code` |  |  | `normal_others`, `repair_and_renovation`, `trust_and_society` |
 | `is_multi_seat` | Spans several seats (left out of seat totals) | `bool` | when added |  |  |
 | `place_not_stated` | The official record names no place | `bool` |  |  | Refused (`422`) while the work has a place |
 | `planned_start_on` | Planned start | `date` |  |  |  |

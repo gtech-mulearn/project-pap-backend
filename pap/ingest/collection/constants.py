@@ -44,6 +44,8 @@ VERIFY_TICK = "is_verified"
 VERIFY_BY = "verified_by"
 VERIFY_AT = "verified_at"
 VERIFY_COLUMNS = (VERIFY_TICK, VERIFY_BY, VERIFY_AT)
+# Columns added after files were already in use (issue #109): a file without them is complete.
+LATER_COLUMNS = frozenset({("Works", "recommended_on"), ("Works", "work_category")})
 # A "Verified at" with no UTC offset is read as India time (the sheet's script writes +05:30).
 SHEET_UTC_OFFSET_MINUTES = 330
 

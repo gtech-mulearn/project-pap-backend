@@ -1692,6 +1692,8 @@ register(
             # The MP or MLA who recommended the work, only when a document names them
             # (an MPLADS "Works Recommended" report lists the recommending MP).
             Field("proposed_by_person_id", REF, "Proposed by (person)", targets=("person",)),
+            Field("recommended_on", DATE, "Recommended on"),
+            Field("category_code", CODE, "Work category", list_name="work_category"),
             Field(
                 "is_multi_seat",
                 BOOL,
