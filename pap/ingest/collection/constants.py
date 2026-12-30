@@ -50,6 +50,7 @@ VERIFY_COLUMNS = (VERIFY_TICK, VERIFY_BY, VERIFY_AT)
 LOCAL_NAME = "name_local"
 LOCAL_SOURCE = "local_source_ref"
 LOCAL_PAGE = "local_page"
+LOCAL_SOURCE_TABS = ("Parties", "Alliances", "Local bodies", "Elections")
 # Columns added after files were already in use (issue #109, and the local name's own source on
 # 30 Dec 2026): a file without them is complete.
 LATER_COLUMNS = frozenset(
@@ -57,8 +58,8 @@ LATER_COLUMNS = frozenset(
         ("Works", "recommended_on"),
         ("Works", "work_category"),
         ("Elections", LOCAL_NAME),
-        *((tab, LOCAL_SOURCE) for tab in ("Parties", "Local bodies", "Elections")),
-        *((tab, LOCAL_PAGE) for tab in ("Parties", "Local bodies", "Elections")),
+        *((tab, LOCAL_SOURCE) for tab in LOCAL_SOURCE_TABS),
+        *((tab, LOCAL_PAGE) for tab in LOCAL_SOURCE_TABS),
     }
 )
 # A "Verified at" with no UTC offset is read as India time (the sheet's script writes +05:30).

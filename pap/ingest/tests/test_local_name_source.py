@@ -17,6 +17,7 @@ from pap.ingest.tests import collection_factory as factory
 
 PARTY = "pap-party:in/tpa"
 BODY = "ocd-division/country:in/state:kl/mty:999001"
+FRONT = "pap-front:in/tf"
 ELECTION = "pap-election:eci/kl/2031-04/ac-general"
 GAZETTE = f"{factory.URL}/gazette.pdf"
 ELECTION_ML = "ടെസ്റ്റ് നിയമസഭാ തിരഞ്ഞെടുപ്പ് 2031"
@@ -89,6 +90,8 @@ def test_a_link_only_source_of_the_name_is_respected(tmp_path: Path) -> None:
     load(tmp_path / "a.xlsx", with_gazette(link_only="Yes"))
     assert cited(PARTY, "name.ml")[0][3] is False
     assert cited(PARTY, "name.en")[0][3] is True
+    # The public row shows the English name only.
+    assert "ml" not in shown_name("party_current", PARTY)
 
 
 def test_without_its_own_source_the_name_keeps_the_rows_source(tmp_path: Path) -> None:
@@ -107,6 +110,57 @@ def test_an_unknown_source_leaves_the_name_out_and_loads_the_row(tmp_path: Path)
     assert "the local-language name is left out" in output
     assert cited(PARTY, "name.ml") == []
     assert len(cited(PARTY, "name.en")) == 1
+
+
+def test_the_warning_mentions_the_name_only_when_there_is_one(tmp_path: Path) -> None:
+    data = with_gazette()
+    data["Elections"][0] |= {"local_source_ref": "SRC-0404", "name_local": None}
+    output = load(tmp_path / "a.xlsx", data)
+    assert "SRC-0404 on the Sources tab does not exist" in output
+    assert "the local-language name is left out" not in output
+
+
+def test_a_page_without_a_source_is_reported(tmp_path: Path) -> None:
+    data = factory.rows()
+    data["Parties"][0] |= {"page": 7, "local_page": 306}
+    output = load(tmp_path / "a.xlsx", data)
+    assert "a page is given but no source for the local-language name" in output
+    ((_, link, page, _),) = cited(PARTY, "name.ml")
+    assert (link, page) == (f"{factory.URL}/members.pdf", "7")
+
+
+def test_a_front_can_cite_a_source_for_its_local_name(tmp_path: Path) -> None:
+    data = with_gazette()
+    data["Alliances"] = [
+        {
+            "row_ref": "ALL-0001",
+            "name_en": "Test Front",
+            "name_local": "ടെസ്റ്റ് മുന്നണി",
+            "short_name": "TF",
+            "source_ref": "SRC-0002",
+            "local_source_ref": "SRC-0009",
+            "local_page": 12,
+        }
+    ]
+    load(tmp_path / "a.xlsx", data)
+    assert [r[1:3] for r in cited(FRONT, "name.ml")] == [(GAZETTE, "12")]
+    assert cited(FRONT, "name.en")[0][1] == f"{factory.URL}/members.pdf"
+
+
+def test_an_election_keeps_its_name_when_the_local_language_is_english(tmp_path: Path) -> None:
+    data = factory.rows()
+    for tab in data.values():  # an English file has no names in another script
+        for row in tab:
+            row.pop("name_local", None)
+    data["Sources"].append({**data["Sources"][0], "row_ref": "SRC-0009", "url": GAZETTE})
+    data["Elections"][0]["local_source_ref"] = "SRC-0009"  # with no local name to cite it for
+    load(tmp_path / "a.xlsx", data, language="English")
+    assert shown_name("election_current", ELECTION) == {"en": "Test Assembly 2031"}
+    ((_, link, _, _),) = cited(ELECTION, "name.en")
+    assert link == f"{factory.URL}/form20.pdf"
+    with connection.cursor() as cursor:  # rows that find the election by its name still load
+        cursor.execute("SELECT count(*) FROM contest")
+        assert cursor.fetchone() == (1,)
 
 
 def test_a_file_without_the_new_columns_loads_as_before(tmp_path: Path) -> None:

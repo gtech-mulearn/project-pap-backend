@@ -396,6 +396,15 @@ def _read_tab(found: Collection, tab: Tab, ws: Any) -> None:
                     )
         if not row.skipped:
             _settle_empty(found, row)
+            if row.get(LOCAL_NAME) and row.get(LOCAL_PAGE) and not row.get(LOCAL_SOURCE):
+                found.add(
+                    "warn",
+                    tab.name,
+                    number,
+                    "a page is given but no source for the local-language name; the name is "
+                    "credited to the row's own source",
+                    LOCAL_SOURCE,
+                )
 
 
 def _settle_empty(found: Collection, row: Row) -> None:
@@ -508,8 +517,9 @@ def _check_links(found: Collection) -> None:
                             break
                         if column.key == LOCAL_SOURCE:
                             # Without its source the name would be credited to the wrong one.
+                            if row.get(LOCAL_NAME):
+                                message = f"{message}; the local-language name is left out"
                             row.values[LOCAL_NAME] = None
-                            message = f"{message}; the local-language name is left out"
                             found.add("warn", tab.name, row.number, message, column.key)
                             row.values[column.key] = None
                             continue

@@ -3626,6 +3626,20 @@
      "list_name": null
     },
     {
+     "key": "local_source_ref",
+     "label": "Source of the local name",
+     "required": false,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "local_page",
+     "label": "Page of the local name",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
      "key": "short_name",
      "label": "Short name",
      "required": true,

@@ -453,7 +453,12 @@ class CollectionImporter:
         source = self.src(row, kind)
         refs: Refs = {}
         translated = set(machine_translated)
-        local_source = self.sources.get(row.get(LOCAL_SOURCE) or "")
+        # The local name cites its own document, but keeps the row's valid_from on purpose. The
+        # claim with the latest valid_from is the one shown: dated by an older document, the
+        # name would stay behind the same name loaded earlier under the wrong source.
+        local_source = (
+            self.sources.get(row.get(LOCAL_SOURCE) or "") if row.get(LOCAL_NAME) else None
+        )
         for key, value in values.items():
             if value is None or value == "" or value == []:
                 continue
@@ -991,7 +996,7 @@ class CollectionImporter:
             "election",
             {"authority_code": row.get("authority"), "election_type_code": stored_type},
         )
-        names = {"name.en": label, f"name.{self.lang}": row.get(LOCAL_NAME)}
+        names = self.names(row, "election")
         refs = self.claims(
             entity_id,
             state,

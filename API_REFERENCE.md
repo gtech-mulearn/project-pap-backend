@@ -28,6 +28,14 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 30 December 2026: a Malayalam name can cite its own document
+
+No database change, and no change to any endpoint.
+
+- **Added to the collection template:** two optional columns, `local_source_ref` (a row on the Sources tab) and `local_page`, on the Parties, Alliances, Local bodies and Elections tabs. Fill them when the local-language name comes from another document than the rest of the row. Left empty, the name is credited to the row's own source.
+- **Added to the collection template:** `name_local`, optional, on the Elections tab.
+- **Warnings:** an unknown source leaves the local name out, and a page without a source is reported. The row still loads. A file without these columns loads as before.
+
 ### 30 December 2026: works by the person who proposed them
 
 Issue #113. No database change.
