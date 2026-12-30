@@ -68,6 +68,7 @@ MATRIX: dict[str, dict[str, tuple[str, ...]]] = {
     "staff-record-sections": {"GET": R},
     "staff-people": {"GET": R},
     "staff-person": {"GET": R},
+    "staff-activity": {"GET": A},
     "staff-record-history": {"GET": R},
     "staff-record-cited-by": {"GET": R},
     "staff-overview": {"GET": R},

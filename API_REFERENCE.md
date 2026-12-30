@@ -28,6 +28,14 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 30 December 2026: an activity log for admins
+
+No database change, and no change to any existing endpoint.
+
+- **Added:** `GET /staff/v1/activity` (admins only) lists everything done on the platform, newest first, with who did it: values added, changed, withdrawn, restored and verified, merges, uploads, settings, registers, sign-ins and staff account changes. It filters by area, action, person, record kind, state and date.
+- **For the console:** it is made for an "Activity log" page. Start with `by_kind=person`, so that data loads do not bury what people did.
+- **Unchanged:** `GET /staff/v1/records/{id}/history` still shows the role, never a name.
+
 ### 30 December 2026: a Malayalam name can cite its own document
 
 No database change, and no change to any endpoint.
@@ -7588,6 +7596,73 @@ Response `200` (`data` only, test data):
 }
 ```
 
+### `GET /staff/v1/activity`
+The activity log: everything done on the platform, newest first, and who did it (added 30 December 2026). **Admins only**; other roles get `403 role_required`. It shows staff names, unlike a record's own history. Nothing new is stored, so it also covers everything done before it was added.
+
+| Query | Meaning |
+|---|---|
+| `area` | `records`, `uploads`, `registers`, `settings` or `accounts`. |
+| `action` | One action, such as `changed`, `verified`, `merged`, `data_loaded`, `role_granted` or `sign_in_failed`. `options.areas` in the answer lists every action with its label, ready for a drop-down. |
+| `by` | Who did it: a staff username, a service name (such as `importer`) or an account ID. |
+| `by_kind` | `person` leaves out everything the loaders did; `service` shows only that. |
+| `kind` | Only records of this kind, such as `person` or `work`. |
+| `state` | Only this state, such as `kl`. Entries that belong to no state are left out. |
+| `from`, `to` | Dates (`YYYY-MM-DD`) in India time, both included. |
+| `page`, `page_size` | Default 50 a page, at most 200. |
+
+A wrong filter answers `400` naming it.
+
+**Each entry has the same keys;** one that does not apply is `null`:
+- `id`, `at`, `area`, `action`, `action_label`, `state`. Use `id` with `action` as the row key: an official ID that was added and later retired gives two entries with one `id`.
+- `by`: `id`, `kind` (`person` or `service`), `username` and `name`. It is `null` when nobody is known, as for a failed sign-in.
+- `subject`: what it was done to (`kind`, `kind_label`, `id`, `label`). For area `records`, `id` opens the record page.
+- `field`, `before`, `after`, `reason`, `source`, `claim_id`: as in the record history, with `field` as `key` and `label`. For a merge, `before` is the retired person and `after` the kept one.
+- `details`: a few more facts, such as the role that was granted.
+- `last_change_only`: `true` for topics, body type labels, the coverage register, readers' messages, blocked readers and RTI requests. These change in place, so only the latest change is known, without its reason or old value. Unblocking a reader leaves no entry.
+
+What a reader wrote and every contact detail stay out of the log.
+
+Request:
+
+```http
+GET /staff/v1/activity?by_kind=person&from=2026-12-29
+```
+
+Response `200` (`data` only, made-up example):
+
+```json
+{
+  "total": 1,
+  "page": 1,
+  "page_size": 50,
+  "entries": [
+    {
+      "id": "01a292cc-f0da-734c-ab0d-057d3f525975",
+      "at": "2026-12-30T09:33:51.336111+00:00",
+      "area": "records",
+      "action": "changed",
+      "action_label": "Value changed",
+      "by": {"id": "01a29301-72bd-7a1f-80ec-64e5c9a0738d", "kind": "person", "username": "edit.or", "name": "Edit Or"},
+      "state": "kl",
+      "subject": {"kind": "person", "kind_label": "Person", "id": "pap-person:01a292cc-e925-735e-aea7-c5e15a375e9b", "label": "Test Candidate One"},
+      "field": {"key": "honorific", "label": "Title"},
+      "before": {"value": "Smt.", "label": "Smt."},
+      "after": {"value": "Dr.", "label": "Dr."},
+      "reason": {"en": "Spelling fixed from the official list."},
+      "source": {"id": "0a2e5d331c11", "title": "Members of the Test Assembly", "kind": "editorial"},
+      "claim_id": "01a292cc-f0da-734c-ab0d-057d3f525975",
+      "details": {},
+      "last_change_only": false
+    }
+  ],
+  "options": {
+    "areas": [
+      {"code": "records", "label": "Records", "actions": [{"code": "added", "label": "Value added"}]}
+    ]
+  }
+}
+```
+
 ### Previews of account changes: `?check=1`
 Every account write takes `?check=1` (added 20 December 2026): `POST /staff/v1/users`, `PATCH /staff/v1/users/{id}`, `POST /staff/v1/users/{id}/{action}`, `POST /staff/v1/users/{id}/roles` and `DELETE /staff/v1/users/{id}/roles/{grant id}`. The change runs in full, every guard answers as it would (for example `409` when deactivating the last admin), and then it is undone. A preview answers `200` with the usual answer plus `"check": true, "saved": false`. Use it for the console's Preview step before the admin confirms.
 
@@ -12600,6 +12675,7 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `GET` | `/staff/v1/users/{pk}` | admin | [28](#28-staff-accounts-admins) |
 | `PATCH` | `/staff/v1/users/{pk}` | admin | [28](#28-staff-accounts-admins) |
 | `GET` | `/staff/v1/users/{pk}/history` | admin | [28](#28-staff-accounts-admins) |
+| `GET` | `/staff/v1/activity` | admin | [28](#28-staff-accounts-admins) |
 | `POST` | `/staff/v1/users/{pk}/roles` | admin | [28](#28-staff-accounts-admins) |
 | `DELETE` | `/staff/v1/users/{pk}/roles/{grant}` | admin | [28](#28-staff-accounts-admins) |
 | `POST` | `/staff/v1/users/{pk}/{deactivate\|reactivate\|password\|unlock\|mfa/reset}` | admin | [28](#28-staff-accounts-admins) |

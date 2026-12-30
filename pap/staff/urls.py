@@ -4,6 +4,7 @@ from django.urls import include, path
 
 from pap.accounts.admin_views import UsersView
 from pap.staff.records import (
+    ActivityView,
     BoundariesView,
     BulkVerifyView,
     CitedByView,
@@ -149,6 +150,7 @@ urlpatterns = [
     path("options/<str:kind>", OptionsView.as_view(), name="staff-options"),
     path("lists", ListsView.as_view(), name="staff-lists"),
     path("overview", OverviewView.as_view(), name="staff-overview"),
+    path("activity", ActivityView.as_view(), name="staff-activity"),
     path("search", SearchView.as_view(), name="staff-search"),
     path("people", PeopleView.as_view(), name="staff-people"),
     path("people/<path:ref>", PersonView.as_view(), name="staff-person"),
