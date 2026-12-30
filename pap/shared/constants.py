@@ -100,6 +100,8 @@ CHECKER_ROLE = "checker"
 # Claim field that withdraws a record (true) or restores it (false). Written only by the
 # staff edit API with a reason; the record's other claims stay in the ledger.
 WITHDRAWN = "withdrawn"
+# Claim field of a work: the official record names no place for it.
+PLACE_NOT_STATED = "place_not_stated"
 # Posts several people hold at once: a standing committee's members share one post (each
 # member's term is keyed by the holder). Every other post has one holder at a time.
 SHARED_POSTS = frozenset({"standing_committee_member"})
