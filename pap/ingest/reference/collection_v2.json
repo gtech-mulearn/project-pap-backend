@@ -2150,6 +2150,13 @@
      "list_name": "yes_no"
     },
     {
+     "key": "place_not_stated",
+     "label": "Record names no place?",
+     "required": false,
+     "kind": "Pick from list",
+     "list_name": "yes_no"
+    },
+    {
      "key": "source_ref",
      "label": "Source",
      "required": true,

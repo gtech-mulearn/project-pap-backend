@@ -59,6 +59,7 @@ from pap.shared.constants import (
     PLACE_ASSEMBLY,
     PLACE_LOCAL_BODY,
     PLACE_LOK_SABHA,
+    PLACE_NOT_STATED,
     PLACE_WARD,
     WITHDRAWN,
 )
@@ -1899,6 +1900,7 @@ class CollectionImporter:
                     else:
                         places.append(ward)
         self._drop_old_places(row, entity_id, {p.id for p in places}, bodies_known=not unknown)
+        self._place_not_stated(row, entity_id, placed=bool(places))
         for place in places:
             link = ids.work_place(public_id, place.public_id)
             self.entity(
@@ -1929,6 +1931,41 @@ class CollectionImporter:
             {"title": refs.get("title.en"), "scheme": refs.get("scheme_id")},
         )
         return Done(entity_id, public_id, {"seat": seat})
+
+    def _place_not_stated(self, row: Row, work: UUID, *, placed: bool) -> None:
+        """Record that the official record names no place for the work, which takes it off the
+        list of works waiting for one. It can only explain an empty place: beside a place it is
+        reported and not stored, and a place filled in later takes the statement back."""
+        said = row.get(PLACE_NOT_STATED)
+        if said and (row.get("local_body") or placed or self._has_place(work)):
+            self.warn(row, "this work has a place; not stored", PLACE_NOT_STATED)
+            said = None
+        if placed and not said:
+            found = self.ledger.fetchone(
+                "SELECT value = 'true'::jsonb, valid_from FROM claim WHERE entity_id = %s "
+                "AND field_key = %s ORDER BY valid_from DESC, chain_seq DESC LIMIT 1",
+                (work, PLACE_NOT_STATED),
+            )
+            if found and found[0]:
+                self.ledger.correct(
+                    work,
+                    self.state,
+                    PLACE_NOT_STATED,
+                    False,
+                    max(self.today, found[1]),
+                    self.src(row),
+                    row.locator,
+                    {"en": "The collection sheet now names a place for this work."},
+                )
+                self.result.touched.add(work)
+            return
+        self.claims(work, self.state, {PLACE_NOT_STATED: said}, self.when(row), row)
+
+    def _has_place(self, work: UUID) -> bool:
+        """The work has a place link that is not withdrawn."""
+        self.ledger.cursor.execute("SELECT id FROM work_place WHERE work_id = %s", (work,))
+        links = [UUID(str(found)) for (found,) in self.ledger.cursor.fetchall()]
+        return any(self._shown(link, WITHDRAWN) != "true" for link in links)
 
     def _proposer(self, row: Row, work_id: UUID) -> str | None:
         """The person the document names as recommending the work, when exactly one fits: an

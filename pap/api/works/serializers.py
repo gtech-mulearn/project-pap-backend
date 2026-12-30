@@ -13,8 +13,9 @@ from pap.api.common.record import check_summary, last_changed_at
 from pap.api.observations.helpers import observations_of_work
 from pap.api.observations.serializers import ObservationSerializer
 from pap.api.promises.helpers import promise_queryset, promise_rows
-from pap.api.works.helpers import PLACE_NOT_STATED, RECOMMENDED_ON, EventRow, WorkRow
+from pap.api.works.helpers import RECOMMENDED_ON, EventRow, WorkRow
 from pap.db.models import EvidenceLink, PlaceCurrent, SourceRecord
+from pap.shared.constants import PLACE_NOT_STATED
 
 
 class WorkSerializer(serializers.Serializer):  # type: ignore[type-arg]

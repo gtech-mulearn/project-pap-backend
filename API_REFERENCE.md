@@ -36,6 +36,13 @@ No database change, and no change to any existing endpoint.
 - **For the console:** it is made for an "Activity log" page. Start with `by_kind=person`, so that data loads do not bury what people did.
 - **Unchanged:** `GET /staff/v1/records/{id}/history` still shows the role, never a name.
 
+### 30 December 2026: the sheet can say that a record names no place
+
+Frontend issue #105. No database change, and no change to any endpoint.
+
+- **Added to the collection template:** one optional column on the Works tab, `place_not_stated` (Yes or No). "Yes" fills `place_not_stated` on `GET /api/v1/works/{id}` and takes the work off `GET /api/v1/works?place=none`, as the staff form already did. A file without the column loads as before.
+- **Warnings:** beside a seat or local body, "Yes" is reported and not stored. When a place is filled in later, the statement is taken back.
+
 ### 30 December 2026: a Malayalam name can cite its own document
 
 No database change, and no change to any endpoint.
