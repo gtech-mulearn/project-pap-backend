@@ -1,0 +1,431 @@
+{
+  "about": "Reviewed decisions on people recorded twice, one record for each election (rule 3). A person has a new ID in every new database, so each is named by a contest and the English name on record. Applied by `manage.py apply_person_merges`.",
+  "same_person": [
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:78",
+        "name": "V. D. Satheesan"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:78",
+          "name": "V. D. Satheesan"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:76",
+        "name": "Anwar Sadath"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:76",
+          "name": "Anwar Sadath"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:82",
+        "name": "T. J. Vinod"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:82",
+          "name": "T. J. Vinod"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:75",
+        "name": "Roji M. John"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:75",
+          "name": "Roji M. John"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:86",
+        "name": "Mathew Kuzhalnadan"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:86",
+          "name": "Mathew Kuzhalnadan"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:85",
+        "name": "Anoop Jacob"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:85",
+          "name": "Anoop Jacob"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+        "name": "V. E. Abdul Gafoor"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+          "name": "V. E. Abdul Gafoor"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:84",
+        "name": "V. P. Sajeendran"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:84",
+          "name": "V.P.Sajeendran"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:87",
+        "name": "Shibu Theckumpuram"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:87",
+          "name": "Shibu Thekkumpuram"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:79",
+        "name": "Tony Chammany"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:80",
+          "name": "Tony Chammany"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:81",
+        "name": "Deepak Joy"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:79",
+          "name": "Deepak Joy"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:80",
+        "name": "K.J. Maxy"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:80",
+          "name": "K. J. Maxy"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:84",
+        "name": "P. V. Sreenijin"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:84",
+          "name": "P. V. Sreenijin"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:87",
+        "name": "Antony John"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:87",
+          "name": "Antony John"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:83",
+        "name": "Uma Thomas"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2022-05/ac-bye-83#ocd-division/country:in/state:kl/delimitation:2008/ac:83",
+          "name": "Uma Thomas"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:14",
+        "name": "Thomas Chazhikadan"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/in/2019-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:14",
+          "name": "Thomas Chazhikadan"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:13",
+        "name": "Joice George"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/in/2019-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:13",
+          "name": "Joice George"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+        "name": "K. S. Radhakrishnan"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:81",
+          "name": "K. S. Radhakrishnan"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2022-05/ac-bye-83#ocd-division/country:in/state:kl/delimitation:2008/ac:83",
+        "name": "A.N Radhakrishnan"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/in/2019-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:11",
+          "name": "A N Radhakrishnan"
+        }
+      ],
+      "reason": "Same person: same name, party and area in both elections, with ages that fit. Known from public office and election news reports. The father's name was not compared."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+        "name": "P Rajeeve"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+          "name": "P. Rajeeve"
+        },
+        {
+          "contest": "pap-contest:eci/in/2019-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+          "name": "P Rajeev"
+        }
+      ],
+      "reason": "Same person: same name, and the father's name is the same on the declarations for these elections (compared, not copied), with ages within two years."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:78",
+        "name": "V.M.Faisal"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+          "name": "V. M. Faisal"
+        },
+        {
+          "contest": "pap-contest:eci/in/2019-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+          "name": "V M Faizal"
+        }
+      ],
+      "reason": "Same person: same name, and the father's name is the same on the declarations for these elections (compared, not copied), with ages within two years."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:81",
+        "name": "K N Unnikrishnan"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:79",
+          "name": "K. N. Unnikrishnan"
+        }
+      ],
+      "reason": "Same person: same name, and the father's name is the same on the declarations for these elections (compared, not copied), with ages within two years."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:77",
+        "name": "Ajmal K Mujeeb"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:74",
+          "name": "Ajmal K Mujeeb"
+        }
+      ],
+      "reason": "Same person: same name, and the father's name is the same on the declarations for these elections (compared, not copied), with ages within two years."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:84",
+        "name": "Manikuttan A. T."
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:84",
+          "name": "Manikuttan.A.T"
+        }
+      ],
+      "reason": "Same person: same name, and the father's name is the same on the declarations for these elections (compared, not copied), with ages within two years."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:11",
+        "name": "Bosco Kalamassery"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2022-05/ac-bye-83#ocd-division/country:in/state:kl/delimitation:2008/ac:83",
+          "name": "Bosco Kalamassery"
+        }
+      ],
+      "reason": "Same person: same name, and the father's name is the same on the declarations for these elections (compared, not copied), with ages within two years."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:14",
+        "name": "Joemon Joseph Srampickal A P J Juman V S"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2022-05/ac-bye-83#ocd-division/country:in/state:kl/delimitation:2008/ac:83",
+          "name": "Joemon Joseph Srampickal A P J Juman V.S"
+        }
+      ],
+      "reason": "Same person: same name, and the father's name is the same on the declarations for these elections (compared, not copied), with ages within two years."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:82",
+        "name": "Ashokan"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:82",
+          "name": "Ashokan"
+        }
+      ],
+      "reason": "Same person: same name, and the father's name is the same on the declarations for these elections (compared, not copied), with ages within two years."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+        "name": "Hibi Eden"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/in/2019-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+          "name": "Hibi Eden"
+        }
+      ],
+      "reason": "Same person: same name in English and Malayalam, same Lok Sabha seat and party in 2019 and 2024, and ages five years apart. Father's name could not be compared. Approved by the project owner."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:13",
+        "name": "Dean Kuriakose"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/in/2019-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:13",
+          "name": "Dean Kuriakose"
+        }
+      ],
+      "reason": "Same person: same name in English and Malayalam, same Lok Sabha seat and party in 2019 and 2024, and ages five years apart. Father's name could not be compared. Approved by the project owner."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:11",
+        "name": "Benny Behanan"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/in/2019-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:11",
+          "name": "Benny Behanan"
+        }
+      ],
+      "reason": "Same person: same name in English and Malayalam, same Lok Sabha seat and party in 2019 and 2024, and ages five years apart. Father's name could not be compared. Approved by the project owner."
+    }
+  ],
+  "different_people": [
+    {
+      "people": [
+        {
+          "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:74",
+          "name": "Prasanth"
+        },
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:78",
+          "name": "Prasanth"
+        }
+      ],
+      "reason": "Different people: the candidate of 2021 was 42 and the candidate of 2026 is 37."
+    },
+    {
+      "people": [
+        {
+          "contest": "pap-contest:eci/kl/2022-05/ac-bye-83#ocd-division/country:in/state:kl/delimitation:2008/ac:83",
+          "name": "Jo Joseph"
+        },
+        {
+          "contest": "pap-contest:eci/kl/2021-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:87",
+          "name": "Joe Joseph"
+        }
+      ],
+      "reason": "Different people: the candidate of 2021 was 52 and the candidate of 2022 was 43, for different parties."
+    }
+  ]
+}

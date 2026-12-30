@@ -46,7 +46,7 @@ from pap.ingest.collection.constants import (
     VERIFY_TICK,
     WARD_POST_CODES,
 )
-from pap.ingest.collection.reader import Collection, Row
+from pap.ingest.collection.reader import Collection, Row, is_another_case
 from pap.ingest.collection.resolve import HeldTerm, Ref, Resolver, name_key
 from pap.ingest.constants import CURRENCY, FUND_STAGE_FIELDS, SCHEMA_VERSION
 from pap.ingest.ledger import Ledger, SourceRow
@@ -59,6 +59,7 @@ from pap.shared.constants import (
     PLACE_ASSEMBLY,
     PLACE_LOCAL_BODY,
     PLACE_LOK_SABHA,
+    PLACE_NOT_STATED,
     PLACE_WARD,
     WITHDRAWN,
 )
@@ -126,6 +127,7 @@ class CollectionImporter:
         self._loaded_as: dict[str, dict[str, tuple[UUID, UUID | None]]] = {}  # _was
         # The row that first used each money step's key in this run (w_money).
         self._steps: dict[str, str] = {}
+        self._cases: dict[tuple[str, str], Row] = {}
         self._source_titles = {r.key: r.get("title") for r in found.ok("Sources")}
 
     # ------------------------------------------------------------ entry point
@@ -1790,6 +1792,19 @@ class CollectionImporter:
             },
         )
 
+    def _case_key(self, row: Row, affidavit_id: str) -> str:
+        """The key of a numbered case inside one declaration. A second case with the same
+        number (another police station or court) has that place in its key."""
+        number = text.slugify(row.get("case_number"))[:80]
+        where = [text.slugify(row.get(f)) for f in ("police_station", "court") if row.get(f)]
+        if not where:
+            return number
+        own_key = "-".join([number[:40], *where])[:80]
+        if self.resolve.entity(ids.affidavit_line(affidavit_id, "case", own_key)) is not None:
+            return own_key
+        first = self._cases.setdefault((affidavit_id, number), row)
+        return own_key if is_another_case(row, first) else number
+
     def w_case(self, row: Row) -> Done:
         # A case whose number could not be read is known by its row, and stays that record
         # when the number is filled in later.
@@ -1798,7 +1813,7 @@ class CollectionImporter:
         if row.get("case_number") and (
             self.resolve.entity(ids.affidavit_line(affidavit.public_id, "case", line_key)) is None
         ):
-            line_key = text.slugify(row.get("case_number"))[:80]
+            line_key = self._case_key(row, affidavit.public_id)
         return self._affidavit_line(
             row,
             "case",
@@ -1899,6 +1914,7 @@ class CollectionImporter:
                     else:
                         places.append(ward)
         self._drop_old_places(row, entity_id, {p.id for p in places}, bodies_known=not unknown)
+        self._place_not_stated(row, entity_id, placed=bool(places))
         for place in places:
             link = ids.work_place(public_id, place.public_id)
             self.entity(
@@ -1929,6 +1945,41 @@ class CollectionImporter:
             {"title": refs.get("title.en"), "scheme": refs.get("scheme_id")},
         )
         return Done(entity_id, public_id, {"seat": seat})
+
+    def _place_not_stated(self, row: Row, work: UUID, *, placed: bool) -> None:
+        """Record that the official record names no place for the work, which takes it off the
+        list of works waiting for one. It can only explain an empty place: beside a place it is
+        reported and not stored, and a place filled in later takes the statement back."""
+        said = row.get(PLACE_NOT_STATED)
+        if said and (row.get("local_body") or placed or self._has_place(work)):
+            self.warn(row, "this work has a place; not stored", PLACE_NOT_STATED)
+            said = None
+        if placed and not said:
+            found = self.ledger.fetchone(
+                "SELECT value = 'true'::jsonb, valid_from FROM claim WHERE entity_id = %s "
+                "AND field_key = %s ORDER BY valid_from DESC, chain_seq DESC LIMIT 1",
+                (work, PLACE_NOT_STATED),
+            )
+            if found and found[0]:
+                self.ledger.correct(
+                    work,
+                    self.state,
+                    PLACE_NOT_STATED,
+                    False,
+                    max(self.today, found[1]),
+                    self.src(row),
+                    row.locator,
+                    {"en": "The collection sheet now names a place for this work."},
+                )
+                self.result.touched.add(work)
+            return
+        self.claims(work, self.state, {PLACE_NOT_STATED: said}, self.when(row), row)
+
+    def _has_place(self, work: UUID) -> bool:
+        """The work has a place link that is not withdrawn."""
+        self.ledger.cursor.execute("SELECT id FROM work_place WHERE work_id = %s", (work,))
+        links = [UUID(str(found)) for (found,) in self.ledger.cursor.fetchall()]
+        return any(self._shown(link, WITHDRAWN) != "true" for link in links)
 
     def _proposer(self, row: Row, work_id: UUID) -> str | None:
         """The person the document names as recommending the work, when exactly one fits: an

@@ -51,12 +51,13 @@ LOCAL_NAME = "name_local"
 LOCAL_SOURCE = "local_source_ref"
 LOCAL_PAGE = "local_page"
 LOCAL_SOURCE_TABS = ("Parties", "Alliances", "Local bodies", "Elections")
-# Columns added after files were already in use (issue #109, and the local name's own source on
-# 30 Dec 2026): a file without them is complete.
+# Columns added after files were already in use (issue #109; the local name's own source and
+# "names no place" on 30 Dec 2026): a file without them is complete.
 LATER_COLUMNS = frozenset(
     {
         ("Works", "recommended_on"),
         ("Works", "work_category"),
+        ("Works", "place_not_stated"),
         ("Elections", LOCAL_NAME),
         *((tab, LOCAL_SOURCE) for tab in LOCAL_SOURCE_TABS),
         *((tab, LOCAL_PAGE) for tab in LOCAL_SOURCE_TABS),

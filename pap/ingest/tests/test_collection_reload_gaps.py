@@ -444,6 +444,42 @@ def test_a_case_without_a_readable_number_loads_and_gets_it_later(tmp_path: Path
 
 @pytest.mark.db
 @pytest.mark.django_db
+def test_the_same_case_number_at_two_police_stations_is_two_cases(tmp_path: Path) -> None:
+    data = factory.rows()
+    places = [
+        {"case_number": "FIR 98/2019", "police_station": "Example North"},
+        {"case_number": "FIR 98/2019", "police_station": "Example South"},
+        {"case_number": "CC 13/2021", "court": "Example Court"},
+        {"case_number": "CC 13/2021"},
+        {"case_number": "CC 3/2024", "court": "Example Court"},
+        {"case_number": "CC 3/2024", "court": "Example Court"},
+    ]
+    data["Criminal cases"] = [
+        {
+            "row_ref": f"CASE-000{n}",
+            "declaration_ref": "AFF-0001",
+            "declared_status": "Pending",
+            "source_ref": "SRC-0004",
+            **place,
+        }
+        for n, place in enumerate(places, 1)
+    ]
+    cases = "SELECT count(*) FROM affidavit_case"
+    _load(factory.write(tmp_path / "c.xlsx", data))
+    assert _value(cases) == 4
+    # The second station's row on its own still finds its own case.
+    data["Criminal cases"] = data["Criminal cases"][1:2]
+    _load(factory.write(tmp_path / "d.xlsx", data))
+    assert _value(cases) == 4
+    stations = _rows(
+        "SELECT c.value #>> '{}' FROM claim c JOIN affidavit_case a ON a.id = c.entity_id "
+        "WHERE c.field_key = 'police_station.en' ORDER BY 1"
+    )
+    assert stations == [("Example North",), ("Example South",)]
+
+
+@pytest.mark.db
+@pytest.mark.django_db
 def test_a_bracket_is_part_of_a_party_name(tmp_path: Path) -> None:
     data = factory.rows()
     source = data["Parties"][0]["source_ref"]

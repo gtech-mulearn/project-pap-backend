@@ -72,6 +72,7 @@ from pap.db.models import (
     WorkCurrent,
     WorkPlace,
 )
+from pap.shared.constants import PLACE_NOT_STATED
 
 # ---------------------------------------------------------------- plain rules
 
@@ -350,7 +351,6 @@ def works_in(place_ids: Iterable[UUID]) -> QuerySet[WorkCurrent]:
     )
 
 
-PLACE_NOT_STATED = "place_not_stated"
 RECOMMENDED_ON = "recommended_on"
 
 
