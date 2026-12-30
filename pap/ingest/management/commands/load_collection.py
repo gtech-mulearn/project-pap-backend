@@ -34,6 +34,9 @@ from pap.ingest import curated
 from pap.ingest.collection.reader import Collection
 from pap.ingest.collection.upload import Upload, upload
 from pap.ingest.photos import PhotoFile, read_photos
+from pap.ingest.ward_seats import wards_with_many_seats
+
+WARDS_SHOWN = 10  # of the wards in too many seats; the count gives the rest
 
 
 class Command(BaseCommand):
@@ -101,6 +104,13 @@ class Command(BaseCommand):
         for what, count, wanted in curated.district_counts(DEFAULT_DB_ALIAS, state):
             style = self.style.SUCCESS if count >= wanted else self.style.WARNING
             self.stdout.write(style(f"  {what}: {count} of {wanted}"))
+        many = wards_with_many_seats(state)
+        style = self.style.WARNING if many else self.style.SUCCESS
+        self.stdout.write(style(f"  wards in more than two Assembly seats: {len(many)}"))
+        for ward, seats in many[:WARDS_SHOWN]:
+            self.stdout.write(self.style.WARNING(f"    {ward}: {seats} seats"))
+        if len(many) > WARDS_SHOWN:
+            self.stdout.write(self.style.WARNING(f"    and {len(many) - WARDS_SHOWN} more"))
 
     # ---------------------------------------------------- output
 
