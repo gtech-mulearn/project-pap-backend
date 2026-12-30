@@ -28,8 +28,8 @@ def test_the_kept_decisions_are_complete() -> None:
     assert data is not None
     merged = [(p["contest"], p["name"]) for row in data["same_person"] for p in row["merge"]]
     kept = [(row["keep"]["contest"], row["keep"]["name"]) for row in data["same_person"]]
-    assert len(merged) == len(set(merged)) == 32
-    assert len(kept) == len(set(kept)) == 30
+    assert len(merged) == len(set(merged)) == 34
+    assert len(kept) == len(set(kept)) == 32
     assert not set(merged) & set(kept)
     # One person cannot stand twice in one contest.
     for row in data["same_person"]:

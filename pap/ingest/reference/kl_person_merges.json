@@ -398,6 +398,32 @@
         }
       ],
       "reason": "Same person: same name in English and Malayalam, same Lok Sabha seat and party in 2019 and 2024, and ages five years apart. Father's name could not be compared. Approved by the project owner."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:11",
+        "name": "Johnson K C"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/in/2019-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:11",
+          "name": "Johnson K C"
+        }
+      ],
+      "reason": "Same person: the father's name is the same in the 2019 and 2024 candidate records (compared by a reviewer in the console, not copied), with the same symbol and ages five years apart. Approved by the project owner."
+    },
+    {
+      "keep": {
+        "contest": "pap-contest:eci/kl/2026-04/ac-general#ocd-division/country:in/state:kl/delimitation:2008/ac:81",
+        "name": "Sandeep Rajendraprasad"
+      },
+      "merge": [
+        {
+          "contest": "pap-contest:eci/in/2024-04/pc-general#ocd-division/country:in/state:kl/delimitation:2008/pc:12",
+          "name": "Sandeep Rajendraprasad"
+        }
+      ],
+      "reason": "Same person: the father's name is the same on the declarations for these elections (compared by a reviewer in the console, not copied)."
     }
   ],
   "different_people": [
