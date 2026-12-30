@@ -16,3 +16,10 @@ The 31 local bodies of the Ernakulam Lok Sabha pilot, as named in the research w
   Delimitation of Parliamentary and Assembly Constituencies Order, 2008. Kochi Corporation
   is split across AC 80–83; the ward-level split is not loaded yet, so the corporation is
   linked to all four without shares. Check against the Order before production.
+
+## kl_person_merges.json
+Reviewed decisions on people the loaders recorded twice, one record for each election. A merge
+lives only in the database, so after a database is built again from the collection sheet run
+`python manage.py apply_person_merges` (`--check` to preview). It makes only the merges that
+are missing and leaves an editor's reversal alone. Add a row here when an editor merges two
+candidates in the console.
