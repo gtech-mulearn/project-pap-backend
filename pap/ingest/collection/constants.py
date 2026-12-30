@@ -44,8 +44,24 @@ VERIFY_TICK = "is_verified"
 VERIFY_BY = "verified_by"
 VERIFY_AT = "verified_at"
 VERIFY_COLUMNS = (VERIFY_TICK, VERIFY_BY, VERIFY_AT)
-# Columns added after files were already in use (issue #109): a file without them is complete.
-LATER_COLUMNS = frozenset({("Works", "recommended_on"), ("Works", "work_category")})
+# A local-language name is often printed in another document than the rest of its row (a party's
+# Malayalam name in the Kerala Gazette, its English name in an ECI list). These two columns cite
+# that document; left empty, the name is credited to the row's own source.
+LOCAL_NAME = "name_local"
+LOCAL_SOURCE = "local_source_ref"
+LOCAL_PAGE = "local_page"
+LOCAL_SOURCE_TABS = ("Parties", "Alliances", "Local bodies", "Elections")
+# Columns added after files were already in use (issue #109, and the local name's own source on
+# 30 Dec 2026): a file without them is complete.
+LATER_COLUMNS = frozenset(
+    {
+        ("Works", "recommended_on"),
+        ("Works", "work_category"),
+        ("Elections", LOCAL_NAME),
+        *((tab, LOCAL_SOURCE) for tab in LOCAL_SOURCE_TABS),
+        *((tab, LOCAL_PAGE) for tab in LOCAL_SOURCE_TABS),
+    }
+)
 # A "Verified at" with no UTC offset is read as India time (the sheet's script writes +05:30).
 SHEET_UTC_OFFSET_MINUTES = 330
 

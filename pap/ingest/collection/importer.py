@@ -31,6 +31,8 @@ from pap.ingest import ids, photos, text
 from pap.ingest.collection.constants import (
     AMOUNT_BASIS,
     ELECTION_TYPES,
+    LOCAL_NAME,
+    LOCAL_SOURCE,
     NOT_STORED_TABS,
     PRIVATE_TABS,
     RTI_ORDER,
@@ -236,6 +238,14 @@ class CollectionImporter:
         skipped and reported; the rest of the file still loads (owner decision, 14 Dec 2026:
         report bad rows, do not reject the file). Any other error is a bug in the loader and
         stops the whole upload, so it is never hidden as a skipped row."""
+        if row.get(LOCAL_NAME) and row.get(LOCAL_SOURCE) not in (None, *self.sources):
+            # Never credit the name to the row's own source instead (rule 1).
+            self.warn(
+                row,
+                f"source {row.get(LOCAL_SOURCE)} was not stored; local-language name left out",
+                LOCAL_SOURCE,
+            )
+            row.values[LOCAL_NAME] = None
         memory = self._memory()
         self.ledger.claims_seen = []
         try:
@@ -443,19 +453,26 @@ class CollectionImporter:
         source = self.src(row, kind)
         refs: Refs = {}
         translated = set(machine_translated)
+        # The local name cites its own document, but keeps the row's valid_from on purpose. The
+        # claim with the latest valid_from is the one shown: dated by an older document, the
+        # name would stay behind the same name loaded earlier under the wrong source.
+        local_source = (
+            self.sources.get(row.get(LOCAL_SOURCE) or "") if row.get(LOCAL_NAME) else None
+        )
         for key, value in values.items():
             if value is None or value == "" or value == []:
                 continue
             if isinstance(value, date):
                 value = value.isoformat()
+            own = local_source if key == f"name.{self.lang}" else None
             refs[key] = self.ledger.claim(
                 entity_id,
                 state,
                 key,
                 value,
                 valid_from,
-                source,
-                row.locator,
+                own or source,
+                row.local_locator if own else row.locator,
                 scope,
                 machine_translated=key in translated,
             )
@@ -979,10 +996,11 @@ class CollectionImporter:
             "election",
             {"authority_code": row.get("authority"), "election_type_code": stored_type},
         )
+        names = self.names(row, "election")
         refs = self.claims(
             entity_id,
             state,
-            {"name.en": label, "poll_on": poll_on, "count_on": count_on},
+            {**names, "poll_on": poll_on, "count_on": count_on},
             self.when(row, "count_on", "poll_on"),
             row,
         )
@@ -992,7 +1010,7 @@ class CollectionImporter:
             public_id,
             state,
             {
-                "name": {"en": label},
+                "name": self.lang_map(names),
                 "authority_code": row.get("authority"),
                 "election_type_code": stored_type,
                 "election_year": poll_on.year,
