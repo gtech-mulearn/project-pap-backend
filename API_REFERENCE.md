@@ -28,6 +28,12 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 30 December 2026: the polling date of an election
+
+No database change.
+
+- **Added:** `poll_on` in `GET /api/v1/elections` and `GET /api/v1/elections/{id}`: the day of the poll, next to `count_on` (the day of counting). It is `null` when it is not recorded. When the state voted in phases, it is the day the places we cover voted: 2025-12-09 for the December 2025 local body election (Ernakulam district).
+
 ### 30 December 2026: an activity log for admins
 
 No database change, and no change to any existing endpoint.
@@ -3633,6 +3639,7 @@ etag: "4038943e70c841001aba6c5398a239fa"
       "name": {
         "en": "Kerala Assembly 2026"
       },
+      "poll_on": "2026-04-09",
       "type": "ac_general",
       "year": 2026
     },
@@ -3643,6 +3650,7 @@ etag: "4038943e70c841001aba6c5398a239fa"
       "name": {
         "en": "Lok Sabha 2024"
       },
+      "poll_on": "2024-04-26",
       "type": "pc_general",
       "year": 2024
     }

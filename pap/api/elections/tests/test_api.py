@@ -12,6 +12,7 @@ from django.core.management import call_command
 from django.db import connection
 from django.test import Client
 
+from pap.db.models import ElectionCurrent
 from pap.ingest.ledger import Ledger
 from pap.ingest.tests import factories
 from pap.ingest.workbooks import SourceDef
@@ -39,6 +40,18 @@ def test_place_elections_and_contest_detail(client: Client, loaded: None) -> Non
     assert contests[0]["candidates"][0]["position"] == 1
     again = data(client, "contests/" + quote(contests[0]["id"], safe=":/"))
     assert again == contests[0]
+
+
+def test_an_election_shows_its_polling_and_counting_dates(client: Client, loaded: None) -> None:
+    stored = ElectionCurrent.objects.exclude(count_on=None).get()
+    path = "elections/" + quote(stored.public_id, safe=":/")
+    # The workbooks of this test do not say when the poll was.
+    assert data(client, "elections")[0]["poll_on"] is None
+    assert data(client, path)["poll_on"] is None
+    ElectionCurrent.objects.filter(pk=stored.pk).update(poll_from=date(2026, 4, 9))
+    for shown in (data(client, "elections")[0], data(client, path)):
+        assert shown["poll_on"] == "2026-04-09"
+        assert shown["count_on"] == str(stored.count_on)
 
 
 def _take_back_the_result(candidacy_id: str) -> None:

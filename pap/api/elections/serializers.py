@@ -16,6 +16,7 @@ class ElectionSerializer(serializers.Serializer):  # type: ignore[type-arg]
     name = serializers.ReadOnlyField()
     type = serializers.ReadOnlyField(source="election_type_code")
     year = serializers.ReadOnlyField(source="election_year")
+    poll_on = serializers.ReadOnlyField(source="poll_from")
     count_on = serializers.ReadOnlyField()
     authority = serializers.ReadOnlyField(source="authority_code")
 
