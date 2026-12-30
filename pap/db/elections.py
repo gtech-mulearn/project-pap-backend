@@ -11,6 +11,7 @@ class ElectionCurrent(CurrentProjection):
     authority_code = models.TextField(null=True)
     election_type_code = models.TextField(null=True)
     election_year = models.SmallIntegerField(null=True)
+    poll_from = models.DateField(null=True)
     count_on = models.DateField(null=True)
 
     class Meta(CurrentProjection.Meta):
