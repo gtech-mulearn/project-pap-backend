@@ -46,7 +46,7 @@ from pap.ingest.collection.constants import (
     VERIFY_TICK,
     WARD_POST_CODES,
 )
-from pap.ingest.collection.reader import Collection, Row
+from pap.ingest.collection.reader import Collection, Row, is_another_case
 from pap.ingest.collection.resolve import HeldTerm, Ref, Resolver, name_key
 from pap.ingest.constants import CURRENCY, FUND_STAGE_FIELDS, SCHEMA_VERSION
 from pap.ingest.ledger import Ledger, SourceRow
@@ -127,6 +127,7 @@ class CollectionImporter:
         self._loaded_as: dict[str, dict[str, tuple[UUID, UUID | None]]] = {}  # _was
         # The row that first used each money step's key in this run (w_money).
         self._steps: dict[str, str] = {}
+        self._cases: dict[tuple[str, str], Row] = {}
         self._source_titles = {r.key: r.get("title") for r in found.ok("Sources")}
 
     # ------------------------------------------------------------ entry point
@@ -1791,6 +1792,19 @@ class CollectionImporter:
             },
         )
 
+    def _case_key(self, row: Row, affidavit_id: str) -> str:
+        """The key of a numbered case inside one declaration. A second case with the same
+        number (another police station or court) has that place in its key."""
+        number = text.slugify(row.get("case_number"))[:80]
+        where = [text.slugify(row.get(f)) for f in ("police_station", "court") if row.get(f)]
+        if not where:
+            return number
+        own_key = "-".join([number[:40], *where])[:80]
+        if self.resolve.entity(ids.affidavit_line(affidavit_id, "case", own_key)) is not None:
+            return own_key
+        first = self._cases.setdefault((affidavit_id, number), row)
+        return own_key if is_another_case(row, first) else number
+
     def w_case(self, row: Row) -> Done:
         # A case whose number could not be read is known by its row, and stays that record
         # when the number is filled in later.
@@ -1799,7 +1813,7 @@ class CollectionImporter:
         if row.get("case_number") and (
             self.resolve.entity(ids.affidavit_line(affidavit.public_id, "case", line_key)) is None
         ):
-            line_key = text.slugify(row.get("case_number"))[:80]
+            line_key = self._case_key(row, affidavit.public_id)
         return self._affidavit_line(
             row,
             "case",

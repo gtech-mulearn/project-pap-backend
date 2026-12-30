@@ -662,16 +662,33 @@ NATURAL_KEYS: dict[str, Callable[[Row], tuple[Any, ...]]] = {
 }
 
 
+def is_another_case(row: Row, first: Row) -> bool:
+    """True when two lines with one case number name different police stations or courts.
+
+    Each station and court numbers its own cases, so FIR 98/2019 at two stations is two cases.
+    A line that leaves the station or court out is taken as the same case: one case is often
+    listed as pending and again as a conviction.
+    """
+    return any(
+        row.get(field) and first.get(field) and _norm(row.get(field)) != _norm(first.get(field))
+        for field in ("police_station", "court")
+    )
+
+
 def _check_duplicates(found: Collection) -> None:
     """The same thing twice in one file: the later row is skipped (one record per thing)."""
     for tab, key_of in NATURAL_KEYS.items():
-        first: dict[tuple[Any, ...], Row] = {}
+        seen: dict[tuple[Any, ...], list[Row]] = {}
         for row in found.ok(tab):
-            key = key_of(row)
-            if key in first:
-                found.skip(row, f"same as row {first[key].number} ({first[key].key}); loaded once")
+            earlier = seen.setdefault(key_of(row), [])
+            same = next(
+                (r for r in earlier if tab != "Criminal cases" or not is_another_case(row, r)),
+                None,
+            )
+            if same is not None:
+                found.skip(row, f"same as row {same.number} ({same.key}); loaded once")
             else:
-                first[key] = row
+                earlier.append(row)
 
 
 # ---------------------------------------------------------------- consistency
