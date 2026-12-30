@@ -27,6 +27,9 @@ from pap.ingest.collection.constants import (
     FIRST_DATA_ROW,
     GUIDE_TABS,
     LATER_COLUMNS,
+    LOCAL_NAME,
+    LOCAL_PAGE,
+    LOCAL_SOURCE,
     NAME_LANGUAGE,
     NAME_STATE,
     NOT_STORED_TABS,
@@ -144,6 +147,14 @@ class Row:
         found: dict[str, Any] = {"tab": self.tab, "row": self.number, "row_key": self.key}
         if self.values.get("page") is not None:
             found["page"] = self.values["page"]
+        return found
+
+    @property
+    def local_locator(self) -> dict[str, Any]:
+        """The same for a local-language name read from its own source: that source's page."""
+        found = {k: v for k, v in self.locator.items() if k != "page"}
+        if self.values.get(LOCAL_PAGE) is not None:
+            found["page"] = self.values[LOCAL_PAGE]
         return found
 
 
@@ -424,6 +435,8 @@ def _settle_empty(found: Collection, row: Row) -> None:
 
 def _blocking(tab: Tab, key: str) -> bool:
     """A problem in this column stops the row: it says what the row is, or cites it."""
+    if key == LOCAL_SOURCE:
+        return False  # it cites the local-language name only, which is then left out
     if key == "row_ref" or tab.column(key).kind == "Source row key":
         return True
     return key in IDENTITY_COLUMNS.get(tab.name, ())
@@ -493,6 +506,13 @@ def _check_links(found: Collection) -> None:
                             found.skip(row, message, column.key)
                             changed = True
                             break
+                        if column.key == LOCAL_SOURCE:
+                            # Without its source the name would be credited to the wrong one.
+                            row.values[LOCAL_NAME] = None
+                            message = f"{message}; the local-language name is left out"
+                            found.add("warn", tab.name, row.number, message, column.key)
+                            row.values[column.key] = None
+                            continue
                         found.add(
                             "warn", tab.name, row.number, f"{message}; link left out", column.key
                         )

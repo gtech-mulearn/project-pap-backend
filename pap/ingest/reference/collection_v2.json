@@ -228,6 +228,20 @@
      "list_name": null
     },
     {
+     "key": "local_source_ref",
+     "label": "Source of the local name",
+     "required": false,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "local_page",
+     "label": "Page of the local name",
+     "required": false,
+     "kind": "Whole number",
+     "list_name": null
+    },
+    {
      "key": "district",
      "label": "District",
      "required": true,
@@ -1050,6 +1064,27 @@
      "label": "Election name",
      "required": true,
      "kind": "Text",
+     "list_name": null
+    },
+    {
+     "key": "name_local",
+     "label": "Name (local language)",
+     "required": false,
+     "kind": "Text in the local language",
+     "list_name": null
+    },
+    {
+     "key": "local_source_ref",
+     "label": "Source of the local name",
+     "required": false,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "local_page",
+     "label": "Page of the local name",
+     "required": false,
+     "kind": "Whole number",
      "list_name": null
     },
     {
@@ -3456,6 +3491,20 @@
      "label": "Name (local language)",
      "required": true,
      "kind": "Text in the local language",
+     "list_name": null
+    },
+    {
+     "key": "local_source_ref",
+     "label": "Source of the local name",
+     "required": false,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
+     "key": "local_page",
+     "label": "Page of the local name",
+     "required": false,
+     "kind": "Whole number",
      "list_name": null
     },
     {
