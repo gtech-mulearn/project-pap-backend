@@ -1,7 +1,8 @@
 """Work endpoints (Django REST framework generic views and mixins).
 
-GET /works         works (?place= ?status= ?fund= ?fy= ?category= ?department=), with the total
-                   sanctioned; ?place=none lists the works still waiting for a place
+GET /works         works (?place= ?status= ?fund= ?fy= ?category= ?department= ?proposed_by=),
+                   with the total sanctioned; ?place=none lists the works still waiting for a
+                   place, and ?proposed_by= a person's works, with or without a place
 GET /works/departments   the departments that carry out works, with how many each has
 GET /works/{id}    one work with its paper trail and places
 GET /works/{id}/rating   what readers think of it: average out of 10 and how many rated
@@ -20,8 +21,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from pap.api.common.constants import STATUS_CODES
+from pap.api.common.merged import merged_ids
 from pap.api.common.mixins import ApiViewMixin, NoHistoryMixin
 from pap.api.common.pagination import read_paging
+from pap.api.people.helpers import get_person
 from pap.api.places.helpers import descendant_ids, get_place
 from pap.api.works import serializers as s
 from pap.api.works.departments import listed, of_department
@@ -75,12 +78,24 @@ def work_queryset(params: Any, scope: set[UUID] | None) -> QuerySet[WorkCurrent]
         rows = rows.filter(category_code=params["category"])
     if params.get("department"):
         rows = of_department(rows, params["department"])
+    if params.get("proposed_by"):
+        person = get_person(params["proposed_by"])
+        rows = rows.filter(proposed_by_person_id__in=merged_ids(person.entity_id))
     return rows.order_by(KeyTextTransform("en", "title"), "public_id")
 
 
 class WorkListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
     query_names = frozenset(
-        {"place", "local_body", "status", "fund", "fy", "category", "department"}
+        {
+            "place",
+            "local_body",
+            "status",
+            "fund",
+            "fy",
+            "category",
+            "department",
+            "proposed_by",
+        }
     )
     serializer_class = s.WorkSerializer
     totals: dict[str, Any]
@@ -115,7 +130,7 @@ class WorkListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
 class WorkDepartmentsView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
     """The departments and offices that carry out works, by name, with how many works each has."""
 
-    query_names = frozenset({"place", "local_body"})
+    query_names = frozenset({"place", "local_body", "proposed_by"})
     serializer_class = s.DepartmentSerializer
     pagination_class = None
 

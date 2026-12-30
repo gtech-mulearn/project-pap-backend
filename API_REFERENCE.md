@@ -28,6 +28,13 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 30 December 2026: works by the person who proposed them
+
+Issue #113. No database change.
+
+- **Added:** `proposed_by` on `GET /api/v1/works` takes a person ID and lists every work that person proposed, with or without a place. It works with the other filters and paging, and `meta.total` and `meta.totals` count only the matching works. `GET /api/v1/works/departments` takes it too. An unknown person answers `404`.
+- **For the website:** use it for a member's Projects tab instead of `place={their seat}`, which misses the works that have no place.
+
 ### 29 December 2026: a re-elected member's two records can be merged
 
 Issue #111. No database change.
@@ -963,7 +970,7 @@ There are two frontends. The **public website** uses only the public API. The **
 | Manifesto page | `GET /api/v1/manifestos/{id}` and `GET /api/v1/promises?manifesto={id}` |
 | Place page, promises | `GET /api/v1/manifestos?place={id}` and `GET /api/v1/promises?place={id}` (the status tabs use `meta.status_counts`) |
 | Promise page | `GET /api/v1/promises/{id}` |
-| Works list | `GET /api/v1/works?place=&status=&fund=&fy=&category=` (the total is `meta.totals`) |
+| Works list | `GET /api/v1/works?place=&status=&fund=&fy=&category=&proposed_by=` (the total is `meta.totals`) |
 | Work page | `GET /api/v1/works/{id}`, then `GET /api/v1/observations?work={id}` for site checks |
 | Ward sabha, see all | `GET /api/v1/observations?place={ward id}&kind=ward_sabha_visit` |
 | Funds and debt | `GET /api/v1/funds?place={id}`, `GET /api/v1/loans?place={local body id}` |
@@ -5176,6 +5183,7 @@ Works with their money and computed status. **Paged.**
 | `fy` | The financial year of sanction: `2025` or `2025-26`. |
 | `category` | A work category code: `normal_others`, `repair_and_renovation` or `trust_and_society` (the MPLADS work categories). |
 | `department` | An `id` from `GET /api/v1/works/departments`. Unknown: `400`. |
+| `proposed_by` | A person ID (`pap-person:…`): the works that person proposed, with or without a place. The ID of a merged record gives the kept person's works. Unknown: `404`. |
 | `limit`, `offset` | Paging. |
 
 `meta.totals.sanctioned_paise` is the sum of the known sanctioned amounts of every matching work (not just this page). It is `null` when no amount is known. Multi-seat works are left out, and a work in a place split between Assembly seats counts by the seat's share of the electors. `meta.totals.works_left_out` is the number of works with an amount that is not in the total: multi-seat works, and works in a split place whose electors are not on record. A work whose `is_multi_seat` is `null` counts as lying in one seat.
