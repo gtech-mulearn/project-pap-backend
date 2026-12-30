@@ -255,3 +255,86 @@ def test_what_others_save_meanwhile_is_not_counted(tmp_path: Path) -> None:
         assert checks.grown(before, checks.counts(cursor, "kl")) == {}
         cursor.execute(insert, ("pap-person:own", "0"))
         assert checks.grown(before, checks.counts(cursor, "kl")) == {"person": 1}
+
+
+CANDIDATES = (
+    "SELECT pc.name->>'en', count(o.entity_id) FROM candidacy c "
+    "JOIN person_current pc ON pc.entity_id = c.person_id "
+    "LEFT JOIN office_term_current o ON o.person_id = c.person_id GROUP BY 1, c.id ORDER BY 1"
+)
+
+
+def _members_first(tmp_path: Path, data: factory.Rows) -> None:
+    """Load the members without the results, then everything."""
+    early = {**data, "Seat results": [], "Candidates": [], "Affidavits": [], "Assets": []}
+    _load(factory.write(tmp_path / "members.xlsx", early))
+    assert _rows(CANDIDATES) == []
+    _load(factory.write(tmp_path / "results.xlsx", data))
+    _adds_nothing(tmp_path / "again.xlsx", data)
+
+
+def _ward_results(data: factory.Rows) -> None:
+    """The same member and candidates, in a ward election."""
+    data["Elections"].append(
+        {
+            **data["Elections"][0],
+            "row_ref": "ELEC-0002",
+            "election": "Test local body 2030",
+            "authority": "State Election Commission",
+            "election_type": "Local body general election",
+            "poll_on": date(2030, 12, 9),
+            "count_on": date(2030, 12, 13),
+        }
+    )
+    ward = {"ward_number": data["Wards"][0]["ward_number"]}
+    body = data["Wards"][0]["local_body"]
+    data["Seat results"][0].update(election="Test local body 2030", seat=body, **ward)
+    data["Representatives"] = [
+        {
+            **data["Representatives"][0],
+            "post": "Councillor",
+            "place": body,
+            **ward,
+            "start_on": date(2030, 12, 21),
+            "legislature_term_ref": None,
+        }
+    ]
+    data["Profile links"], data["Affidavits"], data["Assets"] = [], [], []
+
+
+def test_results_loaded_after_the_member_do_not_store_them_twice(tmp_path: Path) -> None:
+    _members_first(tmp_path, factory.rows())
+    assert _rows(CANDIDATES) == [("Test Candidate One", 2), ("Test Candidate Two", 0)]
+
+
+def test_ward_results_loaded_after_the_member_do_not_store_them_twice(tmp_path: Path) -> None:
+    data = factory.rows()
+    _ward_results(data)
+    _members_first(tmp_path, data)
+    assert _rows(CANDIDATES) == [("Test Candidate One", 1), ("Test Candidate Two", 0)]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"start_kind": "By-election"},  # another vote put them there
+        {"start_on": date(2030, 12, 1)},  # in office before the votes were counted
+        {"name_en": "Test Winner Three", "name_local": "ടെസ്റ്റ് മൂന്ന്"},
+    ],
+)
+def test_a_candidate_is_not_taken_for_a_member_this_vote_did_not_seat(
+    tmp_path: Path, change: dict[str, Any]
+) -> None:
+    data = factory.rows()
+    _ward_results(data)
+    data["Representatives"][0].update(change)
+    _members_first(tmp_path, data)
+    assert _rows(CANDIDATES) == [("Test Candidate One", 0), ("Test Candidate Two", 0)]
+
+
+def test_two_candidates_of_one_name_are_never_taken_for_the_member(tmp_path: Path) -> None:
+    data = factory.rows()
+    _ward_results(data)
+    data["Candidates"][1].update(ballot_name_en="Test Candidate One")
+    _members_first(tmp_path, data)
+    assert all(terms == 0 for _, terms in _rows(CANDIDATES))
