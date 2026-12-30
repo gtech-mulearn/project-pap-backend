@@ -1164,22 +1164,48 @@ class CollectionImporter:
             # same ballot. Two of one name on the ballot (namesakes) never match this way.
             same = self.resolve.candidacy_named(contest.entity_id, name)
             found = same[2] if same else None
+            if found is None and self._one_candidate_named(row, name, dropped=True):
+                found = self._elected_holder(contest, place, name)
         # A candidacy row carries no father's name, so it is never matched to a person
         # recorded elsewhere (CLAUDE.md: name + father's name + age + district, else the merge
-        # queue). The keys above only find this same candidacy again.
+        # queue). The steps above only find this same candidacy again, or the member whose own
+        # term this contest filled.
         if found is None:
             found = self._mint_or_queue(row, name, place.id)[0]
         self.ledger.external_id(found, self.state, "eci_result_row", key, scope=contest.public_id)
         return found, self._public(found)
 
-    def _one_candidate_named(self, row: Row, name: str) -> bool:
-        """True when no other Candidates row of this contest has the same name."""
+    def _elected_holder(self, contest: Done, place: Ref, name: str) -> UUID | None:
+        """The member of this name whose term this contest filled, when the member was loaded
+        before the results: the same rule as _elected_candidate, the other way round."""
+        by_election = str(contest.extra["election"].extra[4]).endswith("_bye")
+        self.ledger.cursor.execute(
+            "SELECT DISTINCT c.person_id, c.start_on FROM office_term_current c "
+            "JOIN post p ON p.id = c.post_id WHERE p.place_id = %s "
+            "AND p.role_code IN ('mla', 'mp', 'ward_member', 'councillor') "
+            "AND c.start_kind_code = %s",
+            (place.id, "by_election" if by_election else "elected"),
+        )
+        held = [(UUID(str(person)), start) for person, start in self.ledger.cursor.fetchall()]
+        key = name_key(text.person_name(name))
+        found = {
+            self.resolve.kept_person(person)
+            for person, start in held
+            if start is not None
+            and self._named(person, key)
+            and self._filled_by(place, start) == contest.entity_id
+        }
+        return found.pop() if len(found) == 1 else None
+
+    def _one_candidate_named(self, row: Row, name: str, dropped: bool = False) -> bool:
+        """True when no other Candidates row of this contest has the same name. With
+        `dropped`, a row left out of this load counts too: it can be a namesake."""
         key = name_key(text.person_name(name))
         return (
             sum(
                 1
                 for other in self.found.rows.get("Candidates", [])
-                if not other.skipped
+                if (dropped or not other.skipped)
                 and other.get("contest_ref") == row.get("contest_ref")
                 and name_key(text.person_name(other.get("ballot_name_en") or "")) == key
             )
@@ -1455,16 +1481,19 @@ class CollectionImporter:
     def _elected_candidate(self, seat: Ref, start: date, name: str) -> UUID | None:
         """The one candidate of this name in the latest contest at this seat counted on or
         before the start date. Two namesakes in that contest: none (an editor decides)."""
+        contest = self._filled_by(seat, start)
+        found = self.resolve.candidacy_named(contest, name) if contest else None
+        return found[2] if found else None
+
+    def _filled_by(self, seat: Ref, start: date) -> UUID | None:
+        """The contest that filled a seat: the latest one counted on or before the term start."""
         contest = self.ledger.fetchone(
             "SELECT c.id FROM contest c JOIN election_current e ON e.entity_id = c.election_id "
             "WHERE c.seat_id = %s AND (e.count_on IS NULL OR e.count_on <= %s) "
             "ORDER BY e.count_on DESC NULLS LAST LIMIT 1",
             (seat.id, start),
         )
-        if contest is None:
-            return None
-        found = self.resolve.candidacy_named(UUID(str(contest[0])), name)
-        return found[2] if found else None
+        return UUID(str(contest[0])) if contest else None
 
     def _match_by_rule(self, row: Row, key: str, place: Ref, on: date) -> UUID | None:
         relative, age = row.get("relative_name"), row.get("age")
