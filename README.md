@@ -51,6 +51,16 @@ Both commands end with a count of the districts, and of the local bodies and sea
 
 Corrections typed in the staff console are only in the database. Take a `pg_dump` before you replace it.
 
+## Check a works report from the MPLADS portal
+
+The portal can cut a long report without saying so: a download of all Kerala MPs stopped at 2,000 rows. Download one MP at a time, then run this before you copy anything into the collection sheet. It only reads the files.
+
+```sh
+docker compose exec web python manage.py check_mplads_export "Works Recommended.xlsx" "Works Sanctioned.xlsx"
+```
+
+Each file must say `complete`: its rows are numbered without a gap and its amounts add up to its own "Grand Total". Do not use a file that says `NOT COMPLETE`.
+
 ## Run tests
 
 Create `pap_test` from `template0` and load `database/dev.sql`, then `database/seeds/bootstrap.sql`, through the PostgreSQL GUI. Run the checks from the dev container.
