@@ -385,6 +385,17 @@ class HistoryView(_StaffView):
         )
 
 
+class ActivityView(_StaffView):
+    """GET: the activity log, everything done on the platform and by whom (admins only)."""
+
+    read_roles = allowed.ADMIN_ONLY
+
+    def get(self, request: Request) -> Response:
+        from pap.staff.activity import activity
+
+        return Response(self.run(request, lambda e: activity(e, request.query_params), write=False))
+
+
 class CitedByView(_StaffView):
     """GET: every record and field that cites a source (N45, A30)."""
 

@@ -2,13 +2,14 @@
 
 | Action                                                        | Roles             |
 |---------------------------------------------------------------|-------------------|
-| Read anything on /staff/v1/ (records, lists, reports, queues)  | every staff role  |
+| Read anything else on /staff/v1/ (records, lists, queues)      | every staff role  |
 | Add, correct, withdraw, restore records; official IDs; files   | editor            |
 | Reference lists, readers' messages and replies, RTI requests   | editor            |
 | Person merges and the merge queue                              | editor            |
 | Verified                                                       | checker           |
 | Collection template check and upload                           | extractor         |
 | Staff accounts and roles (/staff/v1/users)                     | admin             |
+| Activity log with staff names (/staff/v1/activity)            | admin             |
 | Block a reader; switch the reader features on or off           | admin             |
 | Upload map shapes (they wait, not public)                     | editor            |
 | Publish or take back map shapes; map settings                 | admin             |

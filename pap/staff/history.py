@@ -83,6 +83,19 @@ def _who(cursor: Any, user_ids: set[str]) -> dict[str, str]:
     return {str(uid): service or roles or "staff" for uid, service, roles in cursor.fetchall()}
 
 
+def shown(lists: Lists, kind: r.Kind | None, key: str, value: Any) -> dict[str, Any] | None:
+    """A stored value with a readable label when it is a link or a list value."""
+    if value is None:
+        return None
+    f = kind.field(key) if kind else None
+    out: dict[str, Any] = {"value": value}
+    if f is not None and f.type == r.REF and value not in f.literals:
+        out["label"] = lists.labels.label(value)
+    elif f is not None and f.type == r.CODE:
+        out["label"] = lb.code_label(f, value)
+    return out
+
+
 def history(editor: Editor, ref: str, params: Any) -> dict[str, Any]:
     record = editor.find(ref)
     include = params.get("include") or "sections"
@@ -137,17 +150,6 @@ def history(editor: Editor, ref: str, params: Any) -> dict[str, Any]:
             refs.add(str(_json(row[3])))
     lists.labels.prepare(refs)
 
-    def shown(kind: r.Kind, key: str, value: Any) -> dict[str, Any] | None:
-        if value is None:
-            return None
-        f = kind.field(key)
-        out: dict[str, Any] = {"value": value}
-        if f is not None and f.type == r.REF and value not in f.literals:
-            out["label"] = lists.labels.label(value)
-        elif f is not None and f.type == r.CODE:
-            out["label"] = lb.code_label(f, value)
-        return out
-
     entries: list[dict[str, Any]] = []
     by_claim: dict[str, dict[str, Any]] = {}
     previous: dict[tuple[str, str], Any] = {}
@@ -176,8 +178,8 @@ def history(editor: Editor, ref: str, params: Any) -> dict[str, Any]:
             "kind_label": kind.label,
             "field": key,
             "field_label": "Withdrawn" if key == WITHDRAWN else (f.label if f else key),
-            "before": None if before == "__none__" else shown(kind, key, before),
-            "after": shown(kind, key, value),
+            "before": None if before == "__none__" else shown(lists, kind, key, before),
+            "after": shown(lists, kind, key, value),
             "valid_from": vf.isoformat(),
             "reason": _json(why),
             "source": {"id": hash12, "title": title, "kind": skind} if hash12 else None,
