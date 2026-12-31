@@ -478,6 +478,68 @@ def test_the_same_case_number_at_two_police_stations_is_two_cases(tmp_path: Path
     assert stations == [("Example North",), ("Example South",)]
 
 
+def _case(number: int, case_number: str, **values: str) -> dict[str, Any]:
+    return {
+        "row_ref": f"CASE-000{number}",
+        "declaration_ref": "AFF-0001",
+        "case_number": case_number,
+        "sections": "143, 147 IPC",
+        "declared_status": "Pending",
+        "source_ref": "SRC-0004",
+        **values,
+    }
+
+
+SHOWN_NUMBERS = (
+    "SELECT DISTINCT ON (a.id) c.value #>> '{}' FROM affidavit_case a "
+    "JOIN claim c ON c.entity_id = a.id AND c.field_key = 'case_number' "
+    "ORDER BY a.id, c.valid_from DESC, c.chain_seq DESC"
+)
+
+
+def _numbers() -> list[str]:
+    return sorted(number for (number,) in _rows(SHOWN_NUMBERS))
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_corrected_case_number_stays_the_same_case(tmp_path: Path) -> None:
+    data = factory.rows()
+    data["Criminal cases"] = [_case(1, "FIR 765/2017"), _case(2, "FIR 827/2018")]
+    _load(factory.write(tmp_path / "c.xlsx", data))
+    assert _numbers() == ["FIR 765/2017", "FIR 827/2018"]
+    data["Criminal cases"][0]["case_number"] = "CC 765/2017"
+    corrected = factory.write(tmp_path / "d.xlsx", data)
+    _load(corrected)
+    assert _numbers() == ["CC 765/2017", "FIR 827/2018"]
+    # The old number stays in the history, and the same file again changes nothing.
+    history = "SELECT count(*) FROM claim WHERE field_key = 'case_number'"
+    assert _value(history) == 3
+    assert "Added to the database: nothing" in _load(corrected)
+    # The number and the police station can be corrected again later.
+    data["Criminal cases"][0].update(case_number="ST 765/2017", police_station="Example North")
+    _load(factory.write(tmp_path / "e.xlsx", data))
+    assert _numbers() == ["FIR 827/2018", "ST 765/2017"]
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+def test_a_row_that_now_holds_another_case_is_a_new_case(tmp_path: Path) -> None:
+    data = factory.rows()
+    data["Criminal cases"] = [_case(1, "FIR 1/2017"), _case(2, "FIR 2/2018")]
+    _load(factory.write(tmp_path / "c.xlsx", data))
+    # Row 1's case moved to row 3: row 1 is another case, not a corrected number.
+    data["Criminal cases"] = [_case(1, "FIR 9/2020"), _case(2, "FIR 2/2018")]
+    data["Criminal cases"].append(_case(3, "FIR 1/2017"))
+    _load(factory.write(tmp_path / "d.xlsx", data))
+    assert _numbers() == ["FIR 1/2017", "FIR 2/2018", "FIR 9/2020"]
+    # Other sections too: it cannot be told apart from another case, so it is reported.
+    data["Criminal cases"][1].update(case_number="CC 7/2021", sections="420 IPC")
+    output = _load(factory.write(tmp_path / "e.xlsx", data), "--all")
+    assert "withdraw the old one if it is the same case" in output
+    assert _numbers() == ["CC 7/2021", "FIR 1/2017", "FIR 2/2018", "FIR 9/2020"]
+
+
 @pytest.mark.db
 @pytest.mark.django_db
 def test_a_bracket_is_part_of_a_party_name(tmp_path: Path) -> None:
