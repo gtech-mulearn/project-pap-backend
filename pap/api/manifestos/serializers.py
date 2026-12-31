@@ -8,8 +8,8 @@ from rest_framework import serializers
 
 from pap.api.common.claims import fact, first_source, source_cards, text_fact
 from pap.api.common.record import check_summary, last_changed_at
-from pap.api.manifestos.helpers import ManifestoRow, topic_labels
-from pap.api.places.serializers import place_ref
+from pap.api.common.refs import place_ref
+from pap.api.manifestos.helpers import ManifestoRow
 
 
 class ManifestoSerializer(serializers.Serializer):  # type: ignore[type-arg]
@@ -23,6 +23,7 @@ class ManifestoSerializer(serializers.Serializer):  # type: ignore[type-arg]
     page_count = serializers.SerializerMethodField()
     promise_count = serializers.SerializerMethodField()
     status_counts = serializers.SerializerMethodField()
+    topics = serializers.SerializerMethodField()
     source = serializers.SerializerMethodField()
 
     def get_title(self, obj: ManifestoRow) -> Any:
@@ -53,6 +54,9 @@ class ManifestoSerializer(serializers.Serializer):  # type: ignore[type-arg]
     def get_status_counts(self, obj: ManifestoRow) -> dict[str, int]:
         return obj.status_counts()
 
+    def get_topics(self, obj: ManifestoRow) -> list[dict[str, Any]]:
+        return obj.topic_counts()
+
     def get_source(self, obj: ManifestoRow) -> Any:
         """The manifesto document (None when it is restricted, link-only)."""
         hash12 = first_source(obj.found)
@@ -63,15 +67,11 @@ class ManifestoDetailSerializer(ManifestoSerializer):
     """The manifesto page; its promises are at /promises?manifesto={id}."""
 
     how_obtained = serializers.SerializerMethodField()
-    topics = serializers.SerializerMethodField()
     updated_at = serializers.SerializerMethodField()
     check = serializers.SerializerMethodField()
 
     def get_how_obtained(self, obj: ManifestoRow) -> Any:
         return fact(self.context["facts"], obj.found, "how_obtained_code")
-
-    def get_topics(self, obj: ManifestoRow) -> list[dict[str, Any]]:
-        return obj.topic_counts(topic_labels([obj]))
 
     def get_updated_at(self, obj: ManifestoRow) -> Any:
         return last_changed_at(obj.entity_id)

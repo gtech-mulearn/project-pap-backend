@@ -254,6 +254,9 @@ def test_a_pin_lists_every_ward_it_reaches(mapped: Seed, admin: Client, reader: 
     assert [w["id"] for w in data["wards"]] == [WARD + "1", WARD + "2"]
     assert [w["has_shape"] for w in data["wards"]] == [True, False]
     assert data["wards"][0]["local_body"]["id"] == BODY
+    # Everything the website needs to link the ward, its body and its seat (issue #129).
+    assert "slug" in data["wards"][0] and "slug" in data["wards"][0]["local_body"]
+    assert all("slug" in seat for w in data["wards"] for seat in w["assembly_seats"])
     assert get(reader, "pins/682099")["wards"] == []
     for wrong in ("68201", "082011", "68201a"):
         get(reader, f"pins/{wrong}", 400)

@@ -26,6 +26,7 @@ from pap.api.common.constants import ELECTION_CODE_PREFIX
 from pap.api.common.facts import live, published_facts
 from pap.api.common.filters import PeopleFilters
 from pap.api.common.merged import kept_ids
+from pap.api.common.refs import BODY_OF_PLACE, mark_shared_slugs
 from pap.api.elections.constants import CENT
 from pap.api.people.holdings import no_party
 from pap.db.models import (
@@ -205,7 +206,7 @@ def contest_rows() -> QuerySet[Contest]:
         Contest.objects.filter(
             election__election_current__isnull=False, seat__place_current__isnull=False
         )
-    ).select_related("id", "election__election_current", "seat__place_current")
+    ).select_related("id", "election__election_current", f"seat__place_current__{BODY_OF_PLACE}")
 
 
 def _party_value(party_id: Any, short_name: Any) -> dict[str, Any]:
@@ -245,6 +246,7 @@ def contest_results(contests: Sequence[Contest], with_candidates: bool) -> list[
                 entity_id__in={kept.get(pid, pid) for pid in loaded}
             )
         }
+        mark_shared_slugs(persons.values())
         parties = {p.public_id: p for p in PartyCurrent.objects.all()}
 
     out: list[ContestRow] = []

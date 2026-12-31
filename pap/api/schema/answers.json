@@ -2381,13 +2381,19 @@
         "type": [
          "string"
         ]
+       },
+       "slug_is_shared": {
+        "type": [
+         "boolean"
+        ]
        }
       },
       "required": [
        "id",
        "name",
        "photo",
-       "slug"
+       "slug",
+       "slug_is_shared"
       ],
       "type": [
        "object"
@@ -3120,12 +3126,18 @@
             "type": [
              "string"
             ]
+           },
+           "slug_is_shared": {
+            "type": [
+             "boolean"
+            ]
            }
           },
           "required": [
            "id",
            "name",
-           "slug"
+           "slug",
+           "slug_is_shared"
           ],
           "type": [
            "object"
@@ -3537,6 +3549,11 @@
           "integer"
          ]
         },
+        "slug": {
+         "type": [
+          "string"
+         ]
+        },
         "type": {
          "type": [
           "string"
@@ -3547,6 +3564,7 @@
         "id",
         "name",
         "number",
+        "slug",
         "type"
        ],
        "type": [
@@ -4104,12 +4122,18 @@
            "type": [
             "string"
            ]
+          },
+          "slug_is_shared": {
+           "type": [
+            "boolean"
+           ]
           }
          },
          "required": [
           "id",
           "name",
-          "slug"
+          "slug",
+          "slug_is_shared"
          ],
          "type": [
           "object"
@@ -4521,6 +4545,11 @@
          "integer"
         ]
        },
+       "slug": {
+        "type": [
+         "string"
+        ]
+       },
        "type": {
         "type": [
          "string"
@@ -4531,6 +4560,7 @@
        "id",
        "name",
        "number",
+       "slug",
        "type"
       ],
       "type": [
@@ -5417,12 +5447,18 @@
               "type": [
                "string"
               ]
+             },
+             "slug_is_shared": {
+              "type": [
+               "boolean"
+              ]
              }
             },
             "required": [
              "id",
              "name",
-             "slug"
+             "slug",
+             "slug_is_shared"
             ],
             "type": [
              "object"
@@ -5843,6 +5879,11 @@
             "integer"
            ]
           },
+          "slug": {
+           "type": [
+            "string"
+           ]
+          },
           "type": {
            "type": [
             "string"
@@ -5853,6 +5894,7 @@
           "id",
           "name",
           "number",
+          "slug",
           "type"
          ],
          "type": [
@@ -7449,6 +7491,56 @@
        "type": [
         "object"
        ]
+      },
+      "topics": {
+       "items": {
+        "properties": {
+         "code": {
+          "type": [
+           "null",
+           "string"
+          ]
+         },
+         "count": {
+          "type": [
+           "integer"
+          ]
+         },
+         "label": {
+          "properties": {
+           "en": {
+            "type": [
+             "string"
+            ]
+           },
+           "ml": {
+            "type": [
+             "string"
+            ]
+           }
+          },
+          "required": [
+           "en",
+           "ml"
+          ],
+          "type": [
+           "null",
+           "object"
+          ]
+         }
+        },
+        "required": [
+         "code",
+         "count",
+         "label"
+        ],
+        "type": [
+         "object"
+        ]
+       },
+       "type": [
+        "array"
+       ]
       }
      },
      "required": [
@@ -7462,7 +7554,8 @@
       "scope",
       "source",
       "status_counts",
-      "title"
+      "title",
+      "topics"
      ],
      "type": [
       "object"
@@ -8571,11 +8664,17 @@
             "type": [
              "object"
             ]
+           },
+           "slug": {
+            "type": [
+             "string"
+            ]
            }
           },
           "required": [
            "id",
-           "name"
+           "name",
+           "slug"
           ],
           "type": [
            "object"
@@ -8621,11 +8720,17 @@
            "type": [
             "object"
            ]
+          },
+          "slug": {
+           "type": [
+            "string"
+           ]
           }
          },
          "required": [
           "id",
-          "name"
+          "name",
+          "slug"
          ],
          "type": [
           "object"
@@ -8810,11 +8915,17 @@
               "type": [
                "object"
               ]
+             },
+             "slug": {
+              "type": [
+               "string"
+              ]
              }
             },
             "required": [
              "id",
-             "name"
+             "name",
+             "slug"
             ],
             "type": [
              "object"
@@ -11132,6 +11243,54 @@
          "type": [
           "object"
          ]
+        },
+        "topics": {
+         "items": {
+          "properties": {
+           "code": {
+            "type": [
+             "string"
+            ]
+           },
+           "count": {
+            "type": [
+             "integer"
+            ]
+           },
+           "label": {
+            "properties": {
+             "en": {
+              "type": [
+               "string"
+              ]
+             },
+             "ml": {
+              "type": [
+               "string"
+              ]
+             }
+            },
+            "required": [
+             "en",
+             "ml"
+            ],
+            "type": [
+             "object"
+            ]
+           }
+          },
+          "required": [
+           "code",
+           "count",
+           "label"
+          ],
+          "type": [
+           "object"
+          ]
+         },
+         "type": [
+          "array"
+         ]
         }
        },
        "required": [
@@ -11145,7 +11304,8 @@
         "scope",
         "source",
         "status_counts",
-        "title"
+        "title",
+        "topics"
        ],
        "type": [
         "object"
@@ -11620,6 +11780,11 @@
             "null"
            ]
           },
+          "slug": {
+           "type": [
+            "string"
+           ]
+          },
           "type": {
            "type": [
             "string"
@@ -11630,6 +11795,7 @@
           "id",
           "name",
           "number",
+          "slug",
           "type"
          ],
          "type": [
@@ -12041,11 +12207,17 @@
           "null",
           "object"
          ]
+        },
+        "slug": {
+         "type": [
+          "string"
+         ]
         }
        },
        "required": [
         "id",
-        "name"
+        "name",
+        "slug"
        ],
        "type": [
         "null",
@@ -12168,13 +12340,19 @@
           "null",
           "string"
          ]
+        },
+        "slug_is_shared": {
+         "type": [
+          "boolean"
+         ]
         }
        },
        "required": [
         "id",
         "name",
         "photo",
-        "slug"
+        "slug",
+        "slug_is_shared"
        ],
        "type": [
         "object"
@@ -12185,6 +12363,48 @@
         "id": {
          "type": [
           "string"
+         ]
+        },
+        "local_body": {
+         "properties": {
+          "id": {
+           "type": [
+            "string"
+           ]
+          },
+          "name": {
+           "properties": {
+            "en": {
+             "type": [
+              "string"
+             ]
+            },
+            "ml": {
+             "type": [
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "en"
+           ],
+           "type": [
+            "object"
+           ]
+          },
+          "slug": {
+           "type": [
+            "string"
+           ]
+          }
+         },
+         "required": [
+          "id",
+          "name",
+          "slug"
+         ],
+         "type": [
+          "object"
          ]
         },
         "name": {
@@ -12214,6 +12434,11 @@
           "null"
          ]
         },
+        "slug": {
+         "type": [
+          "string"
+         ]
+        },
         "type": {
          "type": [
           "string"
@@ -12224,6 +12449,7 @@
         "id",
         "name",
         "number",
+        "slug",
         "type"
        ],
        "type": [
@@ -12976,6 +13202,7 @@
        "verified_fact_count"
       ],
       "type": [
+       "null",
        "object"
       ]
      },
@@ -13700,6 +13927,11 @@
             "integer"
            ]
           },
+          "slug": {
+           "type": [
+            "string"
+           ]
+          },
           "type": {
            "type": [
             "string"
@@ -13710,6 +13942,7 @@
           "id",
           "name",
           "number",
+          "slug",
           "type"
          ],
          "type": [
@@ -14495,6 +14728,54 @@
           "object"
          ]
         },
+        "topics": {
+         "items": {
+          "properties": {
+           "code": {
+            "type": [
+             "string"
+            ]
+           },
+           "count": {
+            "type": [
+             "integer"
+            ]
+           },
+           "label": {
+            "properties": {
+             "en": {
+              "type": [
+               "string"
+              ]
+             },
+             "ml": {
+              "type": [
+               "string"
+              ]
+             }
+            },
+            "required": [
+             "en",
+             "ml"
+            ],
+            "type": [
+             "object"
+            ]
+           }
+          },
+          "required": [
+           "code",
+           "count",
+           "label"
+          ],
+          "type": [
+           "object"
+          ]
+         },
+         "type": [
+          "array"
+         ]
+        },
         "via": {
          "type": [
           "string"
@@ -14516,6 +14797,7 @@
         "through_front",
         "through_party",
         "title",
+        "topics",
         "via"
        ],
        "type": [
@@ -14532,16 +14814,19 @@
         "properties": {
          "claim_id": {
           "type": [
+           "null",
            "string"
           ]
          },
          "source": {
           "type": [
+           "null",
            "string"
           ]
          },
          "source_url": {
           "type": [
+           "null",
            "string"
           ]
          },
@@ -14578,16 +14863,19 @@
         "properties": {
          "claim_id": {
           "type": [
+           "null",
            "string"
           ]
          },
          "source": {
           "type": [
+           "null",
            "string"
           ]
          },
          "source_url": {
           "type": [
+           "null",
            "string"
           ]
          },
@@ -14739,6 +15027,49 @@
             "string"
            ]
           },
+          "local_body": {
+           "properties": {
+            "id": {
+             "type": [
+              "string"
+             ]
+            },
+            "name": {
+             "properties": {
+              "en": {
+               "type": [
+                "string"
+               ]
+              },
+              "ml": {
+               "type": [
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "en",
+              "ml"
+             ],
+             "type": [
+              "object"
+             ]
+            },
+            "slug": {
+             "type": [
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "id",
+            "name",
+            "slug"
+           ],
+           "type": [
+            "object"
+           ]
+          },
           "name": {
            "properties": {
             "en": {
@@ -14766,6 +15097,11 @@
             "null"
            ]
           },
+          "slug": {
+           "type": [
+            "string"
+           ]
+          },
           "type": {
            "type": [
             "string"
@@ -14776,6 +15112,7 @@
           "id",
           "name",
           "number",
+          "slug",
           "type"
          ],
          "type": [
@@ -15022,6 +15359,11 @@
        "string"
       ]
      },
+     "slug_is_shared": {
+      "type": [
+       "boolean"
+      ]
+     },
      "sources": {
       "items": {
        "properties": {
@@ -15101,6 +15443,7 @@
      },
      "updated_at": {
       "type": [
+       "null",
        "string"
       ]
      }
@@ -15119,6 +15462,7 @@
      "offices",
      "photo",
      "slug",
+     "slug_is_shared",
      "sources",
      "updated_at"
     ],
@@ -15283,13 +15627,19 @@
            "type": [
             "string"
            ]
+          },
+          "slug_is_shared": {
+           "type": [
+            "boolean"
+           ]
           }
          },
          "required": [
           "id",
           "name",
           "photo",
-          "slug"
+          "slug",
+          "slug_is_shared"
          ],
          "type": [
           "object"
@@ -15392,11 +15742,17 @@
          "type": [
           "object"
          ]
+        },
+        "slug": {
+         "type": [
+          "string"
+         ]
         }
        },
        "required": [
         "id",
-        "name"
+        "name",
+        "slug"
        ],
        "type": [
         "null",
@@ -15754,12 +16110,18 @@
          "type": [
           "integer"
          ]
+        },
+        "slug": {
+         "type": [
+          "string"
+         ]
         }
        },
        "required": [
         "id",
         "name",
-        "number"
+        "number",
+        "slug"
        ],
        "type": [
         "object"
@@ -15880,11 +16242,17 @@
         "type": [
          "object"
         ]
+       },
+       "slug": {
+        "type": [
+         "string"
+        ]
        }
       },
       "required": [
        "id",
-       "name"
+       "name",
+       "slug"
       ],
       "type": [
        "null",
@@ -15918,11 +16286,17 @@
          "type": [
           "object"
          ]
+        },
+        "slug": {
+         "type": [
+          "string"
+         ]
         }
        },
        "required": [
         "id",
-        "name"
+        "name",
+        "slug"
        ],
        "type": [
         "object"
@@ -16069,12 +16443,18 @@
         "type": [
          "integer"
         ]
+       },
+       "slug": {
+        "type": [
+         "string"
+        ]
        }
       },
       "required": [
        "id",
        "name",
-       "number"
+       "number",
+       "slug"
       ],
       "type": [
        "null",
@@ -16261,6 +16641,48 @@
             "string"
            ]
           },
+          "local_body": {
+           "properties": {
+            "id": {
+             "type": [
+              "string"
+             ]
+            },
+            "name": {
+             "properties": {
+              "en": {
+               "type": [
+                "string"
+               ]
+              },
+              "ml": {
+               "type": [
+                "string"
+               ]
+              }
+             },
+             "required": [
+              "en"
+             ],
+             "type": [
+              "object"
+             ]
+            },
+            "slug": {
+             "type": [
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "id",
+            "name",
+            "slug"
+           ],
+           "type": [
+            "object"
+           ]
+          },
           "name": {
            "properties": {
             "en": {
@@ -16288,6 +16710,11 @@
             "null"
            ]
           },
+          "slug": {
+           "type": [
+            "string"
+           ]
+          },
           "type": {
            "type": [
             "string"
@@ -16298,6 +16725,7 @@
           "id",
           "name",
           "number",
+          "slug",
           "type"
          ],
          "type": [
@@ -16429,13 +16857,19 @@
            "type": [
             "string"
            ]
+          },
+          "slug_is_shared": {
+           "type": [
+            "boolean"
+           ]
           }
          },
          "required": [
           "id",
           "name",
           "photo",
-          "slug"
+          "slug",
+          "slug_is_shared"
          ],
          "type": [
           "object"
@@ -17667,12 +18101,18 @@
             "type": [
              "string"
             ]
+           },
+           "slug_is_shared": {
+            "type": [
+             "boolean"
+            ]
            }
           },
           "required": [
            "id",
            "name",
-           "slug"
+           "slug",
+           "slug_is_shared"
           ],
           "type": [
            "object"
@@ -18083,6 +18523,11 @@
           "integer"
          ]
         },
+        "slug": {
+         "type": [
+          "string"
+         ]
+        },
         "type": {
          "type": [
           "string"
@@ -18093,6 +18538,7 @@
         "id",
         "name",
         "number",
+        "slug",
         "type"
        ],
        "type": [
@@ -18368,6 +18814,49 @@
           "string"
          ]
         },
+        "local_body": {
+         "properties": {
+          "id": {
+           "type": [
+            "string"
+           ]
+          },
+          "name": {
+           "properties": {
+            "en": {
+             "type": [
+              "string"
+             ]
+            },
+            "ml": {
+             "type": [
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "en",
+            "ml"
+           ],
+           "type": [
+            "object"
+           ]
+          },
+          "slug": {
+           "type": [
+            "string"
+           ]
+          }
+         },
+         "required": [
+          "id",
+          "name",
+          "slug"
+         ],
+         "type": [
+          "object"
+         ]
+        },
         "name": {
          "properties": {
           "en": {
@@ -18395,6 +18884,11 @@
           "null"
          ]
         },
+        "slug": {
+         "type": [
+          "string"
+         ]
+        },
         "type": {
          "type": [
           "string"
@@ -18405,6 +18899,7 @@
         "id",
         "name",
         "number",
+        "slug",
         "type"
        ],
        "type": [
@@ -18536,13 +19031,19 @@
          "type": [
           "string"
          ]
+        },
+        "slug_is_shared": {
+         "type": [
+          "boolean"
+         ]
         }
        },
        "required": [
         "id",
         "name",
         "photo",
-        "slug"
+        "slug",
+        "slug_is_shared"
        ],
        "type": [
         "object"
@@ -18827,12 +19328,18 @@
          "type": [
           "string"
          ]
+        },
+        "slug_is_shared": {
+         "type": [
+          "boolean"
+         ]
         }
        },
        "required": [
         "id",
         "name",
-        "slug"
+        "slug",
+        "slug_is_shared"
        ],
        "type": [
         "object"
@@ -20430,6 +20937,11 @@
           "object"
          ]
         },
+        "slug": {
+         "type": [
+          "string"
+         ]
+        },
         "type": {
          "type": [
           "string"
@@ -20439,6 +20951,7 @@
        "required": [
         "id",
         "name",
+        "slug",
         "type"
        ],
        "type": [
@@ -21666,6 +22179,50 @@
         "string"
        ]
       },
+      "local_body": {
+       "properties": {
+        "id": {
+         "type": [
+          "string"
+         ]
+        },
+        "name": {
+         "properties": {
+          "en": {
+           "type": [
+            "string"
+           ]
+          },
+          "ml": {
+           "type": [
+            "string"
+           ]
+          }
+         },
+         "required": [
+          "en",
+          "ml"
+         ],
+         "type": [
+          "object"
+         ]
+        },
+        "slug": {
+         "type": [
+          "string"
+         ]
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "slug"
+       ],
+       "type": [
+        "null",
+        "object"
+       ]
+      },
       "name": {
        "properties": {
         "en": {
@@ -21740,6 +22297,49 @@
              "string"
             ]
            },
+           "local_body": {
+            "properties": {
+             "id": {
+              "type": [
+               "string"
+              ]
+             },
+             "name": {
+              "properties": {
+               "en": {
+                "type": [
+                 "string"
+                ]
+               },
+               "ml": {
+                "type": [
+                 "string"
+                ]
+               }
+              },
+              "required": [
+               "en",
+               "ml"
+              ],
+              "type": [
+               "object"
+              ]
+             },
+             "slug": {
+              "type": [
+               "string"
+              ]
+             }
+            },
+            "required": [
+             "id",
+             "name",
+             "slug"
+            ],
+            "type": [
+             "object"
+            ]
+           },
            "name": {
             "properties": {
              "en": {
@@ -21767,6 +22367,11 @@
              "null"
             ]
            },
+           "slug": {
+            "type": [
+             "string"
+            ]
+           },
            "type": {
             "type": [
              "string"
@@ -21777,6 +22382,7 @@
            "id",
            "name",
            "number",
+           "slug",
            "type"
           ],
           "type": [
@@ -21839,6 +22445,12 @@
         "string"
        ]
       },
+      "slug_is_shared": {
+       "type": [
+        "boolean",
+        "null"
+       ]
+      },
       "subtype": {
        "type": [
         "null",
@@ -21859,11 +22471,13 @@
      },
      "required": [
       "id",
+      "local_body",
       "name",
       "photo",
       "roles",
       "score",
       "slug",
+      "slug_is_shared",
       "subtype",
       "type",
       "url"
@@ -23005,6 +23619,48 @@
           "string"
          ]
         },
+        "local_body": {
+         "properties": {
+          "id": {
+           "type": [
+            "string"
+           ]
+          },
+          "name": {
+           "properties": {
+            "en": {
+             "type": [
+              "string"
+             ]
+            },
+            "ml": {
+             "type": [
+              "string"
+             ]
+            }
+           },
+           "required": [
+            "en"
+           ],
+           "type": [
+            "object"
+           ]
+          },
+          "slug": {
+           "type": [
+            "string"
+           ]
+          }
+         },
+         "required": [
+          "id",
+          "name",
+          "slug"
+         ],
+         "type": [
+          "object"
+         ]
+        },
         "name": {
          "properties": {
           "en": {
@@ -23027,6 +23683,11 @@
           "object"
          ]
         },
+        "slug": {
+         "type": [
+          "string"
+         ]
+        },
         "type": {
          "type": [
           "string"
@@ -23036,6 +23697,7 @@
        "required": [
         "id",
         "name",
+        "slug",
         "type"
        ],
        "type": [

@@ -28,6 +28,16 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 31 December 2026: links, shared slugs and topics without extra requests
+
+Backend issue #129. No database change. Nothing was removed or renamed.
+
+- **Added, `slug` on every place reference** in `/people`, `/people/{id}`, `/places/{id}`, `/places/{id}/representatives`, `/places/{id}/terms`, `/search` (roles), `/contests`, `/elections/{id}`, `/works/{id}`, `/promises/{id}`, `/manifestos`, `/map/shapes` (seats) and `/map/pins/{pin}`. A ward's slug is only `ward-1`, so a ward also has `local_body` with `id`, `name` and `slug`: both parts of its page address come with it. In `/map/pins/{pin}` this adds the slug of `local_body` and of each seat.
+- **Added, `slug_is_shared`** (true or false) beside every person's `slug`. `true` means another person has the same slug: link that person by ID. It follows the same rule as `409 shared_slug`, so there is no need to try each slug first.
+- **Added to `/search` results:** `slug_is_shared` (people, otherwise `null`) and `local_body` (wards, otherwise `null`).
+- **Added to `/promises`:** the filters `issuer` and `election`. They work together with `topic` and `status`, and `meta.total` and `meta.status_counts` follow them.
+- **Added to each row of `/manifestos`:** `topics`, the number of promises on each topic, as `/manifestos/{id}` already had.
+
 ### 31 December 2026: a web link can be cited by any record, whatever state used it first
 
 Backend issue #132. No database change.
@@ -1582,6 +1592,8 @@ Who represents a place: the "who represents you" strip. **Not paged.**
 | `level` | Default: `mp,mla,local_body_head,ward_member` (the strip). `all` gives every level, including ministers and deputies. Or a comma list of [levels](#7-code-lists). |
 | `year`, `tenure`, `election_type` | The shared [people filters](#people-filters-placeyeartenureelection_type). With `year` or `tenure`, past holders are listed too. |
 
+`for_place` has a `slug`, and for a ward its `local_body`. `person` has `slug_is_shared`, as in [`GET /api/v1/people`](#get-apiv1people).
+
 For a ward, the strip includes the ward member, the local body's head, the MLA and the MP whose seats overlap it.
 
 ```bash
@@ -2465,6 +2477,8 @@ The directory of people in office: one row per **holding** (a person in one offi
 | `place`, `year`, `tenure`, `election_type` | The shared [people filters](#people-filters-placeyeartenureelection_type). |
 | `limit`, `offset` | Paging. |
 
+Each row can be linked without another request. `place` and `local_body` have a `slug`; when `place` is a ward it also has its own `local_body` (`id`, `name`, `slug`). `person.slug_is_shared` is `true` when another person has the same slug: link that person by ID.
+
 Order: level (MP, MLA, head, ward member), then local body or place name, ward number, person name. Without `year` or `tenure`, only current holders are listed.
 
 ```bash
@@ -2509,7 +2523,8 @@ etag: "056658227fbacd0df2c6bc78e0d3b242"
           "ml": "ബെന്നി ബെഹനാൻ"
         },
         "photo": "https://pap-media.devwithpranav.in/125074c0adf23d3570a0a89dbadfeee52260da46a74d70a59297fdaaf4438600.webp",
-        "slug": "benny-behanan"
+        "slug": "benny-behanan",
+        "slug_is_shared": false
       },
       "place": {
         "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:11",
@@ -2518,6 +2533,7 @@ etag: "056658227fbacd0df2c6bc78e0d3b242"
           "ml": "ചാലക്കുടി"
         },
         "number": 11,
+        "slug": "chalakudy",
         "type": "lok_sabha_constituency"
       },
       "portfolio": {
@@ -2567,7 +2583,8 @@ etag: "056658227fbacd0df2c6bc78e0d3b242"
           "ml": "ഹൈബി ഈഡൻ"
         },
         "photo": "https://pap-media.devwithpranav.in/e7b240c0a023f0e5419525c48a75a02a5fa7ed8c58150cda418d95257505f674.webp",
-        "slug": "hibi-eden"
+        "slug": "hibi-eden",
+        "slug_is_shared": false
       },
       "place": {
         "id": "ocd-division/country:in/state:kl/delimitation:2008/pc:12",
@@ -2576,6 +2593,7 @@ etag: "056658227fbacd0df2c6bc78e0d3b242"
           "ml": "എറണാകുളം"
         },
         "number": 12,
+        "slug": "ernakulam",
         "type": "lok_sabha_constituency"
       },
       "portfolio": {
@@ -2631,6 +2649,7 @@ One person's page.
 | Key | Meaning |
 |---|---|
 | `name`, `gender` | Facts. |
+| `slug`, `slug_is_shared` | The ASCII name for the page address. `slug_is_shared` is `true` when another person has the same one: link this person by ID. |
 | `photo` | A link to the portrait, or `null`. |
 | `offices` | Every office held, current first. |
 | `elections` | Every contest they stood in, with the result. |
@@ -3867,6 +3886,8 @@ Contests with their totals. **Not paged.**
 | `place` | Only these seats (one seat ID or a comma list; each matches exactly). |
 | `year`, `tenure`, `election_type` | As for elections. |
 
+`seat` has a `slug`, and for a ward its `local_body`. Each candidate's `person` has `slug_is_shared`, as in [`GET /api/v1/people`](#get-apiv1people).
+
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/contests?place=ocd-division%2Fcountry%3Ain%2Fstate%3Akl%2Fdelimitation%3A2008%2Fac%3A77"
 ```
@@ -4649,6 +4670,8 @@ Manifestos, with each one's promise count and counts per computed status. Issuer
 | `place` | Only manifestos with promises for places inside this place. Finds nothing today: see [`GET /api/v1/promises`](#get-apiv1promises). |
 | `limit`, `offset` | Paging. |
 
+`topics` counts each manifesto's promises per topic (`code`, `label`, `count`), topics in alphabetical order and promises without a topic last (`code` is `null`).
+
 ```bash
 curl "https://pap-api.devwithpranav.in/api/v1/manifestos"
 ```
@@ -4916,9 +4939,13 @@ Promises with their computed status. **Paged.**
 |---|---|
 | `place` | Promises for places inside this place. |
 | `manifesto` | One manifesto's promises. |
+| `issuer` | A party or front ID: only the promises of its manifestos. |
+| `election` | An election ID: only the promises of its manifestos. |
 | `topic` | A topic code. |
 | `status` | One status code. Any other value answers `400`. |
 | `limit`, `offset` | Paging. |
+
+Filters can be combined, for example one party's housing promises: `?issuer=pap-party:in/inc&topic=housing`.
 
 `meta.status_counts` counts every status **before** the `status` filter, so status tabs can show their numbers.
 
@@ -5358,7 +5385,7 @@ One work: money, status, places, fund, the paper trail of money events, linked p
 | `proposed_by`, `carried_out_by` | Who proposed it and the implementing office. `proposed_by` is `null` when no document names one known person. |
 | `recommended_on` | A cited date: when the proposer recommended the work. `null` when not on record. |
 | `carried_out_by_in_source` | The office's name as the source prints it. |
-| `places` | Where the work is. `[]` when no place is on record. |
+| `places` | Where the work is, each with its `slug`; a ward also has its `local_body`. `[]` when no place is on record. |
 | `place_not_stated` | A fact with the value `true` when a checked document names no place, so `places` is empty for a reason. Otherwise `null`, also when a place is found later. |
 | `is_multi_seat` | `true`: spans several seats, left out of seat totals. `null`: not on record, so the work counts in its own seat like `false`. |
 
@@ -5954,7 +5981,7 @@ Finds places, people, promises, works, parties, elections and sources by name. A
 
 `meta.total` is the number of matches, whatever the `limit`. `meta.counts` gives the matches of each type searched, such as `{"place": 3, "person": 0, "promise": 14, ...}`. When they do not all fit, each type with matches gets an equal part of the page first, and room a type does not need goes to the others. To read more of one type, ask again with `type`.
 
-Each result has `type`, `subtype` (for example the place type), `id`, `name`, `slug`, `photo` (people), `roles` (people's current roles) and `score`. `score` only says how close the name is to `q`: it is not a ranking of the record. Equal scores put names that hold `q` as a whole word first, then people by the office they hold now (Chief Minister to ward member), then the English name; never by party. A promise's text matches from the start of a word. Malayalam chillu letters match in either spelling.
+Each result has `type`, `subtype` (for example the place type), `id`, `name`, `slug`, `slug_is_shared` (people: `true` when another person has the same slug, so link by ID), `local_body` (wards: `id`, `name` and `slug` of the local body), `photo` (people), `roles` (people's current roles) and `score`. `score` only says how close the name is to `q`: it is not a ranking of the record. Equal scores put names that hold `q` as a whole word first, then people by the office they hold now (Chief Minister to ward member), then the English name; never by party. A promise's text matches from the start of a word. Malayalam chillu letters match in either spelling.
 
 > **Note:** search result pages must not be indexed by search engines (`noindex`).
 
@@ -5980,10 +6007,12 @@ etag: "bd9a5fedfbc37e832c53f13387f964a7"
         "en": "Keralam",
         "ml": "കേരളം"
       },
+      "local_body": null,
       "photo": null,
       "roles": null,
       "score": 0.4,
       "slug": "keralam",
+      "slug_is_shared": null,
       "subtype": "state",
       "type": "place",
       "url": null
@@ -5994,10 +6023,12 @@ etag: "bd9a5fedfbc37e832c53f13387f964a7"
         "en": "Kalamassery",
         "ml": "കളമശ്ശേരി"
       },
+      "local_body": null,
       "photo": null,
       "roles": null,
       "score": 0.3846154,
       "slug": "kalamassery",
+      "slug_is_shared": null,
       "subtype": "assembly_constituency",
       "type": "place",
       "url": null
@@ -12342,13 +12373,15 @@ Every ward recorded for a PIN code. Several wards can share one PIN: show them a
           "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:77",
           "name": {
             "en": "Seat AC 77"
-          }
+          },
+          "slug": "seat-ac-77"
         },
         {
           "id": "ocd-division/country:in/state:kl/delimitation:2008/ac:78",
           "name": {
             "en": "Seat AC 78"
-          }
+          },
+          "slug": "seat-ac-78"
         }
       ],
       "delimitation_year": 2025,
@@ -12358,7 +12391,8 @@ Every ward recorded for a PIN code. Several wards can share one PIN: show them a
         "id": "ocd-division/country:in/state:kl/gp:G1",
         "name": {
           "en": "Test Grama Panchayat"
-        }
+        },
+        "slug": "test-grama-panchayat"
       },
       "local_body_type": "gp",
       "name": null,

@@ -31,6 +31,13 @@ from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce, Greatest, Replace
 
 from pap.api.common.constants import LEVEL_ORDER, SEARCH_KINDS
+from pap.api.common.refs import (
+    BODY_OF_PLACE,
+    local_body_ref,
+    mark_shared_slugs,
+    named_place,
+    slug_is_shared,
+)
 from pap.api.people.holdings import Holding, current_holding_rows
 from pap.api.people.serializers import party_value, photo_url, place_number
 from pap.api.records.helpers import LABELLED
@@ -62,6 +69,8 @@ def matches_of_kind(
     if kind == "source":
         # A source that is not publishable (restricted, link only) is never listed.
         rows = rows.filter(entity_id__in=SourceRecord.objects.filter(publishable=True).values("id"))
+    if kind == "place":
+        rows = rows.select_related(BODY_OF_PLACE)
     label = Coalesce("short_name", "name") if kind == "party" else F(name_column)
     rows = rows.annotate(label=label)
     scores = []
@@ -104,6 +113,7 @@ def matches_of_kind(
     roles: dict[Any, list[dict[str, Any]]] = {}
     if kind == "person":
         rows_found, roles, total = _people(found, limit)
+        mark_shared_slugs(rows_found)
     else:
         rows_found = list(found[:limit])
         total = len(rows_found) if len(rows_found) < limit else found.count()
@@ -114,6 +124,8 @@ def matches_of_kind(
             "subtype": getattr(row, subtype) if subtype else None,
             "name": row.label,
             "slug": _slug(kind, row),
+            "slug_is_shared": slug_is_shared(row) if kind == "person" else None,
+            "local_body": local_body_ref(row) if kind == "place" else None,
             "url": row.original_url if kind == "source" else None,  # the real link
             "photo": photo_url(row) if kind == "person" else None,
             "roles": roles.get(row.entity_id, []) if kind == "person" else None,
@@ -158,12 +170,9 @@ def _role_of(holding: Holding) -> dict[str, Any]:
     return {
         "role": holding.role_code,
         "level": holding.level_code,
-        "place": {
-            "id": holding.place.public_id,
-            "type": holding.place.place_type_code,
-            "name": holding.place.name,
-            "number": place_number(holding.place),
-        },
+        "place": named_place(
+            holding.place, type=holding.place.place_type_code, number=place_number(holding.place)
+        ),
         "party": party_value(holding),
         "portfolio": holding.portfolio,
         "start_on": holding.start_on,

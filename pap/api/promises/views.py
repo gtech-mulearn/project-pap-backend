@@ -1,7 +1,9 @@
 """Promise endpoints (Django REST framework generic views and mixins).
 
-GET /promises         promises (?place= ?manifesto= ?person= ?topic= ?status=), with counts
-                      per status; ?person= keeps the promises of the manifestos that person
+GET /promises         promises (?place= ?manifesto= ?person= ?topic= ?status=
+                      ?issuer= ?election=), with counts per status; ?issuer= and
+                      ?election= keep those of the manifestos of one party or front, or of
+                      one election; ?person= keeps the promises of the manifestos that person
                       stood on (their own, their party's or their front's)
 GET /promises/{id}    one promise with the works linked to it
 """
@@ -25,7 +27,9 @@ from pap.util.response import bad_request, not_found
 
 
 class PromiseListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
-    query_names = frozenset({"place", "manifesto", "person", "topic", "status"})
+    query_names = frozenset(
+        {"place", "manifesto", "issuer", "election", "person", "topic", "status"}
+    )
     serializer_class = s.PromiseSerializer
     status_counts: dict[str, int]
 
@@ -40,6 +44,13 @@ class PromiseListView(NoHistoryMixin, ApiViewMixin, generics.ListAPIView):
             rows = promises_in(descendant_ids(get_place(params["place"])))
         if params.get("manifesto"):
             rows = rows.filter(manifesto__public_id=params["manifesto"])
+        if params.get("issuer") or params.get("election"):
+            from pap.api.manifestos.helpers import filter_manifestos, manifesto_queryset
+
+            manifestos = filter_manifestos(
+                manifesto_queryset(), params.get("issuer"), params.get("election")
+            )
+            rows = rows.filter(manifesto_id__in=manifestos.values("id_id"))
         if params.get("person"):
             from pap.api.people.manifestos import manifesto_ids_for
 

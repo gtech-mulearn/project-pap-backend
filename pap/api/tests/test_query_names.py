@@ -31,7 +31,7 @@ LISTS = {
     "contests": ("election", "place", "year", "tenure", "election_type"),
     "affidavits": ("person",),
     "manifestos": ("issuer", "election", "person", "place"),
-    "promises": ("place", "manifesto", "person", "topic", "status"),
+    "promises": ("place", "manifesto", "issuer", "election", "person", "topic", "status"),
     "works": (
         "place",
         "local_body",

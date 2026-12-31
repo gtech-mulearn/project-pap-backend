@@ -12,6 +12,7 @@ from rest_framework import serializers
 from pap.api.common.constants import LEVEL_BY_ROLE, STRIP_LEVELS
 from pap.api.common.fields import FactField, FactTextField
 from pap.api.common.record import check_summary, last_changed_at
+from pap.api.common.refs import named_place, place_ref, slug_is_shared
 from pap.api.funds.helpers import place_debt
 from pap.api.observations.helpers import WARD_SABHA_VISIT, observations_in_wards
 from pap.api.observations.serializers import ObservationSerializer
@@ -70,12 +71,6 @@ class PlaceCards:
     def __init__(self, places: Sequence[PlaceCurrent]) -> None:
         self.heads = heads_of(places)
         self.counts = helpers.card_counts(places)
-
-
-def place_ref(place: PlaceCurrent | None, **extra: Any) -> dict[str, Any] | None:
-    if place is None:
-        return None
-    return {"id": place.public_id, "name": place.name, **extra}
 
 
 def _current(entity: Any) -> PlaceCurrent | None:
@@ -147,8 +142,7 @@ class PlaceDetailSerializer(PlaceCardSerializer):
     check = serializers.SerializerMethodField()
 
     def get_local_body(self, obj: PlaceCurrent) -> dict[str, Any] | None:
-        body = _current(obj.local_body)
-        return place_ref(body, slug=body.slug) if body else None
+        return place_ref(_current(obj.local_body))
 
     def get_district(self, obj: PlaceCurrent) -> dict[str, Any] | None:
         """The one district of the place; None when a seat spans several (see districts)."""
@@ -177,10 +171,7 @@ class PlaceDetailSerializer(PlaceCardSerializer):
         return place_ref(seat, number=seat.eci_number) if seat else None
 
     def get_assembly_seats(self, obj: PlaceCurrent) -> list[dict[str, Any]]:
-        return [
-            {"id": s.public_id, "name": s.name, "number": s.eci_number}
-            for s in helpers.assembly_seats_of(obj)
-        ]
+        return [named_place(s, number=s.eci_number) for s in helpers.assembly_seats_of(obj)]
 
     def get_summary(self, obj: PlaceCurrent) -> dict[str, Any]:
         counts = helpers.scope_counts(obj)
@@ -268,7 +259,12 @@ class TermSerializer(serializers.Serializer):  # type: ignore[type-arg]
     start_on = serializers.SerializerMethodField()
 
     def get_person(self, obj: Any) -> dict[str, Any]:
-        return {"id": obj.person.public_id, "name": obj.person.name, "slug": obj.person.slug}
+        return {
+            "id": obj.person.public_id,
+            "name": obj.person.name,
+            "slug": obj.person.slug,
+            "slug_is_shared": slug_is_shared(obj.person),
+        }
 
     def get_party(self, obj: Any) -> Any:
         return self.context["facts"](party_value(obj), obj.fact_refs.get("party"))

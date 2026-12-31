@@ -16,7 +16,8 @@ from uuid import UUID
 from django.db.models import Q, QuerySet
 
 from pap.api.common.facts import EntityFacts, live, published_facts
-from pap.api.common.topics import topic_labels as labels_of
+from pap.api.common.refs import BODY_OF_PLACE
+from pap.api.common.topics import topic_labels
 from pap.api.promises.helpers import PromiseRow, issuer_labels, promise_queryset, promise_rows
 from pap.db.models import ElectionCurrent, Entity, Manifesto, PlaceCurrent, PromisePlace
 from pap.util.response import not_found
@@ -33,16 +34,21 @@ class ManifestoRow:
     election: ElectionCurrent | None
     scope: PlaceCurrent | None
     promises: list[PromiseRow] = field(default_factory=list)
+    topic_labels: dict[str, Any] = field(default_factory=dict)  # of every row read together
 
     def status_counts(self) -> dict[str, int]:
         return dict(Counter(p.status or "" for p in self.promises))
 
-    def topic_counts(self, labels: dict[str, Any]) -> list[dict[str, Any]]:
+    def topic_counts(self) -> list[dict[str, Any]]:
         """Promises per topic, topics alphabetical, promises without a topic last."""
         counts = Counter(p.topic_code for p in self.promises)
         ordered = sorted(counts, key=lambda code: (code is None, code or ""))
         return [
-            {"code": code, "label": labels.get(code) if code else None, "count": counts[code]}
+            {
+                "code": code,
+                "label": self.topic_labels.get(code) if code else None,
+                "count": counts[code],
+            }
             for code in ordered
         ]
 
@@ -94,7 +100,7 @@ def manifesto_rows(manifestos: Sequence[Manifesto]) -> list[ManifestoRow]:
     }
     scopes = {
         p.entity_id: p
-        for p in PlaceCurrent.objects.filter(
+        for p in PlaceCurrent.objects.select_related(BODY_OF_PLACE).filter(
             entity_id__in={m.scope_place_id for m in shown if m.scope_place_id}
         )
     }
@@ -104,6 +110,8 @@ def manifesto_rows(manifestos: Sequence[Manifesto]) -> list[ManifestoRow]:
     for row in promise_rows(promises):
         if row.entity_id in manifesto_of:
             by_manifesto[manifesto_of[row.entity_id]].append(row)
+
+    labels = topic_labels(p.topic_code for p in promises)
 
     out = []
     for m in shown:
@@ -121,6 +129,7 @@ def manifesto_rows(manifestos: Sequence[Manifesto]) -> list[ManifestoRow]:
                 election=elections.get(m.election_id),
                 scope=scopes.get(m.scope_place_id) if m.scope_place_id else None,
                 promises=by_manifesto[m.id_id],
+                topic_labels=labels,
             )
         )
     out.sort(key=_order)
@@ -139,7 +148,3 @@ def get_manifesto(public_id: str) -> ManifestoRow:
     if not rows:
         raise not_found("manifesto")
     return rows[0]
-
-
-def topic_labels(rows: Iterable[ManifestoRow]) -> dict[str, Any]:
-    return labels_of(p.topic_code for r in rows for p in r.promises)
