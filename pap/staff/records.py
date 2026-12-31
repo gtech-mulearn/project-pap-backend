@@ -303,8 +303,29 @@ class ExportView(_StaffView):
         return response
 
 
+class ImportTemplateView(_StaffView):
+    """GET: a blank import file of a kind, with its rules and an example; ?as=csv or xlsx."""
+
+    def get(self, request: Request, kind: str) -> HttpResponse:
+        from pap.staff import templates
+
+        found = r.kind_of(kind)
+        if found is None:
+            raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
+        wanted = str(request.query_params.get("as", "xlsx")).lower()
+        if wanted not in templates.TYPES:
+            raise ApiError(400, "bad_request", "`as` is xlsx or csv.")
+        response = HttpResponse(
+            templates.build(found, wanted), content_type=templates.TYPES[wanted]
+        )
+        name = f"pap-{found.code}-template.{wanted}"
+        response["Content-Disposition"] = f'attachment; filename="{name}"'
+        return response
+
+
 class ImportView(_StaffView):
-    """POST: add or change a section's records from a CSV file (N43, A29); ?check=1 previews.
+    """POST: add or change a section's records from a CSV or .xlsx file in the columns of the
+    export or of the import template (N43, A29); ?check=1 previews.
     Rows that would need an extractor's upload go through the editor's rules like any edit."""
 
     parser_classes = (MultiPartParser, FormParser)
@@ -317,7 +338,7 @@ class ImportView(_StaffView):
             raise ApiError(404, "not_found", f"No editable kind {kind!r}.")
         upload = request.FILES.get("file")
         if upload is None:
-            raise ApiError(400, "bad_request", "Send the CSV file in the `file` form field.")
+            raise ApiError(400, "bad_request", "Send the file in the `file` form field.")
         data = upload.read()
         return Response(
             self.run(request, lambda e: import_csv(e, found, data, request.data), write=True)

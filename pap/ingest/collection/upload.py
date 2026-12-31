@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from django.db import DEFAULT_DB_ALIAS, connections, transaction
 
@@ -37,6 +38,26 @@ class OutOfScope(Exception):
     def __init__(self, state: str) -> None:
         super().__init__(state)
         self.state = state
+
+
+@dataclass
+class Hooks:
+    """What a caller may do during an upload (the live sheet import, pap/staff/live/).
+
+    All but `progress` run inside the upload's transaction; raising from one undoes it all."""
+
+    # Told (stage, rows done, rows in all, tab) as the upload goes on.
+    progress: Callable[[str, int, int, str | None], None] | None = None
+    # Before anything is read or written.
+    start: Callable[[Any], None] | None = None
+    # After the rows are written, before the second pass: what did the file change?
+    inspect: Callable[[CollectionImporter, Upload], None] | None = None
+    # Every check passed and the load is about to be kept.
+    keep: Callable[[Any, Upload], None] | None = None
+
+    def tell(self, stage: str, done: int = 0, total: int = 0, tab: str | None = None) -> None:
+        if self.progress is not None:
+            self.progress(stage, done, total, tab)
 
 
 class _Rollback(Exception):
@@ -58,6 +79,7 @@ class Upload:
     new_duplicates: list[str] = field(default_factory=list)
     chain_problems: list[str] = field(default_factory=list)
     second_pass_added: dict[str, int] = field(default_factory=dict)
+    batch_id: UUID | None = None
 
     @property
     def written(self) -> bool:
@@ -98,12 +120,15 @@ def upload(
     media_dir: Path | None = None,
     using: str = DEFAULT_DB_ALIAS,
     allow_state: Callable[[str], bool] | None = None,
+    hooks: Hooks | None = None,
 ) -> Upload:
     """Check and load one file through the database connection `using`.
 
     `allow_state` (the website upload) says whether the uploading person may load the file's
     state; when it says no, OutOfScope is raised before anything is written."""
     photo_files = photo_files or {}
+    hooks = hooks or Hooks()
+    hooks.tell("reading")
     found = read_collection(path)
     result = Upload(found)
     if found.rejected:
@@ -116,6 +141,9 @@ def upload(
     connection = connections[using]
     try:
         with transaction.atomic(using=using), connection.cursor() as cursor:
+            if hooks.start is not None:
+                hooks.start(cursor)
+            hooks.tell("preparing")
             ledger = Ledger(cursor, connection.connection)
             open_rows(ledger)  # names from link-only sources can be matched while loading
             # ---------------------------------------------- before: the database
@@ -137,11 +165,21 @@ def upload(
             for line in curated.apply(using, state, only_districts=True).problems:
                 found.add("warn", None, None, f"district not added: {line}")
             pristine = copy.deepcopy(found)
-            loaded = CollectionImporter(
-                ledger, found, photo_files=photo_files, media_dir=media_dir
-            ).run()
+            if hooks.inspect is not None:
+                ledger.journal = []
+            importer = CollectionImporter(
+                ledger,
+                found,
+                photo_files=photo_files,
+                media_dir=media_dir,
+                using=using,
+                progress=lambda done, total, tab: hooks.tell("comparing", done, total, tab),
+            )
+            loaded = importer.run()
+            result.batch_id = loaded.batch_id
 
             # ---------------------------------------------- after
+            hooks.tell("summarising")
             after = checks.snapshot(cursor, state)
             result.loaded = loaded.loaded
             result.skipped = loaded.skipped
@@ -149,7 +187,12 @@ def upload(
             result.existing_duplicates = sorted(before.duplicates)
             result.new_duplicates = sorted(after.duplicates - before.duplicates)
             result.chain_problems = checks.verify_touched(cursor, loaded.touched)
-            result.second_pass_added = _second_pass(pristine, photo_files, media_dir, state, using)
+            if hooks.inspect is not None:
+                hooks.inspect(importer, result)
+            result.second_pass_added = _second_pass(
+                pristine, photo_files, media_dir, state, using, hooks
+            )
+            hooks.tell("finishing")
             result.failed = bool(
                 result.new_duplicates or result.chain_problems or result.second_pass_added
             )
@@ -157,6 +200,8 @@ def upload(
             if result.failed or check:
                 raise _Rollback
             close_rows(ledger)
+            if hooks.keep is not None:
+                hooks.keep(cursor, result)
     except _Rollback:
         pass
     return result
@@ -168,6 +213,7 @@ def _second_pass(
     media_dir: Path | None,
     state: str,
     using: str,
+    hooks: Hooks,
 ) -> dict[str, int]:
     """Write the same file again in a savepoint and roll it back: it must add nothing.
 
@@ -181,7 +227,13 @@ def _second_pass(
             ledger.full_rows = True  # as the first pass left them (upload)
             before = checks.counts(cursor, state)
             CollectionImporter(
-                ledger, pristine, photo_files=photo_files, media_dir=media_dir, audit=False
+                ledger,
+                pristine,
+                photo_files=photo_files,
+                media_dir=media_dir,
+                audit=False,
+                using=using,
+                progress=lambda done, total, tab: hooks.tell("repeating", done, total, tab),
             ).run()
             added = checks.grown(before, checks.counts(cursor, state))
             raise _Rollback

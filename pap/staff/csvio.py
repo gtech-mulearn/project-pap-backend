@@ -8,7 +8,9 @@ Import: the same columns back. Each row with an ID changes that record (only the
 differ); a row without one adds a record. A link is taken from its ID column, or from a
 name that matches exactly one live record; a name that matches none or several is a problem,
 never a guess. An empty cell changes nothing. Every value shows "?" until a checker verifies
-it. The whole file is checked first: with ?check=1, or when any row has a problem, nothing is
+it. A row whose ID starts with "#" is a note of the import template and is not read
+(pap/staff/templates.py). The file may also be .xlsx: its first tab, or the one named Data.
+The whole file is checked first: with ?check=1, or when any row has a problem, nothing is
 saved and the answer lists what would be added, changed and refused, by row and column.
 Importing the same file twice adds nothing.
 """
@@ -19,8 +21,11 @@ import csv
 import io
 import json
 import re
-from datetime import date
+import zipfile
+from datetime import date, datetime
 from typing import Any
+
+import openpyxl  # type: ignore[import-untyped]
 
 from pap.staff import labels as lb
 from pap.staff import registry as r
@@ -29,6 +34,8 @@ from pap.staff.lists import Lists
 
 MAX_IMPORT_BYTES = 2 * 1024 * 1024
 MAX_IMPORT_ROWS = 2000
+SPARE_ROWS = 50  # the template's own rows
+MAX_UNPACKED_BYTES = 50 * 1024 * 1024
 BOM = "\ufeff"
 ID, LABEL, STATE, WITHDRAWN, NOT_VERIFIED = (
     "ID",
@@ -37,6 +44,8 @@ ID, LABEL, STATE, WITHDRAWN, NOT_VERIFIED = (
     "Withdrawn",
     "Values not verified",
 )
+NOTE = "#"  # starts the ID cell of a template's own rows (rules, example)
+DATA_TAB = "Data"
 _DMY = re.compile(r"(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})")
 _WHOLE = re.compile(r"\d[\d,]*")
 
@@ -209,8 +218,19 @@ class Importer:
         changed: list[dict[str, Any]] = []
         unchanged: list[dict[str, Any]] = []
         problems: list[dict[str, Any]] = []
+        notes = 0
+        duplicates: list[dict[str, Any]] = []
+        first_row: dict[str, int] = {}
         cursor = self.editor.ledger.cursor
         for number, row in enumerate(rows, start=2):  # row 1 is the header
+            row_id = (row.get(ID) or "").strip()
+            if row_id.startswith(NOTE):
+                notes += 1
+                continue
+            key = row_id or json.dumps(sorted((k, v) for k, v in row.items() if v.strip()))
+            if key in first_row:
+                duplicates.append({"row": number, "same_as_row": first_row[key]})
+            first_row.setdefault(key, number)
             cursor.execute("SAVEPOINT pap_csv_row")
             try:
                 result = self._row(row, reason, source)
@@ -242,15 +262,39 @@ class Importer:
             {"added": added, "changed": changed, "unchanged": unchanged}[result["outcome"]].append(
                 {"row": number, **{k: v for k, v in result.items() if k != "outcome"}}
             )
+        if notes == len(rows):
+            raise bad("the file has no rows")
+        self._readable(added, changed)
         return {
             "kind": self.kind.code,
-            "rows": len(rows),
+            "rows": len(rows) - notes,
             "added": added,
             "changed": changed,
             "unchanged": unchanged,
             "problems": problems,
+            "duplicates": duplicates,
             "unknown_columns": unknown,
         }
+
+    def _readable(self, *groups: list[dict[str, Any]]) -> None:
+        """Name the record, the fields and the values of each change, for the preview."""
+        labels = self.lists.labels
+        items = [item for group in groups for item in group]
+        changes = [change for item in items for change in item["changes"]]
+        refs = {
+            value
+            for change in changes
+            if (f := self.kind.field(change["field"])) and f.type == r.REF
+            for value in (change["before"], change["after"])
+        }
+        labels.prepare({item["id"] for item in items} | {x for x in refs if x})
+        for item in items:
+            item["label"] = labels.label(item["id"])
+        for change in changes:
+            f = self.kind.field(change["field"])
+            change["label"] = lb.heading(f) if f else change["field"]
+            for side in ("before", "after"):
+                change[f"{side}_label"] = lb.readable(f, change[side], labels.label)
 
     def _row(self, row: dict[str, str], reason: str, source: Any) -> dict[str, Any]:
         values = self.values_of(row)
@@ -275,9 +319,22 @@ class Importer:
             if source:
                 body["source"] = source
             result = self.editor.patch(record, body)
-            fields = [c["field"] for c in result.get("changed", [])]
-            outcome = "changed" if fields else "unchanged"
-            return {"outcome": outcome, "id": record.public_id, "fields": fields}
+            changes = [
+                {
+                    "field": c["field"],
+                    "before": c["before"]["value"] if c["before"] else None,
+                    "after": c["after"]["value"],
+                }
+                for c in result.get("changed", [])
+            ]
+            if not changes:
+                return {"outcome": "unchanged", "id": record.public_id}
+            return {
+                "outcome": "changed",
+                "id": record.public_id,
+                "fields": [c["field"] for c in changes],
+                "changes": changes,
+            }
         if not values:
             raise _Problem(ID, "the row is empty")
         try:
@@ -289,12 +346,69 @@ class Importer:
             if error.code == "exists" and existing:
                 return {"outcome": "unchanged", "id": existing}  # imported before
             raise
-        return {"outcome": "added", "id": result.get("id")}
+        return {
+            "outcome": "added",
+            "id": result.get("id"),
+            "changes": [
+                {"field": key, "before": None, "after": v["value"]}
+                for key, v in (result.get("values") or {}).items()
+            ],
+        }
+
+
+def _cell_text(value: Any) -> str:
+    """An Excel cell as the text a CSV file would hold."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _read_xlsx(data: bytes) -> list[dict[str, str]]:
+    package = io.BytesIO(data)
+    try:
+        with zipfile.ZipFile(package) as parts:
+            if any(n.lower().endswith("vbaproject.bin") for n in parts.namelist()):
+                raise bad("workbooks with macros are not accepted")
+            if sum(p.file_size for p in parts.infolist()) > MAX_UNPACKED_BYTES:
+                raise EditError(413, "too_large", "The workbook is too large; split it.")
+        workbook = openpyxl.load_workbook(package, read_only=True, data_only=True)
+    except EditError:
+        raise
+    except Exception as exc:
+        raise bad("the file is not an .xlsx workbook that can be opened") from exc
+    try:
+        names = workbook.sheetnames
+        tab = workbook[DATA_TAB if DATA_TAB in names else names[0]]
+        lines = tab.iter_rows(values_only=True)
+        header = [_cell_text(v).strip() for v in next(lines, ())]
+        if not any(header):
+            raise bad("the file has no header row")
+        rows: list[dict[str, str]] = []
+        for line in lines:
+            # An empty line keeps its place, so a problem names the row Excel shows.
+            rows.append({h: _cell_text(v) for h, v in zip(header, line, strict=False) if h})
+            if len(rows) > MAX_IMPORT_ROWS + SPARE_ROWS:
+                break
+        while rows and not any(rows[-1].values()):
+            rows.pop()  # formatted but empty rows at the end
+        return [r_ if any(r_.values()) else {ID: NOTE} for r_ in rows]
+    finally:
+        workbook.close()
 
 
 def _read(data: bytes) -> list[dict[str, str]]:
     if len(data) > MAX_IMPORT_BYTES:
-        raise EditError(413, "too_large", "A CSV file is at most 2 MB; split it.")
+        raise EditError(413, "too_large", "An import file is at most 2 MB; split it.")
+    if data[:2] == b"PK":
+        return _checked(_read_xlsx(data))
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -302,8 +416,16 @@ def _read(data: bytes) -> list[dict[str, str]]:
     reader = csv.DictReader(io.StringIO(text))
     if not reader.fieldnames:
         raise bad("the file has no header row")
-    rows = [{(k or "").strip(): (v or "") for k, v in row.items()} for row in reader]
-    if len(rows) > MAX_IMPORT_ROWS:
+    return _checked([{(k or "").strip(): _joined(v) for k, v in row.items()} for row in reader])
+
+
+def _joined(value: Any) -> str:
+    """A cell; the cells past the last heading come as a list."""
+    return "".join(value) if isinstance(value, list) else (value or "")
+
+
+def _checked(rows: list[dict[str, str]]) -> list[dict[str, str]]:
+    if sum(1 for row in rows if not row.get(ID, "").startswith(NOTE)) > MAX_IMPORT_ROWS:
         raise bad(f"at most {MAX_IMPORT_ROWS} rows at a time")
     if not rows:
         raise bad("the file has no rows")

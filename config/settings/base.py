@@ -162,6 +162,15 @@ STAFF_ALLOWED_ORIGINS = [
 # source documents, never listed or served. Empty means that upload answers 503.
 MEDIA_DIR = env("PAP_MEDIA_DIR", "")
 ARCHIVE_DIR = env("PAP_ARCHIVE_DIR", "")
+# Spreadsheets an admin may load from the console (pap/staff/live/): `code|Name|https://address`
+# entries separated by `;`. A Google Sheet must be shared as "Anyone with the link: Viewer".
+# Empty = none connected. Only this setting names an address; a request never does.
+LIVE_SHEETS = env("PAP_LIVE_SHEETS", "")
+# Previews are kept here as files, never in the database (default: in the private archive).
+LIVE_IMPORT_DIR = env(
+    "PAP_LIVE_IMPORT_DIR", str(Path(ARCHIVE_DIR) / "live-imports") if ARCHIVE_DIR else ""
+)
+LIVE_IMPORT_THREADS = True  # off in tests: the job then runs inside the request
 # The licence of the open data releases (pap/api/releases/). Empty = not decided, and
 # `manage.py build_release` refuses to publish.
 RELEASE_LICENCE = env("PAP_RELEASE_LICENCE", "")

@@ -61,6 +61,16 @@ docker compose exec web python manage.py check_mplads_export "Works Recommended.
 
 Each file must say `complete`: its rows are numbered without a gap and its amounts add up to its own "Grand Total". Do not use a file that says `NOT COMPLETE`.
 
+## Connect a live spreadsheet
+
+Admins can load a spreadsheet from the staff console (Live data import) without uploading a file. The spreadsheet must follow the data collection template.
+
+1. Apply alter `0028`.
+2. Share the Google Sheet as "Anyone with the link: Viewer". The server reads it without an account.
+3. Set `PAP_LIVE_SHEETS` in the server's environment file, one `code|Name|address` for each spreadsheet, separated by `;`, and restart. For example: `PAP_LIVE_SHEETS='collection|Collection sheet|https://docs.google.com/spreadsheets/d/<id>/edit'`.
+
+`PAP_ARCHIVE_DIR` must be set: previews are kept there for a week, never in the database. Nothing is saved until an admin has confirmed twice; every confirmed import is a row of `import_run`. See section 38 of [API_REFERENCE.md](API_REFERENCE.md).
+
 ## Run tests
 
 Create `pap_test` from `template0` and load `database/dev.sql`, then `database/seeds/bootstrap.sql`, through the PostgreSQL GUI. Run the checks from the dev container.

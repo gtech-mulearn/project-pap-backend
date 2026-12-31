@@ -83,6 +83,36 @@ def code_label(field: r.Field, code: Any) -> str | None:
     return humanise(str(code))
 
 
+def rupees(paise: int) -> str:
+    """12000000050 -> "₹12,00,00,000.50" (lakh and crore grouping)."""
+    whole, rest = divmod(paise, 100)
+    digits = str(whole)
+    head, tail = digits[:-3], digits[-3:]
+    groups = [head[max(0, i - 2) : i] for i in range(len(head), 0, -2)][::-1]
+    return f"₹{','.join([*groups, tail])}" + (f".{rest:02d}" if rest else "")
+
+
+def heading(field: r.Field) -> str:
+    """The field's name beside a readable value: "Amount (paise)" is shown in rupees."""
+    return re.sub(r"\s*\((in )?paise\)", "", field.label)
+
+
+def readable(field: r.Field | None, value: Any, name_of: Callable[[Any], str | None]) -> str | None:
+    """How a value reads in a before-and-after line, when that differs from the value itself.
+    `name_of` names a linked record."""
+    if field is None or value is None:
+        return None
+    if field.type == r.REF:
+        return name_of(value)
+    if field.type == r.CODE:
+        return code_label(field, value)
+    if field.type == r.BOOL:
+        return "Yes" if value else "No"
+    if field.type == r.PAISE and isinstance(value, int) and value >= 0:
+        return rupees(value)
+    return None
+
+
 def list_options(name: str) -> list[dict[str, str]]:
     return [{"code": c, "label": label} for c, label in _lists().get(name, {}).items()]
 

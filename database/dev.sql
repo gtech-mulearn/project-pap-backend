@@ -1749,6 +1749,38 @@ CREATE TABLE public.import_row (
 COMMENT ON TABLE public.import_row IS 'One validated input row or adapter record.';
 
 --
+-- Name: import_run; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.import_run (
+    id uuid NOT NULL,
+    created_by uuid DEFAULT public.pap_current_user_id() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    sheet_code text NOT NULL,
+    sheet_name text NOT NULL,
+    sheet_url text NOT NULL,
+    file_sha256 bytea NOT NULL,
+    fetched_at timestamp with time zone NOT NULL,
+    approved_at timestamp with time zone NOT NULL,
+    state_code text NOT NULL,
+    batch_id uuid,
+    outcome_code text NOT NULL,
+    summary jsonb NOT NULL,
+    records jsonb DEFAULT '[]'::jsonb NOT NULL,
+    problem text,
+    CONSTRAINT import_run_file_sha256_check CHECK ((octet_length(file_sha256) = 32)),
+    CONSTRAINT import_run_outcome_code_check CHECK ((outcome_code = ANY (ARRAY['imported'::text, 'failed'::text]))),
+    CONSTRAINT import_run_problem_check CHECK (((outcome_code = 'imported'::text) OR (problem IS NOT NULL))),
+    CONSTRAINT import_run_records_check CHECK ((jsonb_typeof(records) = 'array'::text))
+);
+
+--
+-- Name: TABLE import_run; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.import_run IS 'Private, append-only. One confirmed import from a live spreadsheet: who, when, from where, and every record it added, changed or left out.';
+
+--
 -- Name: import_sheet; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4123,6 +4155,13 @@ ALTER TABLE ONLY public.import_row
     ADD CONSTRAINT import_row_pkey PRIMARY KEY (id);
 
 --
+-- Name: import_run import_run_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_run
+    ADD CONSTRAINT import_run_pkey PRIMARY KEY (id);
+
+--
 -- Name: import_sheet import_sheet_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5319,6 +5358,24 @@ CREATE INDEX import_row_sheet_id_idx ON public.import_row USING btree (sheet_id)
 --
 
 CREATE INDEX import_row_source_record_id_idx ON public.import_row USING btree (source_record_id);
+
+--
+-- Name: import_run_batch_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX import_run_batch_id_idx ON public.import_run USING btree (batch_id);
+
+--
+-- Name: import_run_created_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX import_run_created_at_idx ON public.import_run USING btree (created_at DESC);
+
+--
+-- Name: import_run_created_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX import_run_created_by_idx ON public.import_run USING btree (created_by);
 
 --
 -- Name: legislature_term_body_place_id_idx; Type: INDEX; Schema: public; Owner: -
@@ -6537,6 +6594,12 @@ CREATE TRIGGER import_row_audit BEFORE UPDATE ON public.import_row FOR EACH ROW 
 --
 
 CREATE TRIGGER import_row_entity_types BEFORE INSERT OR UPDATE ON public.import_row FOR EACH ROW EXECUTE FUNCTION public.pap_check_entity_types('source_record_id', 'source_record');
+
+--
+-- Name: import_run import_run_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER import_run_append_only BEFORE DELETE OR UPDATE ON public.import_run FOR EACH ROW EXECUTE FUNCTION public.pap_reject_change();
 
 --
 -- Name: import_sheet import_sheet_audit; Type: TRIGGER; Schema: public; Owner: -
@@ -8779,6 +8842,27 @@ ALTER TABLE ONLY public.import_row
 
 ALTER TABLE ONLY public.import_row
     ADD CONSTRAINT import_row_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public."user"(id);
+
+--
+-- Name: import_run import_run_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_run
+    ADD CONSTRAINT import_run_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.import_batch(id);
+
+--
+-- Name: import_run import_run_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_run
+    ADD CONSTRAINT import_run_created_by_fkey FOREIGN KEY (created_by) REFERENCES public."user"(id);
+
+--
+-- Name: import_run import_run_state_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.import_run
+    ADD CONSTRAINT import_run_state_code_fkey FOREIGN KEY (state_code) REFERENCES public.state(state_code);
 
 --
 -- Name: import_sheet import_sheet_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -11302,6 +11386,12 @@ GRANT SELECT ON TABLE public.import_batch_file TO staff_edit;
 GRANT SELECT,INSERT,UPDATE ON TABLE public.import_row TO staff_edit;
 
 --
+-- Name: TABLE import_run; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT ON TABLE public.import_run TO staff_edit;
+
+--
 -- Name: TABLE import_sheet; Type: ACL; Schema: public; Owner: -
 --
 
@@ -11852,3 +11942,4 @@ INSERT INTO public.schema_history (version, name, checksum) VALUES ('0024', 'mer
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0025', 'reader_feedback', '6f809055151347150d2500b2b1fa1056474d0268de33bf8858af0be731630b58');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0026', 'map', 'f37edadcbf69f68e40290cea8e7debef14647b5ec4cda74656599125fc075c60');
 INSERT INTO public.schema_history (version, name, checksum) VALUES ('0027', 'staff_edit_login', 'e8ad19670f13594200f09b22bb62ba58317706f019a26255bafeda73b4cec9ba');
+INSERT INTO public.schema_history (version, name, checksum) VALUES ('0028', 'import_run', '7154c478fcadf175cd2ab5480b8d3b850cf358755360082158e698faccf2b823');

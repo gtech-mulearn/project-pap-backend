@@ -8,6 +8,7 @@
 | Person merges and the merge queue                              | editor            |
 | Verified                                                       | checker           |
 | Collection template check and upload                           | extractor         |
+| Load, approve and import a connected live spreadsheet         | admin             |
 | Staff accounts and roles (/staff/v1/users)                     | admin             |
 | Activity log with staff names (/staff/v1/activity)            | admin             |
 | Block a reader; switch the reader features on or off           | admin             |
