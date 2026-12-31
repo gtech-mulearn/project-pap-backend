@@ -1477,6 +1477,13 @@
      "list_name": null
     },
     {
+     "key": "birth_date_source_ref",
+     "label": "Source of the date of birth",
+     "required": false,
+     "kind": "Source row key",
+     "list_name": null
+    },
+    {
      "key": "occupation",
      "label": "Occupation",
      "required": false,

@@ -51,6 +51,13 @@ VERIFY_COLUMNS = (VERIFY_TICK, VERIFY_BY, VERIFY_AT)
 LOCAL_NAME = "name_local"
 LOCAL_SOURCE = "local_source_ref"
 LOCAL_PAGE = "local_page"
+# A member's date of birth is often printed on their official profile, not in the affidavit the
+# row is about. This column cites that page; left empty, the date is credited to the affidavit.
+BIRTH_SOURCE = "birth_date_source_ref"
+# Columns that cite one value of the row, and that value's column. A source that cannot be used
+# leaves out only that value: it is never credited to the row's own source instead (rule 1).
+OWN_SOURCES = {LOCAL_SOURCE: LOCAL_NAME, BIRTH_SOURCE: birth_date.FIELD}
+OWN_SOURCE_NAMES = {LOCAL_SOURCE: "local-language name", BIRTH_SOURCE: "date of birth"}
 LOCAL_SOURCE_TABS = ("Parties", "Alliances", "Local bodies", "Elections")
 # Columns added after files were already in use (issue #109; the local name's own source and
 # "names no place" on 30 Dec 2026; a member's date of birth on 31 Dec 2026). A file without them is
@@ -62,6 +69,7 @@ LATER_COLUMNS = frozenset(
         ("Works", "place_not_stated"),
         ("Elections", LOCAL_NAME),
         ("Affidavits", birth_date.FIELD),
+        ("Affidavits", BIRTH_SOURCE),
         *((tab, LOCAL_SOURCE) for tab in LOCAL_SOURCE_TABS),
         *((tab, LOCAL_PAGE) for tab in LOCAL_SOURCE_TABS),
     }

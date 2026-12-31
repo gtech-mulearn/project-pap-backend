@@ -4,7 +4,8 @@ One exception to the privacy rule, with three limits that the sheet loader and t
 edit form both apply through this module:
 
 - only for a person who holds or held an MP or MLA seat;
-- only from that person's own affidavit (Form 26), never from another document;
+- only from that person's own affidavit (Form 26) or a member profile the Lok Sabha or the
+  Kerala Assembly publishes (sansad.in, niyamasabha.org), never from another document;
 - staff only, until the owner decides to publish it: a claim of this field is never
   publishable (Ledger._append), so it reaches no public page, change log or open data
   release, whatever its source allows.
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 from datetime import date
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from django.utils import timezone
@@ -21,6 +23,8 @@ from django.utils import timezone
 FIELD = "birth_date"
 SEAT_ROLES = ("mp", "mla")
 AFFIDAVIT_TYPE = "affidavit_form_26"
+PROFILE_TYPE = "member_profile"
+PROFILE_SITES = ("sansad.in", "niyamasabha.org")
 MIN_AGE = 18
 MAX_AGE = 120
 
@@ -59,6 +63,27 @@ def is_own_affidavit(ledger: Reader, person_id: UUID, source_id: UUID) -> bool:
     """The source is the document of an affidavit this person filed."""
     params = (person_id, person_id, source_id, AFFIDAVIT_TYPE)
     return ledger.fetchone(_AFFIDAVIT, params) is not None
+
+
+def is_official_profile(ledger: Reader, source_id: UUID) -> bool:
+    """The source is a member profile on the site of the Lok Sabha or the Kerala Assembly. Whose
+    profile it is cannot be told from the record: the checker compares it with the page."""
+    row = ledger.fetchone(
+        "SELECT coalesce(c.original_url, r.original_url), "
+        "coalesce(c.record_type_code, r.record_type_code) "
+        "FROM source_record r LEFT JOIN source_current c ON c.entity_id = r.id WHERE r.id = %s",
+        (source_id,),
+    )
+    if row is None or not row[0] or row[1] != PROFILE_TYPE:
+        return False
+    link = urlsplit(row[0])
+    host = (link.hostname or "").removeprefix("www.")
+    return link.scheme in ("http", "https") and host in PROFILE_SITES
+
+
+def accepts(ledger: Reader, person_id: UUID, source_id: UUID) -> bool:
+    """A date of birth of this person may cite this source."""
+    return is_own_affidavit(ledger, person_id, source_id) or is_official_profile(ledger, source_id)
 
 
 def problem(born: date) -> str | None:

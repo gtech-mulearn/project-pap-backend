@@ -741,7 +741,8 @@ class Editor:
 
     def check_birth_date(self, record: Record, source: SourceRow | None) -> None:
         """A date of birth is kept only for an MP or MLA, and only when the request names that
-        person's own affidavit as its source (owner decision, 31 Dec 2026)."""
+        person's own affidavit, or an official member profile, as its source (owner decisions,
+        31 Dec 2026)."""
         fields = {"fields": [birth_date.FIELD]}
         if not birth_date.holds_seat(self.ledger, record.entity_id):
             raise EditError(
@@ -750,14 +751,12 @@ class Editor:
                 "A date of birth is kept only for a person with an MP or MLA term on record.",
                 fields,
             )
-        if source is None or not birth_date.is_own_affidavit(
-            self.ledger, record.entity_id, source.id
-        ):
+        if source is None or not birth_date.accepts(self.ledger, record.entity_id, source.id):
             raise EditError(
                 422,
                 "needs_affidavit",
-                "A date of birth needs this person's own affidavit as its source. Choose the "
-                "source document of an affidavit on this person's record.",
+                "A date of birth needs this person's own affidavit, or their member profile on "
+                "sansad.in or niyamasabha.org, as its source.",
                 fields,
             )
 

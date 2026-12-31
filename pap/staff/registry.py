@@ -302,9 +302,9 @@ register(
                 DATE,
                 "Date of birth (MP and MLA only)",
                 placeholder="31-03-1970",
-                help="Only as printed in the person's own affidavit: choose that affidavit as "
-                "the source. An affidavit that gives only an age has no date to enter. Staff "
-                "only, never shown to the public.",
+                help="Only as printed in the person's own affidavit or on their member profile on "
+                "sansad.in or niyamasabha.org: choose that document as the source. Never work it "
+                "out from an age. Staff only, never shown to the public.",
             ),
         ),
         rules=(name_without_title, plausible_birth_date),
