@@ -146,7 +146,7 @@ def _steps(kind: r.Kind) -> list[str]:
         "is saved until you confirm, and a file with any problem saves nothing.",
         f"A file holds at most {csvio.MAX_IMPORT_ROWS:,} records and 2 MB.",
         "Never enter phone numbers, home addresses, email addresses or PAN. A date of birth is "
-        "entered only for an MP or MLA, from their own affidavit.",
+        "entered only for an MP or MLA, from their own affidavit or official member profile.",
     ]
     if not kind.can_create:
         steps.insert(1, "Records of this kind cannot be added here, only changed: fill the ID.")

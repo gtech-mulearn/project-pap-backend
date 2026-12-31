@@ -30,10 +30,13 @@ from django.db import DEFAULT_DB_ALIAS, DatabaseError, transaction
 from pap.ingest import birth_date, ids, photos, text
 from pap.ingest.collection.constants import (
     AMOUNT_BASIS,
+    BIRTH_SOURCE,
     ELECTION_TYPES,
     LOCAL_NAME,
     LOCAL_SOURCE,
     NOT_STORED_TABS,
+    OWN_SOURCE_NAMES,
+    OWN_SOURCES,
     PRIVATE_TABS,
     RTI_ORDER,
     RTI_STATES,
@@ -252,14 +255,15 @@ class CollectionImporter:
         skipped and reported; the rest of the file still loads (owner decision, 14 Dec 2026:
         report bad rows, do not reject the file). Any other error is a bug in the loader and
         stops the whole upload, so it is never hidden as a skipped row."""
-        if row.get(LOCAL_NAME) and row.get(LOCAL_SOURCE) not in (None, *self.sources):
-            # Never credit the name to the row's own source instead (rule 1).
-            self.warn(
-                row,
-                f"source {row.get(LOCAL_SOURCE)} was not stored; local-language name left out",
-                LOCAL_SOURCE,
-            )
-            row.values[LOCAL_NAME] = None
+        for column, cited in OWN_SOURCES.items():
+            if row.get(cited) and row.get(column) not in (None, *self.sources):
+                # Never credit the value to the row's own source instead (rule 1).
+                self.warn(
+                    row,
+                    f"source {row.get(column)} was not stored; {OWN_SOURCE_NAMES[column]} left out",
+                    column,
+                )
+                row.values[cited] = None
         memory = self._memory()
         journal = self.ledger.journal
         mark = len(journal) if journal is not None else 0
@@ -486,7 +490,11 @@ class CollectionImporter:
                 continue
             if isinstance(value, date):
                 value = value.isoformat()
+            locator = row.local_locator
             own = local_source if key == f"name.{self.lang}" else None
+            if key == birth_date.FIELD:
+                own = self.sources.get(row.get(BIRTH_SOURCE) or "")
+                locator = {k: v for k, v in row.locator.items() if k != "page"}
             refs[key] = self.ledger.claim(
                 entity_id,
                 state,
@@ -494,7 +502,7 @@ class CollectionImporter:
                 value,
                 valid_from,
                 own or source,
-                row.local_locator if own else row.locator,
+                locator if own else row.locator,
                 scope,
                 machine_translated=key in translated,
             )
@@ -1780,8 +1788,8 @@ class CollectionImporter:
         return Done(entity_id, public_id, {"place": place})
 
     def _keep_birth_date(self, row: Row, person_id: UUID) -> None:
-        """The date of birth an MP's or MLA's affidavit gives: a staff-only claim on the
-        person, cited to that affidavit (pap/ingest/birth_date.py)."""
+        """An MP's or MLA's date of birth: a staff-only claim on the person, cited to the
+        official profile the row names, else to the affidavit (pap/ingest/birth_date.py)."""
         born = row.get(birth_date.FIELD)
         if born is None:
             return
@@ -1789,8 +1797,12 @@ class CollectionImporter:
             message = "a date of birth is kept only for MPs and MLAs; left out"
             self.warn(row, message, birth_date.FIELD)
             return
-        if not birth_date.is_own_affidavit(self.ledger, person_id, self.src(row).id):
-            message = "a date of birth is kept only from an affidavit (Form 26); left out"
+        source = self.sources.get(row.get(BIRTH_SOURCE) or "") or self.src(row)
+        if not birth_date.accepts(self.ledger, person_id, source.id):
+            message = (
+                "a date of birth is kept only from the person's affidavit (Form 26) or a member "
+                "profile on sansad.in or niyamasabha.org; left out"
+            )
             self.warn(row, message, birth_date.FIELD)
             return
         when = self.when(row, "filed_on")

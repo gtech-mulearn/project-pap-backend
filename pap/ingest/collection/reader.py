@@ -33,6 +33,8 @@ from pap.ingest.collection.constants import (
     NAME_LANGUAGE,
     NAME_STATE,
     NOT_STORED_TABS,
+    OWN_SOURCE_NAMES,
+    OWN_SOURCES,
     ROW_KEYS,
     STATE_CODES,
     TEMPLATE_ID,
@@ -444,8 +446,8 @@ def _settle_empty(found: Collection, row: Row) -> None:
 
 def _blocking(tab: Tab, key: str) -> bool:
     """A problem in this column stops the row: it says what the row is, or cites it."""
-    if key == LOCAL_SOURCE:
-        return False  # it cites the local-language name only, which is then left out
+    if key in OWN_SOURCES:
+        return False  # it cites one value only, which is then left out
     if key == "row_ref" or tab.column(key).kind == "Source row key":
         return True
     return key in IDENTITY_COLUMNS.get(tab.name, ())
@@ -515,11 +517,13 @@ def _check_links(found: Collection) -> None:
                             found.skip(row, message, column.key)
                             changed = True
                             break
-                        if column.key == LOCAL_SOURCE:
-                            # Without its source the name would be credited to the wrong one.
-                            if row.get(LOCAL_NAME):
-                                message = f"{message}; the local-language name is left out"
-                            row.values[LOCAL_NAME] = None
+                        if column.key in OWN_SOURCES:
+                            # Without its source the value would be credited to the wrong one.
+                            cited = OWN_SOURCES[column.key]
+                            if row.get(cited):
+                                name = OWN_SOURCE_NAMES[column.key]
+                                message = f"{message}; the {name} is left out"
+                            row.values[cited] = None
                             found.add("warn", tab.name, row.number, message, column.key)
                             row.values[column.key] = None
                             continue

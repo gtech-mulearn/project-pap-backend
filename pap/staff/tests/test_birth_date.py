@@ -1,5 +1,6 @@
 """The date of birth of an MP or MLA: entered in the person's edit form or on the Affidavits
-tab, only from that person's own affidavit, and never public (owner decision, 31 Dec 2026)."""
+tab, only from that person's own affidavit or their profile on sansad.in or niyamasabha.org, and
+never public (owner decisions, 31 Dec 2026)."""
 
 from __future__ import annotations
 
@@ -23,6 +24,12 @@ from pap.staff.tests.test_edits import ON, url
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
 
 BORN = "1979-08-17"
+PROFILE = {
+    "url": "https://www.niyamasabha.org/codes/test/test-candidate-one.pdf",
+    "title": "Member profile, Test Candidate One",
+    "publisher": "Test Assembly",
+    "record_type": "member_profile",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -85,7 +92,29 @@ def test_entered_in_the_edit_form_with_the_affidavit(client: Client, loaded: Non
 
 
 @override_settings(**ON)
-@pytest.mark.parametrize("source", [None, NEWS, AFFIDAVIT_DOC])
+@pytest.mark.parametrize(
+    "link", [PROFILE["url"], "https://sansad.in/api_ls/member/1", "https://niyamasabha.org/m1.htm"]
+)
+def test_an_official_member_profile_is_accepted(client: Client, loaded: None, link: str) -> None:
+    saved = edit(client, person(), {"birth_date": BORN}, source=PROFILE | {"url": link})
+    assert saved.status_code == 200, saved.content
+    assert claims() == [(BORN, False, "member_profile")]
+    assert_not_public(client, person())
+
+
+@override_settings(**ON)
+@pytest.mark.parametrize(
+    "source",
+    [
+        None,
+        NEWS,
+        AFFIDAVIT_DOC,
+        PROFILE | {"record_type": "web_page"},
+        PROFILE | {"url": "https://sec.example.org/member/1"},
+        PROFILE | {"url": "https://sansad.in.example.org/member/1"},
+        PROFILE | {"url": "https://example.org/niyamasabha.org/member/1"},
+    ],
+)
 def test_needs_the_persons_own_affidavit(client: Client, loaded: None, source: Any) -> None:
     extra = {"source": source} if source else {}
     refused = edit(client, person(), {"birth_date": BORN}, **extra)
@@ -134,6 +163,50 @@ def test_read_from_the_affidavits_tab(tmp_path: Path) -> None:
     assert len(claims()) == 1
     raw = one("SELECT count(*) FROM import_row WHERE mapped_values::text LIKE %s", (f"%{BORN}%",))
     assert raw == "0"
+
+
+def with_profile(path: Path, url: str, cited: str = "SRC-0099", **source: Any) -> str:
+    data = factory.rows()
+    data["Sources"].append(
+        {**data["Sources"][0], "row_ref": "SRC-0099", "document_type": "member_profile"}
+        | {"title": "Member profile", "url": url, **source}
+    )
+    data["Affidavits"][0] |= {
+        "birth_date": date.fromisoformat(BORN),
+        "birth_date_source_ref": cited,
+        "page": 3,
+    }
+    out = io.StringIO()
+    call_command("load_collection", str(factory.write(path, data)), stdout=out)
+    return out.getvalue()
+
+
+def test_the_sheet_cites_the_profile_and_not_the_affidavit(tmp_path: Path) -> None:
+    file = tmp_path / "sheet.xlsx"
+    with_profile(file, PROFILE["url"])
+    assert claims() == [(BORN, False, "member_profile")]
+    # The affidavit's page is not the profile's page.
+    assert one("SELECT source_locator ? 'page' FROM claim WHERE field_key = 'birth_date'") in (
+        "False",
+        "false",
+    )
+    with_profile(file, PROFILE["url"])  # a second load adds nothing
+    assert len(claims()) == 1
+
+
+@pytest.mark.parametrize(
+    ("url", "cited", "said"),
+    [
+        ("https://example.org/member.pdf", "SRC-0099", "sansad.in or niyamasabha.org"),
+        (PROFILE["url"], "SRC-0404", "the date of birth is left out"),
+    ],
+)
+def test_never_credited_to_the_affidavit_instead(
+    tmp_path: Path, url: str, cited: str, said: str
+) -> None:
+    output = with_profile(tmp_path / "sheet.xlsx", url, cited)
+    assert said in output
+    assert claims() == []
 
 
 def test_left_out_of_the_sheet_with_a_warning(tmp_path: Path) -> None:
