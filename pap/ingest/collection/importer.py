@@ -27,7 +27,7 @@ from uuid import UUID
 
 from django.db import DEFAULT_DB_ALIAS, DatabaseError, transaction
 
-from pap.ingest import ids, photos, text
+from pap.ingest import birth_date, ids, photos, text
 from pap.ingest.collection.constants import (
     AMOUNT_BASIS,
     ELECTION_TYPES,
@@ -1754,6 +1754,7 @@ class CollectionImporter:
             self._keep_match_input(
                 row, candidacy[2], place, row.get("filed_on") or self.today, entity_id
             )
+        self._keep_birth_date(row, self.resolve.kept_person(candidacy[2]))
         source = self.src(row)
         self.project(
             "affidavit_current",
@@ -1777,6 +1778,23 @@ class CollectionImporter:
             },
         )
         return Done(entity_id, public_id, {"place": place})
+
+    def _keep_birth_date(self, row: Row, person_id: UUID) -> None:
+        """The date of birth an MP's or MLA's affidavit gives: a staff-only claim on the
+        person, cited to that affidavit (pap/ingest/birth_date.py)."""
+        born = row.get(birth_date.FIELD)
+        if born is None:
+            return
+        if not birth_date.holds_seat(self.ledger, person_id):
+            message = "a date of birth is kept only for MPs and MLAs; left out"
+            self.warn(row, message, birth_date.FIELD)
+            return
+        if not birth_date.is_own_affidavit(self.ledger, person_id, self.src(row).id):
+            message = "a date of birth is kept only from an affidavit (Form 26); left out"
+            self.warn(row, message, birth_date.FIELD)
+            return
+        when = self.when(row, "filed_on")
+        self.claims(person_id, self.state, {birth_date.FIELD: born}, when, row)
 
     def _affidavit_line(
         self, row: Row, part: str, table: str, line_key: str, values: dict[str, Any]

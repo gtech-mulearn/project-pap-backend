@@ -21,7 +21,7 @@ from typing import Any
 
 import openpyxl  # type: ignore[import-untyped]
 
-from pap.ingest import text
+from pap.ingest import birth_date, text
 from pap.ingest.collection import values
 from pap.ingest.collection.constants import (
     FIRST_DATA_ROW,
@@ -718,6 +718,12 @@ def _check_consistency(found: Collection) -> None:
             if isinstance(age, int) and not 18 <= age <= 120:
                 found.add("warn", tab, row.number, f"age {age} is not plausible; left out", "age")
                 row.values["age"] = None
+            born = row.get(birth_date.FIELD)
+            if isinstance(born, date) and (wrong := birth_date.problem(born)):
+                # The date itself is private: the message never repeats it.
+                message = f"the date of birth {wrong}; left out"
+                found.add("warn", tab, row.number, message, birth_date.FIELD)
+                row.values[birth_date.FIELD] = None
 
     for row in found.ok("Representatives"):
         post = row.get("post")

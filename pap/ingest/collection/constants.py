@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from pap.ingest import birth_date
 from pap.ingest.constants import REFERENCE_DIR
 
 TEMPLATE_ID = "pap.collection"
@@ -52,13 +53,15 @@ LOCAL_SOURCE = "local_source_ref"
 LOCAL_PAGE = "local_page"
 LOCAL_SOURCE_TABS = ("Parties", "Alliances", "Local bodies", "Elections")
 # Columns added after files were already in use (issue #109; the local name's own source and
-# "names no place" on 30 Dec 2026): a file without them is complete.
+# "names no place" on 30 Dec 2026; a member's date of birth on 31 Dec 2026). A file without them is
+# complete.
 LATER_COLUMNS = frozenset(
     {
         ("Works", "recommended_on"),
         ("Works", "work_category"),
         ("Works", "place_not_stated"),
         ("Elections", LOCAL_NAME),
+        ("Affidavits", birth_date.FIELD),
         *((tab, LOCAL_SOURCE) for tab in LOCAL_SOURCE_TABS),
         *((tab, LOCAL_PAGE) for tab in LOCAL_SOURCE_TABS),
     }

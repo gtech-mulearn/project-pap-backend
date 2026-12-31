@@ -15,9 +15,11 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 from urllib.parse import urlsplit
 
+from pap.ingest import birth_date
 from pap.shared.constants import LANGUAGES
 
 # Value types.
@@ -263,6 +265,12 @@ def name_without_title(values: dict[str, Any]) -> list[tuple[str, str]]:
     return problems
 
 
+def plausible_birth_date(values: dict[str, Any]) -> list[tuple[str, str]]:
+    born = values.get(birth_date.FIELD)
+    wrong = birth_date.problem(date.fromisoformat(born)) if isinstance(born, str) else None
+    return [(birth_date.FIELD, wrong)] if wrong else []
+
+
 register(
     Kind(
         code="person",
@@ -289,8 +297,17 @@ register(
             ),
             Field("honorific", CODE, "Title", codes=HONORIFICS, placeholder="Choose a title"),
             Field("gender_code", CODE, "Gender", list_name="gender", placeholder="Choose"),
+            Field(
+                birth_date.FIELD,
+                DATE,
+                "Date of birth (MP and MLA only)",
+                placeholder="31-03-1970",
+                help="Only as printed in the person's own affidavit: choose that affidavit as "
+                "the source. An affidavit that gives only an age has no date to enter. Staff "
+                "only, never shown to the public.",
+            ),
         ),
-        rules=(name_without_title,),
+        rules=(name_without_title, plausible_birth_date),
         dependents=(
             Dependent("person_link", "SELECT id FROM person_link WHERE person_id = %s", "links"),
             Dependent(

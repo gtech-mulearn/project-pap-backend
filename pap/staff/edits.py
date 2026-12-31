@@ -31,7 +31,7 @@ from uuid import UUID
 from django.utils import timezone
 
 from pap.accounts.principal import StaffPrincipal
-from pap.ingest import text
+from pap.ingest import birth_date, text
 from pap.ingest.ledger import Ledger, SourceRow
 from pap.ingest.projector import Projector, Shown, as_date, is_withdrawn, shown_claims
 from pap.ingest.workbooks import SourceDef
@@ -455,6 +455,14 @@ class Editor:
         else:
             source = self.source(state, request.source or {})
             self.check_document(kind, set(cleaned), source)
+            if birth_date.FIELD in cleaned and kind.code == "person":
+                raise EditError(
+                    422,
+                    "add_affidavit_first",
+                    "Add the person, their MP or MLA term and their affidavit first; then edit "
+                    "the person to give the date of birth.",
+                    {"fields": [birth_date.FIELD]},
+                )
             self.check_collector(kind, set(cleaned), source)
             if kind.extra.get("source_kind"):  # a field observation is ours, whatever it cites
                 source = replace(source, kind=kind.extra["source_kind"])
@@ -634,6 +642,10 @@ class Editor:
         explicit = self.source(record.state, request.source) if request.source else None
         if explicit is not None:
             self.check_collector(record.kind, set(cleaned), explicit)
+        if cleaned.get(birth_date.FIELD) is not None and kind.code == "person":
+            before = shown.get(birth_date.FIELD)
+            if not _same(before, cleaned[birth_date.FIELD], explicit):
+                self.check_birth_date(record, explicit)
         changed, unchanged = [], []
         for key, new in cleaned.items():
             before = shown.get(key)
@@ -725,6 +737,28 @@ class Editor:
                 f"{', '.join(sorted(keys & set(fields)))} can only be recorded from "
                 f"{' or '.join(types)}, not {found[0] if found else 'this source'}.",
                 {"accepted": list(types)},
+            )
+
+    def check_birth_date(self, record: Record, source: SourceRow | None) -> None:
+        """A date of birth is kept only for an MP or MLA, and only when the request names that
+        person's own affidavit as its source (owner decision, 31 Dec 2026)."""
+        fields = {"fields": [birth_date.FIELD]}
+        if not birth_date.holds_seat(self.ledger, record.entity_id):
+            raise EditError(
+                422,
+                "not_mp_or_mla",
+                "A date of birth is kept only for a person with an MP or MLA term on record.",
+                fields,
+            )
+        if source is None or not birth_date.is_own_affidavit(
+            self.ledger, record.entity_id, source.id
+        ):
+            raise EditError(
+                422,
+                "needs_affidavit",
+                "A date of birth needs this person's own affidavit as its source. Choose the "
+                "source document of an affidavit on this person's record.",
+                fields,
             )
 
     def add_aliases(self, record: Record, before: dict[str, Any], after: dict[str, Any]) -> None:

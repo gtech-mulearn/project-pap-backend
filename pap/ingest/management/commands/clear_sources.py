@@ -32,7 +32,7 @@ from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import DEFAULT_DB_ALIAS, connections, transaction
 from django.utils import timezone
 
-from pap.ingest.ledger import Ledger, SourceRow
+from pap.ingest.ledger import STAFF_ONLY_FIELDS, Ledger, SourceRow
 from pap.ingest.projector import Projector
 from pap.shared.constants import VERIFIED_EVENT
 
@@ -123,8 +123,8 @@ class Command(BaseCommand):
             "SELECT DISTINCT state_code, entity_id, field_key FROM claim "
             "WHERE source_record_id = ANY(%s) AND NOT publishable "
             "AND NOT (entity_id = source_record_id AND field_key = 'publishable') "
-            "ORDER BY entity_id, field_key",
-            (list(cleared),),
+            "AND NOT field_key = ANY(%s) ORDER BY entity_id, field_key",
+            (list(cleared), sorted(STAFF_ONLY_FIELDS)),
         )
         restated = verified = 0
         for state, entity_id, field_key in ledger.cursor.fetchall():
