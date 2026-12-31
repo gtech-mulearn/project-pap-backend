@@ -28,6 +28,14 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 31 December 2026: smaller portraits, and towns before wards in search
+
+Backend issues #129 and #133. No database change, and no field changes.
+
+- **Changed, `photo`:** a portrait over 50 kB now also has a small copy (WebP, at most 400 pixels wide and 50 kB), and `photo` links to that copy (`<sha256>.small.webp`). The file as supplied is kept unchanged. Portraits stored before this date keep their old link until `python manage.py shrink_portraits` has run on the server.
+- **Changed, `POST /staff/v1/records/{id}/images`:** a portrait over 50 kB that cannot be opened as a picture answers `415 wrong_type`.
+- **Changed, order of places in `GET /api/v1/search`:** a seat, local body or district whose name begins with `q` comes before the wards. "eloor" gives Eloor Municipality first; "kochi" gives the Kochi seat and Kochi Corporation first. A ward whose full name was typed comes before a longer name that only begins the same way. `score` is unchanged, so among places the first result may have a lower `score` than the next.
+
 ### 31 December 2026: links, shared slugs and topics without extra requests
 
 Backend issue #129. No database change. Nothing was removed or renamed.
@@ -2650,7 +2658,7 @@ One person's page.
 |---|---|
 | `name`, `gender` | Facts. |
 | `slug`, `slug_is_shared` | The ASCII name for the page address. `slug_is_shared` is `true` when another person has the same one: link this person by ID. |
-| `photo` | A link to the portrait, or `null`. |
+| `photo` | A link to the portrait (a small copy when the original is over 50 kB), or `null`. |
 | `offices` | Every office held, current first. |
 | `elections` | Every contest they stood in, with the result. |
 | `declaration` | A summary of their latest affidavit: age, education, occupation, declared cases and convictions, asset and liability totals. The full affidavit is at [`GET /api/v1/affidavits/{declaration.id}`](#13-affidavits-declarations). |
@@ -5981,7 +5989,7 @@ Finds places, people, promises, works, parties, elections and sources by name. A
 
 `meta.total` is the number of matches, whatever the `limit`. `meta.counts` gives the matches of each type searched, such as `{"place": 3, "person": 0, "promise": 14, ...}`. When they do not all fit, each type with matches gets an equal part of the page first, and room a type does not need goes to the others. To read more of one type, ask again with `type`.
 
-Each result has `type`, `subtype` (for example the place type), `id`, `name`, `slug`, `slug_is_shared` (people: `true` when another person has the same slug, so link by ID), `local_body` (wards: `id`, `name` and `slug` of the local body), `photo` (people), `roles` (people's current roles) and `score`. `score` only says how close the name is to `q`: it is not a ranking of the record. Equal scores put names that hold `q` as a whole word first, then people by the office they hold now (Chief Minister to ward member), then the English name; never by party. A promise's text matches from the start of a word. Malayalam chillu letters match in either spelling.
+Each result has `type`, `subtype` (for example the place type), `id`, `name`, `slug`, `slug_is_shared` (people: `true` when another person has the same slug, so link by ID), `local_body` (wards: `id`, `name` and `slug` of the local body), `photo` (people), `roles` (people's current roles) and `score`. `score` only says how close the name is to `q`: it is not a ranking of the record. Among places, a seat, local body or district whose name begins with `q` comes before the wards, whatever the score. Equal scores put names that hold `q` as a whole word first, then people by the office they hold now (Chief Minister to ward member), then the English name; never by party. A promise's text matches from the start of a word. Malayalam chillu letters match in either spelling.
 
 > **Note:** search result pages must not be indexed by search engines (`noindex`).
 
@@ -10554,7 +10562,7 @@ An image of a record: a jpg, png or webp up to 5 MB.
 | `alt.en` | yes | Alt text for screen readers. `alt.ml` is optional. |
 | `credit`, `licence_code`, `source` | no | Who made it, its licence, where it came from. |
 
-A person's newest live portrait becomes their page photo. Withdraw it with `DELETE /records/{image id}`. The image's own source has licence `unknown` and is not publishable until a licence is recorded. The same image twice answers `409 already_added`.
+A person's newest live portrait becomes their page photo. Over 50 kB, the page links to a small copy of it; the original is kept. Withdraw it with `DELETE /records/{image id}`. The image's own source has licence `unknown` and is not publishable until a licence is recorded. The same image twice answers `409 already_added`.
 
 Request (test data):
 

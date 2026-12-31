@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.db import connection
 from django.test import Client, override_settings
 
@@ -24,6 +25,7 @@ from pap.api.tests import pages
 from pap.staff import files
 from pap.staff.tests.test_edits import ON, REASON, person_id, send, url
 from pap.staff.tests.test_new_places import SOURCE
+from pap.util.tests.test_portraits import picture
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
 
@@ -391,3 +393,47 @@ def test_a_web_link_source_has_no_file_to_open(client: Client, loaded: None) -> 
         response = client.get(f"/staff/v1/documents/{hash12[0]}/file")
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "no_file"
+
+
+@override_settings(**ON, MEDIA_BASE_URL="https://media.test")
+def test_a_large_portrait_is_kept_and_shown_small(
+    client: Client,
+    loaded: None,
+    folders: dict[str, Path],
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    """Issue #129: the original stays as the source, the page links its small copy."""
+    pid = person_id("Test Candidate One")
+    form = {"image_role": "portrait", "alt.en": "Test Candidate One, portrait"}
+    data = picture()
+    sha = hashlib.sha256(data).hexdigest()
+    media = folders["media"]
+    with override_settings(MEDIA_DIR=str(media)):
+        broken = upload(client, url(pid, "/images"), "a.jpg", data[:60_000], **form)
+        assert broken.status_code == 415
+        with django_capture_on_commit_callbacks(execute=True):
+            assert upload(client, url(pid, "/images"), "a.jpg", data, check=True, **form).json()
+        assert stored(media) == []
+        with django_capture_on_commit_callbacks(execute=True):
+            sent = upload(client, url(pid, "/images"), "a.jpg", data, **form)
+        assert sent.json()["data"]["file"] == f"{sha}.jpg"
+        small = f"{sha}.small.webp"
+        assert stored(media) == [f"{sha}.jpg", small]
+        assert (media / f"{sha}.jpg").read_bytes() == data
+
+        def photo() -> str:
+            shown: str = client.get(f"/api/v1/people/{pid}").json()["data"]["photo"]
+            return shown
+
+        assert photo() == f"https://media.test/{small}"
+
+        # A portrait stored before small copies existed: shown as it is, until the command runs.
+        (media / small).unlink()
+        cache.clear()
+        assert photo() == f"https://media.test/{sha}.jpg"
+        call_command("shrink_portraits", check=True)
+        assert stored(media) == [f"{sha}.jpg"]
+        call_command("shrink_portraits")
+        assert stored(media) == [f"{sha}.jpg", small]
+        cache.clear()
+        assert photo() == f"https://media.test/{small}"

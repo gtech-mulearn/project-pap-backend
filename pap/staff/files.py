@@ -50,6 +50,7 @@ from pap.ingest.ledger import SourceRow
 from pap.staff import checks, storage
 from pap.staff import registry as r
 from pap.staff.edits import DEFAULT_STATE, EDITORIAL, EditError, Editor, Record, bad, parse_request
+from pap.util import portraits
 
 MAX_DOCUMENT_BYTES = settings.MAX_DOCUMENT_MB * 1024 * 1024
 MAX_BOUNDARY_BYTES = 20 * 1024 * 1024
@@ -459,6 +460,12 @@ def add_image(
     ext, media_type, data = _sniff(upload, IMAGE_TYPES, MAX_PHOTO_BYTES)
     sha = hashlib.sha256(data).hexdigest()
     key = f"{sha}.{ext}"
+    small = None
+    if role == "portrait":
+        try:
+            small = portraits.small_copy(data)
+        except portraits.UnreadableImage as error:
+            raise EditError(415, "wrong_type", f"This image cannot be used: {error}.") from error
     public_id = ids.image(record.public_id, role, sha[:12])
     if editor.ledger.fetchone("SELECT 1 FROM entity WHERE public_id = %s", (public_id,)):
         raise EditError(
@@ -498,6 +505,8 @@ def add_image(
         )
         written[f.key] = {"value": cleaned[f.key], "claim_id": claim["claim"]}
     store.save_on_commit(key, data, using)
+    if small is not None:
+        store.save_on_commit(portraits.small_name(key), small, using)
     editor.after_change(Record(image_id, public_id, kind, record.state))
     return {
         "id": public_id,

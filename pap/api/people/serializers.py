@@ -12,6 +12,7 @@ from pap.api.common.refs import local_body_ref, named_place, slug_is_shared
 from pap.api.people import helpers
 from pap.api.people.holdings import Holding, no_party
 from pap.db.models import PartyCurrent, PersonCurrent, PlaceCurrent
+from pap.util.portraits import shown_file
 
 
 def person_ref(person: PersonCurrent, *, slug: bool = True) -> dict[str, Any]:
@@ -26,10 +27,11 @@ def person_ref(person: PersonCurrent, *, slug: bool = True) -> dict[str, Any]:
 
 
 def photo_url(person: PersonCurrent) -> str | None:
-    """Link to the portrait on the media site; none when no file or no media site is set."""
+    """Link to the portrait on the media site (its small copy, if it has one); none when no
+    file or no media site is set."""
     if not person.photo_file or not settings.MEDIA_BASE_URL:
         return None
-    return f"{settings.MEDIA_BASE_URL}/{person.photo_file}"
+    return f"{settings.MEDIA_BASE_URL}/{shown_file(person.photo_file, settings.MEDIA_DIR)}"
 
 
 def party_value(holding: Holding) -> dict[str, Any]:
