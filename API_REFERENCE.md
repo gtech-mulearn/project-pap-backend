@@ -40,7 +40,7 @@ Backend issues #129 and #133. No database change, and no field changes.
 
 Backend issue #129. No database change. Nothing was removed or renamed.
 
-- **Added, `slug` on every place reference** in `/people`, `/people/{id}`, `/places/{id}`, `/places/{id}/representatives`, `/places/{id}/terms`, `/search` (roles), `/contests`, `/elections/{id}`, `/works/{id}`, `/promises/{id}`, `/manifestos`, `/map/shapes` (seats) and `/map/pins/{pin}`. A ward's slug is only `ward-1`, so a ward also has `local_body` with `id`, `name` and `slug`: both parts of its page address come with it. In `/map/pins/{pin}` this adds the slug of `local_body` and of each seat.
+- **Added, `slug` on every place reference** in `/people`, `/people/{id}`, `/places/{id}`, `/places/{id}/representatives`, `/places/{id}/terms`, `/search` (roles), `/contests`, `/elections/{id}`, `/works/{id}`, `/promises/{id}`, `/manifestos`, `/map/shapes` (seats) and `/map/pins/{pin}`. A ward's slug is only `ward-1`, so a ward also has `local_body` with `id`, `name` and `slug`: both parts of its page address come with it. `name` is `null` when the name comes from a source that may not be shown, as for any place. In `/map/pins/{pin}` this adds the slug of `local_body` and of each seat.
 - **Added, `slug_is_shared`** (true or false) beside every person's `slug`. `true` means another person has the same slug: link that person by ID. It follows the same rule as `409 shared_slug`, so there is no need to try each slug first.
 - **Added to `/search` results:** `slug_is_shared` (people, otherwise `null`) and `local_body` (wards, otherwise `null`).
 - **Added to `/promises`:** the filters `issuer` and `election`. They work together with `topic` and `status`, and `meta.total` and `meta.status_counts` follow them.
