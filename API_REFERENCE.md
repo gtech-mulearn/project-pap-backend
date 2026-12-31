@@ -32,7 +32,7 @@ Every change to this API, newest first. **Breaking** marks a change that can bre
 
 Owner decision. No database change. **The public API does not change:** it still never shows a date of birth.
 
-- **New person field `birth_date`** ("Date of birth (MP and MLA only)", type `date`) in `GET /staff/v1/kinds`, so the console's edit form shows it. Change it with `PATCH /staff/v1/records/{id}` like any other field.
+- **New person field `birth_date`** ("Date of birth (MP and MLA only)", type `date`) in `GET /staff/v1/kinds`, so the console's edit form shows it. Change it with `PATCH /staff/v1/records/{id}` like any other field. **Breaking for `PUT` on a person:** `PUT` sets every field, so it must now send `birth_date` too (`null` when there is none).
 - **It needs the person's own affidavit.** `source` must be the source document of an affidavit on that person's record. No source, a web page or another person's affidavit answers `422 needs_affidavit`.
 - **Only for a person with an MP or MLA term** (current or past), else `422 not_mp_or_mla`. When adding a person it answers `422 add_affidavit_first`: the affidavit does not exist yet.
 - **Not public** (the default until the owner decides otherwise). Its claims are stored as not publishable, whatever the source allows, so they are not in the change log or the open data releases.

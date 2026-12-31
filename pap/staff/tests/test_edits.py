@@ -127,7 +127,7 @@ def test_kinds_list_editable_fields_only(client: Client) -> None:
     assert response["Cache-Control"] == "no-store"
     kinds = {k["kind"]: k for k in response.json()["data"]["kinds"]}
     person = {f["key"]: f for f in kinds["person"]["fields"]}
-    assert set(person) == {"name.en", "name.ml", "honorific", "gender_code"}
+    assert set(person) == {"name.en", "name.ml", "honorific", "gender_code", "birth_date"}
     assert person["name.en"]["required"] is True
     assert person["name.ml"]["language"] == "ml"
     assert "withdrawn" not in person and "status" not in person
@@ -406,6 +406,7 @@ def test_put_needs_every_field(client: Client, loaded: None) -> None:
         "name.ml",
         "honorific",
         "gender_code",
+        "birth_date",
     }
     full = send(
         client,
@@ -417,6 +418,7 @@ def test_put_needs_every_field(client: Client, loaded: None) -> None:
                 "name.ml": "ടെസ്റ്റ് ഒന്ന്",
                 "honorific": "Dr.",
                 "gender_code": None,
+                "birth_date": None,
             },
             "reason": REASON,
         },
