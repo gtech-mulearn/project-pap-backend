@@ -1834,6 +1834,48 @@ class CollectionImporter:
         first = self._cases.setdefault((affidavit_id, number), row)
         return own_key if is_another_case(row, first) else number
 
+    def _renumbered_case(self, row: Row, affidavit_id: str) -> str | None:
+        """The key of the case this row loaded before, when only its number was corrected on
+        the sheet: that record takes the new number, so the person does not get a second case.
+
+        Another sheet may use the same row key, so the source and the sections must be the
+        same too, and the police station and court must not differ. A case that another row of
+        the file still names keeps its own record."""
+        was = self._was(row)
+        if was is None or was[1] != self.src(row).id:
+            return None
+        prefix = ids.affidavit_line(affidavit_id, "case", "")
+        public_id = self._public(was[0])
+        if not public_id.startswith(prefix) or self._shown(was[0], WITHDRAWN) == "true":
+            return None
+        number = self._shown(was[0], "case_number")
+        kept = any(
+            other is not row
+            and other.get("declaration_ref") == row.get("declaration_ref")
+            and text.slugify(other.get("case_number")) == text.slugify(number)
+            for other in self.found.ok("Criminal cases")
+            if number and other.get("case_number")
+        )
+        moved = any(
+            row.get(column) and shown and name_key(row.get(column)) != name_key(shown)
+            for column, shown in (
+                ("police_station", self._shown(was[0], "police_station.en")),
+                ("court", self._shown(was[0], "court.en")),
+            )
+        )
+        sections = self._shown(was[0], "sections")
+        same = bool(sections) and name_key(sections) == name_key(row.get("sections"))
+        if same and not kept and not moved:
+            return public_id.removeprefix(prefix)
+        if not kept:
+            self.warn(
+                row,
+                f"this row was loaded before as case {number!r} and other details changed too; "
+                "added as a new case: withdraw the old one if it is the same case",
+                "case_number",
+            )
+        return None
+
     def w_case(self, row: Row) -> Done:
         # A case whose number could not be read is known by its row, and stays that record
         # when the number is filled in later.
@@ -1843,6 +1885,9 @@ class CollectionImporter:
             self.resolve.entity(ids.affidavit_line(affidavit.public_id, "case", line_key)) is None
         ):
             line_key = self._case_key(row, affidavit.public_id)
+            known = ids.affidavit_line(affidavit.public_id, "case", line_key)
+            if self.resolve.entity(known) is None:
+                line_key = self._renumbered_case(row, affidavit.public_id) or line_key
         return self._affidavit_line(
             row,
             "case",
