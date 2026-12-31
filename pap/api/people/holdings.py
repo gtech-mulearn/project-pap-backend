@@ -102,33 +102,42 @@ def _current_ids() -> QuerySet[OfficeTermCurrent, dict[str, Any]]:
     )
 
 
+def _not_ended() -> Q:
+    return Q(end_on__isnull=True) | Q(end_on__gt=timezone.localdate())
+
+
+def _loaded_rows() -> QuerySet[OfficeTermCurrent]:
+    """Every office term with its related rows loaded."""
+    return OfficeTermCurrent.objects.filter(
+        post__post__isnull=False,
+        place__place_current__isnull=False,
+        person__person_current__isnull=False,
+    ).select_related(
+        "post__post",
+        f"place__place_current__{BODY_OF_PLACE}",
+        "person__person_current",
+        "party__party_current",
+        "legislature_term__legislature_term",
+    )
+
+
 def holding_rows() -> QuerySet[OfficeTermCurrent]:
-    """Every office term with its related rows loaded; `is_current` is annotated."""
-    return (
-        OfficeTermCurrent.objects.filter(
-            post__post__isnull=False,
-            place__place_current__isnull=False,
-            person__person_current__isnull=False,
-        )
-        .select_related(
-            "post__post",
-            f"place__place_current__{BODY_OF_PLACE}",
-            "person__person_current",
-            "party__party_current",
-            "legislature_term__legislature_term",
-        )
-        .annotate(
-            is_current=ExpressionWrapper(
-                Q(entity_id__in=_current_ids())
-                & (Q(end_on__isnull=True) | Q(end_on__gt=timezone.localdate())),
-                output_field=BooleanField(),
-            )
+    """Every office term, past ones too; `is_current` is annotated."""
+    return _loaded_rows().annotate(
+        is_current=ExpressionWrapper(
+            Q(entity_id__in=_current_ids()) & _not_ended(), output_field=BooleanField()
         )
     )
 
 
 def current_holding_rows() -> QuerySet[OfficeTermCurrent]:
-    return holding_rows().filter(is_current=True)  # type: ignore[misc]  # annotated in holding_rows()
+    """The office terms held today. The current terms are worked out once, in the filter; every
+    row left is current, so `is_current` is simply true."""
+    return (
+        _loaded_rows()
+        .filter(_not_ended(), entity_id__in=_current_ids())
+        .annotate(is_current=Value(True, output_field=BooleanField()))
+    )
 
 
 def level_rank() -> Case:

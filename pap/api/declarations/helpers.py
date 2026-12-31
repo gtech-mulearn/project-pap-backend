@@ -24,7 +24,7 @@ from uuid import UUID
 from django.db.models import QuerySet
 
 from pap.api.common.facts import EntityFacts, live, published_facts
-from pap.api.common.merged import kept_ids, merged_ids
+from pap.api.common.merged import ids_of, kept_ids
 from pap.api.common.refs import mark_shared_slugs
 from pap.api.elections.helpers import CandidateRow, ContestRow, contest_results, contest_rows
 from pap.db.models import (
@@ -105,9 +105,7 @@ def affidavit_queryset() -> QuerySet[AffidavitCurrent]:
 
 
 def affidavits_of(person: PersonCurrent) -> QuerySet[AffidavitCurrent]:
-    candidacies = Candidacy.objects.filter(person_id__in=merged_ids(person.entity_id)).values(
-        "id_id"
-    )
+    candidacies = Candidacy.objects.filter(person_id__in=ids_of(person)).values("id_id")
     return affidavit_queryset().filter(candidacy_id__in=candidacies)
 
 
@@ -118,11 +116,14 @@ def get_affidavit(public_id: str) -> Declaration:
     return declarations([found], with_lines=True)[0]
 
 
-def declarations(rows: Sequence[AffidavitCurrent], with_lines: bool) -> list[Declaration]:
+def declarations(
+    rows: Sequence[AffidavitCurrent], with_lines: bool, contests: Iterable[ContestRow] = ()
+) -> list[Declaration]:
     """Worked-out declarations for the given affidavits (in the given order).
 
     The lines are always read, because the totals come from them; `with_lines` only says
-    whether education and cases are needed too."""
+    whether education and cases are needed too. `contests` are rows with their candidates
+    that the caller has already; the others are read."""
     if not rows:
         return []
     ids = [r.entity_id for r in rows]
@@ -166,18 +167,16 @@ def declarations(rows: Sequence[AffidavitCurrent], with_lines: bool) -> list[Dec
         )
     }
     mark_shared_slugs(persons.values())
-    contests = {
-        row.contest_id: row
-        for row in contest_results(
-            list(contest_rows().filter(id__in={c.contest_id for c in candidacies.values()})),
-            with_candidates=True,
-        )
-    }
+    known = {row.contest_id: row for row in contests}
+    missing = {c.contest_id for c in candidacies.values()} - set(known)
+    if missing:
+        rest = list(contest_rows().filter(id__in=missing))
+        known |= {row.contest_id: row for row in contest_results(rest, with_candidates=True)}
 
     out: list[Declaration] = []
     for row in rows:
         candidacy = candidacies.get(row.candidacy_id) if row.candidacy_id else None
-        contest = contests.get(candidacy.contest_id) if candidacy else None
+        contest = known.get(candidacy.contest_id) if candidacy else None
         candidate = None
         if contest is not None and candidacy is not None:
             candidate = next(

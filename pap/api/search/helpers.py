@@ -29,7 +29,7 @@ from typing import Any
 from uuid import UUID
 
 from django.contrib.postgres.search import TrigramSimilarity, TrigramWordSimilarity
-from django.db.models import Case, F, Q, TextField, Value, When
+from django.db.models import Case, F, FloatField, Q, TextField, Value, When
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce, Greatest, Replace
 
@@ -91,7 +91,16 @@ def matches_of_kind(
     for tag in LANGUAGES:
         value = _folded(KeyTextTransform(tag, "label"), tag)
         # Scored by the topic's own word, so every spelling gives the same order.
-        similarity = TrigramSimilarity(value, getattr(topic, tag) if topic else text)
+        similarity: Any = TrigramSimilarity(value, getattr(topic, tag) if topic else text)
+        shared = None if topic else _letters_of_another_script(text, tag)
+        if shared:
+            # Comparing long Malayalam texts is slow, and a text with none of the typed
+            # letters always scores 0: only the others are compared.
+            similarity = Case(
+                When(**{f"label__{tag}__iregex": shared}, then=similarity),
+                default=Value(0.0),
+                output_field=FloatField(),
+            )
         rows = rows.annotate(**{f"sim_{tag}": similarity})
         scores.append(f"sim_{tag}")
         rows = rows.annotate(**{f"text_{tag}": value})
@@ -144,6 +153,15 @@ def matches_of_kind(
         for row in rows_found
     ]
     return results, total
+
+
+def _letters_of_another_script(text: str, tag: str) -> str | None:
+    """A pattern for any letter or digit of the typed text, when it is not in the script of
+    this language (English typed, Malayalam names, or the other way round); None otherwise."""
+    if text.isascii() == (tag == "en"):
+        return None
+    letters = sorted({letter for letter in text if letter.isalnum()})
+    return f"[{''.join(letters)}]" if letters else None
 
 
 def _town_first(text: str) -> Case:

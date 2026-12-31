@@ -15,6 +15,7 @@ from uuid import UUID
 
 from django.db.models import Q, QuerySet
 
+from pap.api.common.claims import first_source, source_cards
 from pap.api.common.facts import EntityFacts, live, published_facts
 from pap.api.common.refs import BODY_OF_PLACE
 from pap.api.common.topics import topic_labels
@@ -35,6 +36,7 @@ class ManifestoRow:
     scope: PlaceCurrent | None
     promises: list[PromiseRow] = field(default_factory=list)
     topic_labels: dict[str, Any] = field(default_factory=dict)  # of every row read together
+    source: dict[str, Any] | None = None  # the document; None when it is link-only
 
     def status_counts(self) -> dict[str, int]:
         return dict(Counter(p.status or "" for p in self.promises))
@@ -113,6 +115,9 @@ def manifesto_rows(manifestos: Sequence[Manifesto]) -> list[ManifestoRow]:
 
     labels = topic_labels(p.topic_code for p in promises)
 
+    documents = {m.id_id: first_source(found[m.id_id]) for m in shown}
+    cards = source_cards(hashes=documents.values())
+
     out = []
     for m in shown:
         label = issuers.get(m.issuer_id)
@@ -130,6 +135,7 @@ def manifesto_rows(manifestos: Sequence[Manifesto]) -> list[ManifestoRow]:
                 scope=scopes.get(m.scope_place_id) if m.scope_place_id else None,
                 promises=by_manifesto[m.id_id],
                 topic_labels=labels,
+                source=cards.get(documents[m.id_id]),
             )
         )
     out.sort(key=_order)

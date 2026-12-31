@@ -86,11 +86,6 @@ def memberships(
     return out
 
 
-def fronts_of(party_id: UUID, day: date) -> set[UUID]:
-    """The fronts a party belonged to on that day."""
-    return {m.front_id for m in memberships(party_ids=[party_id]) if m.holds_on(day)}
-
-
 def members_of(front_id: UUID, day: date | None = None) -> set[UUID]:
     """The parties in a front on that day (today when no day is given)."""
     when = day or timezone.localdate()

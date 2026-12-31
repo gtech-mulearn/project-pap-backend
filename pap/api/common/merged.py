@@ -11,7 +11,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from uuid import UUID
 
-from pap.db.models import PersonRedirect
+from pap.api.common.once import once
+from pap.db.models import PersonCurrent, PersonRedirect
 
 
 def merged_ids(person_id: UUID) -> list[UUID]:
@@ -20,6 +21,11 @@ def merged_ids(person_id: UUID) -> list[UUID]:
         "retired_person_id", flat=True
     )
     return [person_id, *retired]
+
+
+def ids_of(person: PersonCurrent) -> list[UUID]:
+    """merged_ids() of a person whose page is being built, read once for the page."""
+    return once(person, "ids_of", lambda: merged_ids(person.entity_id))
 
 
 def kept_ids(person_ids: Iterable[UUID | None]) -> dict[UUID, UUID]:

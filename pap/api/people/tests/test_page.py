@@ -6,8 +6,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 
+from pap.api.elections import helpers as elections
+from pap.api.people.holdings import current_holding_rows
 from pap.api.tests import pages
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
@@ -48,3 +52,33 @@ def test_committee_roles_name_their_committee(client: Client, loaded: str) -> No
     assert chair["committee"] == "works"  # a code; the site shows its label
     assert chair["start_on"]["value"] == "2026-01-05"
     assert all(o["committee"] is None for r, o in roles.items() if not r.startswith("standing"))
+
+
+def test_the_page_works_out_each_part_once(
+    client: Client, loaded: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Frontend issue #227: the election results were worked out four times for one page, and
+    the page ran about 145 queries."""
+    mla = pages.get(client, "people", level="mla")["data"][0]["person"]["id"]
+    times = []
+    work_out = elections.contest_results
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        times.append(1)
+        return work_out(*args, **kwargs)
+
+    for module in ("people", "declarations"):
+        monkeypatch.setattr(f"pap.api.{module}.helpers.contest_results", counted)
+    with CaptureQueriesContext(connection) as seen:
+        person = pages.get(client, f"people/{mla}")["data"]
+    # The page has all the parts that need the results.
+    assert person["elections"] and person["manifestos"] and person["affidavits"]
+    assert len(times) == 1
+    # A few more is fine when a field is added; a jump means something is read twice again.
+    assert len(seen) <= 95, len(seen)
+
+
+def test_the_list_works_out_the_current_terms_once() -> None:
+    """Issue #227: the ranking of every post's terms ran twice in one question."""
+    sql = str(current_holding_rows().query)
+    assert sql.count("RANK() OVER") == 1
