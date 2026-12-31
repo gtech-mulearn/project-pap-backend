@@ -232,7 +232,11 @@ class PersonDetailSerializer(serializers.Serializer):  # type: ignore[type-arg]
         from pap.api.declarations.helpers import affidavits_of, declarations
 
         if not hasattr(self, "_declaration_rows"):
-            self._declaration_rows = declarations(list(affidavits_of(obj)), with_lines=False)
+            self._declaration_rows = declarations(
+                list(affidavits_of(obj)),
+                with_lines=False,
+                contests=[row.contest for row in helpers.elections_of(obj)],
+            )
         return self._declaration_rows
 
     def get_affidavits(self, obj: PersonCurrent) -> Any:

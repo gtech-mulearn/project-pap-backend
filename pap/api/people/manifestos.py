@@ -10,16 +10,18 @@ membership.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
 from uuid import UUID
 
 from django.utils import timezone
 
-from pap.api.common.fronts import fronts_of
-from pap.api.common.merged import merged_ids
+from pap.api.common.fronts import memberships
+from pap.api.common.merged import ids_of
+from pap.api.common.once import once
 from pap.api.manifestos.helpers import ManifestoRow, manifesto_queryset, manifesto_rows
-from pap.db.models import PartyCurrent, PersonCurrent
+from pap.db.models import Manifesto, PartyCurrent, PersonCurrent
 
 VIA_OWN = "own"  # the person issued it
 VIA_PARTY = "party"  # the party on the person's candidacy issued it
@@ -47,15 +49,30 @@ class _Link:
 
 def _links(person: PersonCurrent) -> dict[UUID, _Link]:
     """{manifesto entity id: how it links}, before the published check."""
+    return once(person, "manifesto_links", lambda: _read_links(person))
+
+
+def _read_links(person: PersonCurrent) -> dict[UUID, _Link]:
     # Imported here: people.helpers imports this module's callers.
     from pap.api.people.helpers import elections_of
 
-    ids = merged_ids(person.entity_id)
     links: dict[UUID, _Link] = {
-        m.id_id: _Link(VIA_OWN) for m in manifesto_queryset().filter(issuer_id__in=ids)
+        m.id_id: _Link(VIA_OWN) for m in manifesto_queryset().filter(issuer_id__in=ids_of(person))
     }
-    parties = {p.public_id: p for p in PartyCurrent.objects.all()}
-    for row in elections_of(person):
+    elections = elections_of(person)
+    stood_for = {row.candidate.party.get("id") for row in elections} - {None}
+    if not stood_for:
+        return links
+    parties = {p.public_id: p for p in PartyCurrent.objects.filter(public_id__in=stood_for)}
+    # Every front and manifesto that may count, read together; the loop picks by election.
+    joined = memberships(party_ids=[p.entity_id for p in parties.values()])
+    issued: dict[UUID, list[Manifesto]] = defaultdict(list)
+    for m in manifesto_queryset().filter(
+        election_id__in={row.contest.election.entity_id for row in elections},
+        issuer_id__in={p.entity_id for p in parties.values()} | {j.front_id for j in joined},
+    ):
+        issued[m.election_id].append(m)
+    for row in elections:
         party = parties.get(row.candidate.party.get("id") or "")
         election = row.contest.election
         if party is None:
@@ -63,9 +80,11 @@ def _links(person: PersonCurrent) -> dict[UUID, _Link]:
         day = election.count_on or (
             date(election.election_year, 1, 1) if election.election_year else timezone.localdate()
         )
-        fronts = fronts_of(party.entity_id, day)
+        fronts = {j.front_id for j in joined if j.party_id == party.entity_id and j.holds_on(day)}
         issuers = {party.entity_id, *fronts}
-        for m in manifesto_queryset().filter(election_id=election.entity_id, issuer_id__in=issuers):
+        for m in issued[election.entity_id]:
+            if m.issuer_id not in issuers:
+                continue
             link = links.get(m.id_id)
             if link is None:
                 by_party = m.issuer_id == party.entity_id
@@ -82,6 +101,10 @@ def _links(person: PersonCurrent) -> dict[UUID, _Link]:
 
 def stood_on(person: PersonCurrent) -> list[StoodOn]:
     """The published manifestos linked to a person, newest election first."""
+    return once(person, "stood_on", lambda: _stood_on(person))
+
+
+def _stood_on(person: PersonCurrent) -> list[StoodOn]:
     links = _links(person)
     if not links:
         return []

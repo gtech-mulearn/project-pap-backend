@@ -6,7 +6,7 @@ from typing import Any
 
 from rest_framework import serializers
 
-from pap.api.common.claims import fact, first_source, source_cards, text_fact
+from pap.api.common.claims import fact, text_fact
 from pap.api.common.record import check_summary, last_changed_at
 from pap.api.common.refs import place_ref
 from pap.api.manifestos.helpers import ManifestoRow
@@ -59,8 +59,7 @@ class ManifestoSerializer(serializers.Serializer):  # type: ignore[type-arg]
 
     def get_source(self, obj: ManifestoRow) -> Any:
         """The manifesto document (None when it is restricted, link-only)."""
-        hash12 = first_source(obj.found)
-        return source_cards(hashes=[hash12]).get(hash12) if hash12 else None
+        return obj.source
 
 
 class ManifestoDetailSerializer(ManifestoSerializer):

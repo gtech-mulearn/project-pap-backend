@@ -19,7 +19,8 @@ from pap.api.common.constants import (
 )
 from pap.api.common.facts import live, published_facts
 from pap.api.common.filters import PeopleFilters, filter_terms
-from pap.api.common.merged import kept_id, merged_ids
+from pap.api.common.merged import ids_of, kept_id
+from pap.api.common.once import once
 from pap.api.elections.helpers import CandidateRow, ContestRow, contest_results, contest_rows
 from pap.api.people.holdings import (
     DECLARED_INDEPENDENT,
@@ -29,7 +30,7 @@ from pap.api.people.holdings import (
     holdings,
     level_rank,
 )
-from pap.api.people.manifestos import stood_on_ids
+from pap.api.people.manifestos import stood_on
 from pap.api.places.helpers import descendant_ids_of_all
 from pap.db.models import (
     AffidavitCurrent,
@@ -156,10 +157,9 @@ def person_coverage(person: PersonCurrent) -> dict[str, str]:
     on (pap/api/people/manifestos.py: their own, their party's or their front's) that is
     published. Affidavits are those filed for any of the person's candidacies.
     """
-    ids = merged_ids(person.entity_id)
+    ids = ids_of(person)
     has_works = WorkCurrent.objects.filter(proposed_by_person_id__in=ids).exists()
-    linked = stood_on_ids(person)
-    shown = set(published_facts(linked)) if linked else set()
+    shown = {row.manifesto.entity_id for row in stood_on(person)}
     # A withdrawn manifesto goes with its promises, so their rows are already gone.
     has_promises = bool(shown) and PromiseCurrent.objects.filter(manifesto_id__in=shown).exists()
     has_affidavits = AffidavitCurrent.objects.filter(
@@ -173,11 +173,14 @@ def person_coverage(person: PersonCurrent) -> dict[str, str]:
 
 
 def elections_of(person: PersonCurrent) -> list[PersonElection]:
-    """The contests a person stood in, newest election first, with their result."""
+    """The contests a person stood in, newest election first, with their result. Several parts
+    of the person page need them, so they are worked out once for each person read."""
+    return once(person, "elections_of", lambda: _elections_of(person))
+
+
+def _elections_of(person: PersonCurrent) -> list[PersonElection]:
     contest_ids = set(
-        Candidacy.objects.filter(person_id__in=merged_ids(person.entity_id)).values_list(
-            "contest_id", flat=True
-        )
+        Candidacy.objects.filter(person_id__in=ids_of(person)).values_list("contest_id", flat=True)
     )
     contests = list(
         contest_rows()
@@ -202,7 +205,7 @@ class ProfileLink:
 def profile_links(person: PersonCurrent) -> list[ProfileLink]:
     """The person's public profile pages that cite a publishable source, by kind then URL.
     Only web links (http or https) are shown; nothing else about contact is kept."""
-    links = list(PersonLink.objects.filter(person_id__in=merged_ids(person.entity_id)))
+    links = list(PersonLink.objects.filter(person_id__in=ids_of(person)))
     found = published_facts(link.id_id for link in links)
     out = []
     for link in links:
@@ -218,7 +221,7 @@ def profile_links(person: PersonCurrent) -> list[ProfileLink]:
 def person_sources(person: PersonCurrent) -> list[dict[str, Any]]:
     """Every publishable document cited by the person's record, offices, candidacies,
     affidavits and profile links, newest document first."""
-    people = merged_ids(person.entity_id)
+    people = ids_of(person)
     candidacies = live(Candidacy.objects.filter(person_id__in=people))
     ids: list[UUID] = list(people)
     ids += OfficeTermCurrent.objects.filter(person_id=person.entity_id).values_list(
