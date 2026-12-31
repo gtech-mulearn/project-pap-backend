@@ -33,7 +33,7 @@ Stop the local containers with `docker compose down`.
 On the dev server the `cleaner` service deletes readers' old codes and sessions, and accounts not used for 12 months, once a day and at every start, also while the reader pages are switched off. The deploy starts it and waits until its first run has worked. To see the last run:
 
 ```sh
-docker compose -p pap-dev-server exec cleaner python manage.py healthcheck cleaner
+docker compose -p pap-dev-server exec cleaner python -m pap.common.probe cleaner
 ```
 
 A failed run is logged as an error (an alert when `SENTRY_DSN` is set) and tried again after an hour.

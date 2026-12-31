@@ -10,8 +10,6 @@ Neither endpoint reveals versions, hosts or error text.
 from __future__ import annotations
 
 import logging
-import time
-from pathlib import Path
 from typing import Any
 
 import redis
@@ -21,7 +19,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from pap.common.constants import HEARTBEAT_KEY
+from pap.common.probe import write_stamp
 from pap.util.constants import NO_STORE
 from pap.util.response import unavailable
 
@@ -45,30 +43,10 @@ def check_database() -> bool:
         return False
 
 
-def heartbeat_age_seconds() -> float | None:
-    """Seconds since the beat -> worker heartbeat last ran, or None if never/unreachable."""
-    try:
-        raw: str | None = redis_client().get(HEARTBEAT_KEY)  # type: ignore[assignment]
-    except Exception:
-        logger.exception("health: heartbeat read failed")
-        return None
-    if raw is None:
-        return None
-    return time.time() - float(raw)
-
-
 def note_cleaner_run() -> None:
     """Remember that the daily clean-up of readers has just finished. The file lives in the
     cleaner's own container; a new container runs the clean-up as soon as it starts."""
-    Path(settings.CLEANER_STAMP_FILE).write_text(str(time.time()), encoding="ascii")
-
-
-def cleaner_age_seconds() -> float | None:
-    """Seconds since the last good clean-up, or None if there was none in this container."""
-    try:
-        return time.time() - float(Path(settings.CLEANER_STAMP_FILE).read_text(encoding="ascii"))
-    except (OSError, ValueError):
-        return None
+    write_stamp(settings.CLEANER_STAMP_FILE)
 
 
 class HealthView(APIView):
