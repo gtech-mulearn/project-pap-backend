@@ -145,7 +145,8 @@ def _steps(kind: r.Kind) -> list[str]:
         "The console first shows what would change and every problem by row and column. Nothing "
         "is saved until you confirm, and a file with any problem saves nothing.",
         f"A file holds at most {csvio.MAX_IMPORT_ROWS:,} records and 2 MB.",
-        "Never enter phone numbers, home addresses, email addresses, dates of birth or PAN.",
+        "Never enter phone numbers, home addresses, email addresses or PAN. A date of birth is "
+        "entered only for an MP or MLA, from their own affidavit.",
     ]
     if not kind.can_create:
         steps.insert(1, "Records of this kind cannot be added here, only changed: fill the ID.")

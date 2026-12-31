@@ -23,10 +23,13 @@ from django.db.backends.utils import CursorWrapper
 from django.utils import timezone
 from psycopg import sql
 
-from pap.ingest import ids
+from pap.ingest import birth_date, ids
 from pap.ingest.constants import CHAIN_COLUMNS, HASH_VERSION, SCHEMA_VERSION
 from pap.ingest.workbooks import SourceDef
 from pap.shared.constants import VERIFIED_EVENT
+
+# Fields only staff may see: their claims are never publishable, whatever the source allows.
+STAFF_ONLY_FIELDS = frozenset({birth_date.FIELD})
 
 
 def _canonical(value: Any) -> str:
@@ -631,6 +634,7 @@ class Ledger:
         A claim is never dated after today: a page shows the latest-dated value, so a date in
         the future (a typing slip in a sheet) would hide every value recorded until that day."""
         valid_from = min(valid_from, timezone.localdate())
+        publishable = source.publishable and field_key not in STAFF_ONLY_FIELDS
         chain_seq = 1 if latest is None else latest[1] + 1
         prev_hash = None if latest is None else latest[2]
         replaced = self.fetchone(
@@ -658,7 +662,7 @@ class Ledger:
             source_kind_code=source.kind,
             supersedes_claim_id=supersedes,
             schema_version=SCHEMA_VERSION,
-            publishable=source.publishable,
+            publishable=publishable,
             chain_seq=chain_seq,
             prev_hash=prev_hash,
         )
@@ -682,7 +686,7 @@ class Ledger:
                 supersedes,
                 _canonical(why) if why else None,
                 SCHEMA_VERSION,
-                source.publishable,
+                publishable,
                 machine_translated,
                 append_key,
                 chain_seq,

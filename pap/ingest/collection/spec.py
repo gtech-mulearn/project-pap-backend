@@ -35,7 +35,7 @@ class Column:
 
     @property
     def private(self) -> bool:
-        return self.kind == "Text (private)"
+        return self.kind in ("Text (private)", "Date (private)")
 
 
 @dataclass(frozen=True)

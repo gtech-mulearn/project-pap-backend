@@ -98,7 +98,7 @@ def parse(column: Column, value: Any, spec: Spec, language: str) -> Parsed:
         if not _URL.fullmatch(link):
             return None, f"expected a full web link starting with https://, got {value!r}"
         return link, None
-    if kind == "Date":
+    if kind in ("Date", "Date (private)"):
         return text.as_date(value)
     if kind == "Date and time":
         return date_time(value)

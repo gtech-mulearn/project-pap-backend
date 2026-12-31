@@ -28,6 +28,16 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 31 December 2026: the date of birth of an MP or MLA (staff only)
+
+Owner decision. No database change. **The public API does not change:** it still never shows a date of birth.
+
+- **New person field `birth_date`** ("Date of birth (MP and MLA only)", type `date`) in `GET /staff/v1/kinds`, so the console's edit form shows it. Change it with `PATCH /staff/v1/records/{id}` like any other field.
+- **It needs the person's own affidavit.** `source` must be the source document of an affidavit on that person's record. No source, a web page or another person's affidavit answers `422 needs_affidavit`.
+- **Only for a person with an MP or MLA term** (current or past), else `422 not_mp_or_mla`. When adding a person it answers `422 add_affidavit_first`: the affidavit does not exist yet.
+- **Not public** (the default until the owner decides otherwise). Its claims are stored as not publishable, whatever the source allows, so they are not in the change log or the open data releases.
+- **Collection sheet:** the Affidavits tab has a new optional column `birth_date`, with the same rules. Files without it load as before.
+
 ### 31 December 2026: search and lists of people answer faster
 
 Frontend issue #227. No database change, and the answers are the same.
@@ -9801,6 +9811,9 @@ Real preview (`?check=1`, the `data` part):
 | 422 | `part_of_id` | The field is part of the ID. Withdraw the record and add the right one. |
 | 422 | `rule_broken` | The change breaks a rule: end before start, a target with no unit, a percentage over 100. `details.fields` names it. |
 | 422 | `wrong_document` | The value needs another kind of source. What a candidate declared needs their affidavit, never news. |
+| 422 | `needs_affidavit` | A date of birth needs the person's own affidavit as its `source`. |
+| 422 | `not_mp_or_mla` | A date of birth is kept only for a person with an MP or MLA term. |
+| 422 | `add_affidavit_first` | A date of birth was sent while adding a person. Add their term and affidavit first, then edit the person. |
 | 422 | `dated_too_early` | `valid_from` is older than the value shown, so the new value would not show. |
 | 422 | `not_creatable`, `not_editable` | This kind cannot be added or edited here. |
 | 409 | `cycle` | Merges only: the merge would point a person at themselves. |
@@ -12980,6 +12993,7 @@ Can be added here: yes.
 | `name.ml` | Name (Malayalam) | `text` |  |  |  |
 | `honorific` | Title | `code` |  |  | `Adv.`, `Dr.`, `Prof.`, `Shri`, `Smt.` |
 | `gender_code` | Gender | `code` |  |  | `female`, `male`, `third_gender` |
+| `birth_date` | Date of birth (MP and MLA only) | `date` |  |  | Staff only. Needs the person's own affidavit as `source`. |
 
 ### `person_link`: Profile link
 

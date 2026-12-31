@@ -1470,6 +1470,13 @@
      "list_name": null
     },
     {
+     "key": "birth_date",
+     "label": "Date of birth (MP and MLA only)",
+     "required": false,
+     "kind": "Date (private)",
+     "list_name": null
+    },
+    {
      "key": "occupation",
      "label": "Occupation",
      "required": false,
