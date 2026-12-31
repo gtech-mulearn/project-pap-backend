@@ -11,6 +11,7 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
 from pap.api.elections import helpers as elections
+from pap.api.people.holdings import current_holding_rows
 from pap.api.tests import pages
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
@@ -75,3 +76,9 @@ def test_the_page_works_out_each_part_once(
     assert len(times) == 1
     # A few more is fine when a field is added; a jump means something is read twice again.
     assert len(seen) <= 95, len(seen)
+
+
+def test_the_list_works_out_the_current_terms_once() -> None:
+    """Issue #227: the ranking of every post's terms ran twice in one question."""
+    sql = str(current_holding_rows().query)
+    assert sql.count("RANK() OVER") == 1

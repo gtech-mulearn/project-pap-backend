@@ -28,6 +28,13 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 31 December 2026: search and lists of people answer faster
+
+Frontend issue #227. No database change, and the answers are the same.
+
+- **Faster:** `GET /api/v1/search` no longer compares an English word with long Malayalam texts that hold none of its letters. Searches for a name take about a third less time.
+- **Slightly faster:** `GET /api/v1/people` and the other lists of people in office work out who holds each office once, not twice.
+
 ### 31 December 2026: a person's page answers faster
 
 Frontend issue #227. No database change, and the answers are the same.

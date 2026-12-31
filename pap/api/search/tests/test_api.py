@@ -9,7 +9,7 @@ import pytest
 from django.test import Client
 
 from pap.api.search import words
-from pap.api.search.helpers import _shares
+from pap.api.search.helpers import _letters_of_another_script, _shares
 from pap.api.works.tests.seed import Seed
 from pap.db.models import PlaceCurrent, PromiseCurrent
 from pap.util import names
@@ -240,3 +240,22 @@ def test_a_ward_typed_in_full_is_not_hidden_by_a_longer_name(client: Client, see
     names = {"body": "Kaloorkad", "ward1": "Kaloor", "ward2": "Kaloor North"}
     assert place_names(client, seed, names, "kaloor") == ["Kaloor", "Kaloorkad", "Kaloor North"]
     assert place_names(client, seed, names, "kaloor north")[0] == "Kaloor North"
+
+
+def test_only_text_in_another_script_is_skipped() -> None:
+    """Issue #227: comparing every long Malayalam text with an English word was slow."""
+    assert _letters_of_another_script("kochi 5", "ml") == "[5chiko]"
+    assert _letters_of_another_script("kochi", "en") is None
+    assert _letters_of_another_script("കൊച്ചി", "ml") is None
+    assert _letters_of_another_script("കൊച്ചി", "en") is not None
+    assert _letters_of_another_script("--", "ml") is None  # no letter to look for
+
+
+def test_an_english_word_inside_a_malayalam_name_still_matches(client: Client, seed: Seed) -> None:
+    PlaceCurrent.objects.filter(entity_id=seed.places["ward1"].id).update(
+        name={"en": "Depo", "ml": "INFOPARK വാർഡ്"}
+    )
+    # "infoprk" is not in the name as typed, so only the similarity can find it.
+    [row] = found(client, q="infoprk", type="place")
+    assert row["name"]["en"] == "Depo"
+    assert row["score"] > 0.3
