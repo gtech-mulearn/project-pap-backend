@@ -17,6 +17,7 @@ from pap.api.tests import pages
 from pap.ingest import ids
 from pap.ingest.ledger import Ledger, verify_chain
 from pap.ingest.projector import Projector
+from pap.ingest.workbooks import SourceDef
 from pap.staff.tests.test_edits import ON, REASON, person_id, send, url
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
@@ -124,8 +125,6 @@ def test_a_party_known_by_its_abbreviation_is_named_by_it() -> None:
     with connection.cursor() as cursor:
         ledger = Ledger(cursor, connection.connection)
         ledger.act_as("importer")
-        from pap.ingest.workbooks import SourceDef
-
         source = ledger.source(
             SourceDef("r", "Result sheet", "Test office", "https://example.org/r", "other"), "in"
         )
@@ -138,6 +137,48 @@ def test_a_party_known_by_its_abbreviation_is_named_by_it() -> None:
     assert found["name"] == {"en": "XYZ"} and found["short_name"] == {"en": "XYZ"}
     assert found["slug"] == "xyz"
     assert found["fact_refs"]["name"] == found["fact_refs"]["short_name"]
+
+
+# ---------------------------------------------------------------- the source
+
+
+@override_settings(**ON)
+def test_a_party_can_cite_a_link_already_used_in_kerala(client: Client, loaded: None) -> None:
+    """Issue #132: the preview answered 500, as the link was filed under Kerala."""
+    with connection.cursor() as cursor:
+        ledger = Ledger(cursor, connection.connection)
+        ledger.act_as("staff_console")
+        kerala = ledger.source(
+            SourceDef(
+                "staff",
+                SOURCE["title"],
+                SOURCE["publisher"],
+                SOURCE["url"],
+                SOURCE["record_type"],
+            ),
+            "kl",
+        )
+    values = {"name.en": "Test Party Omega", "short_name.en": "TPO"}
+    preview = send(
+        client,
+        "post",
+        "/staff/v1/kinds/party/records",
+        {"values": values, "reason": REASON, "source": SOURCE},
+        check="1",
+    )
+    assert preview.status_code == 200, preview.content
+    saved = add(client, "party", values)
+    assert saved.status_code == 201, saved.content
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT id, state_code FROM source_record WHERE original_url = %s", (SOURCE["url"],)
+        )
+        assert cursor.fetchall() == [(kerala.id, "kl")]
+        cursor.execute(
+            "SELECT DISTINCT c.state_code, c.source_record_id FROM claim c "
+            "JOIN entity e ON e.id = c.entity_id WHERE e.public_id = 'pap-party:in/tpo'"
+        )
+        assert cursor.fetchall() == [("in", kerala.id)]
 
 
 # ---------------------------------------------------------------- correcting

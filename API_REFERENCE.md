@@ -28,6 +28,12 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 31 December 2026: a web link can be cited by any record, whatever state used it first
+
+Backend issue #132. No database change.
+
+- **Fixed:** adding or correcting a record with a web link that a record of another state (or a national record) already cites answered `500 server_error`, for example a new party that cites an Election Commission page first used for a Kerala person. The stored source is now used, and no second copy is made. The preview (`?check=1`) is fixed too.
+
 ### 31 December 2026: import templates, and import from a live spreadsheet
 
 Database change: alter `0028` (a new private table, `import_run`). Apply it before the backend is deployed. Nothing existing changes for a client.

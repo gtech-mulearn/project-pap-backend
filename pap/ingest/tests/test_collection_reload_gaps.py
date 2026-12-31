@@ -598,3 +598,30 @@ def test_a_source_staff_recorded_as_national_is_reused(tmp_path: Path) -> None:
         row["title"],
     ) == [(national.id, "in")]
     assert _value("SELECT count(*) FROM claim WHERE source_record_id = %s", national.id) > 0
+
+
+@pytest.mark.db
+@pytest.mark.django_db
+@pytest.mark.parametrize(("first", "second"), [("kl", "in"), ("in", "kl"), ("kl", "tn")])
+def test_a_source_is_reused_wherever_it_is_filed(first: str, second: str) -> None:
+    """Issue #132: the state of the record that cites a document first is not a reason to
+    refuse it to the next one. It is stored once (rule 2) and keeps its place."""
+    definition = SourceDef(
+        key="staff",
+        title="List of parties",
+        publisher="Test Election Commission",
+        url="https://example.org/eci/parties",
+        record_type_code="other",
+    )
+    with connection.cursor() as cursor:
+        ledger = Ledger(cursor, connection.connection)
+        ledger.act_as("staff_console")
+        stored = ledger.source(definition, first)
+        # Another request: nothing is remembered from the first one.
+        ledger = Ledger(cursor, connection.connection)
+        ledger.act_as("staff_console")
+        again = ledger.source(definition, second)
+    assert again == stored
+    assert _rows(
+        "SELECT id, state_code FROM source_record WHERE original_url = %s", definition.url
+    ) == [(stored.id, first)]
