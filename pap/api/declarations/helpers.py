@@ -25,6 +25,7 @@ from django.db.models import QuerySet
 
 from pap.api.common.facts import EntityFacts, live, published_facts
 from pap.api.common.merged import kept_ids, merged_ids
+from pap.api.common.refs import mark_shared_slugs
 from pap.api.elections.helpers import CandidateRow, ContestRow, contest_results, contest_rows
 from pap.db.models import (
     AffidavitAsset,
@@ -164,6 +165,7 @@ def declarations(rows: Sequence[AffidavitCurrent], with_lines: bool) -> list[Dec
             entity_id__in={person_of(c) for c in candidacies.values()}
         )
     }
+    mark_shared_slugs(persons.values())
     contests = {
         row.contest_id: row
         for row in contest_results(

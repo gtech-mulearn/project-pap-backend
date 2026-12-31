@@ -19,6 +19,7 @@ dependencies = [
     "pyotp~=2.9",
     "cryptography>=44",
     "sentry-sdk>=2.20,<3",
+    "pillow>=12,<13",
 ]
 
 [dependency-groups]

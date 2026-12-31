@@ -9,12 +9,16 @@ licence, credit and permission are recorded later). Nothing here is published.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 from pap.ingest.constants import MAX_PHOTO_BYTES, MEDIA_TYPES
+from pap.util import portraits
+
+logger = logging.getLogger(__name__)
 
 _TITLES = re.compile(r"^(shri|smt|adv|dr|prof)\b\.?\s*")
 
@@ -72,8 +76,19 @@ def find_photo(photos: dict[str, PhotoFile], person_name: str) -> PhotoFile | No
 
 
 def store(photo: PhotoFile, media_dir: Path) -> None:
-    """Copy the file into the media folder under its hash name (never overwrites)."""
+    """Copy the file into the media folder under its hash name (never overwrites), and make
+    its small copy."""
     media_dir.mkdir(parents=True, exist_ok=True)
     target = media_dir / photo.archive_key
     if not target.exists():
         shutil.copyfile(photo.path, target)
+    if (media_dir / portraits.small_name(photo.archive_key)).exists():
+        return
+    try:
+        small = portraits.small_copy(target.read_bytes())
+    except portraits.UnreadableImage as error:
+        # The page shows the file as supplied, as it did before small copies.
+        logger.warning("no small copy of portrait %s: %s", photo.path.name, error)
+        return
+    if small is not None:
+        portraits.write_small(media_dir, photo.archive_key, small)

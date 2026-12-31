@@ -20,6 +20,7 @@ from django.db.models.expressions import RawSQL
 from django.db.models.functions import MD5, Cast
 
 from pap.api.common.facts import Facts, live, published_facts
+from pap.api.common.refs import named_place, place_ref
 from pap.api.maps import config
 from pap.api.places.helpers import descendant_ids, overlaps
 from pap.db.models import Boundary, PinCodeWard, PlaceCurrent, SourceCurrent
@@ -111,7 +112,7 @@ def seats_of(places: Iterable[PlaceCurrent]) -> dict[UUID, list[dict[str, Any]]]
         if not found and place.local_body_id:
             found = mapped.get(place.local_body_id) or set()
         listed = sorted((named[s] for s in found if s in named), key=lambda s: s.eci_number or 0)
-        out[place.entity_id] = [{"id": s.public_id, "name": s.name} for s in listed]
+        out[place.entity_id] = [named_place(s) for s in listed]
     return out
 
 
@@ -212,7 +213,7 @@ def wards_of_pin(pin: str, state: str) -> list[dict[str, Any]]:
         out.append(
             {
                 **_named(ward),
-                "local_body": {"id": body.public_id, "name": body.name} if body else None,
+                "local_body": place_ref(body),
                 "assembly_seats": seats.get(ward.entity_id, []),
                 "has_shape": ward.boundary_id is not None,
             }

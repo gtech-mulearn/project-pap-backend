@@ -10,6 +10,7 @@ from pap.api.common.claims import source_cards, text_fact
 from pap.api.common.facts import live, published_facts, source_links
 from pap.api.common.fields import FactField, FactTextField
 from pap.api.common.record import check_summary, last_changed_at
+from pap.api.common.refs import BODY_OF_PLACE, named_place
 from pap.api.observations.helpers import observations_of_work
 from pap.api.observations.serializers import ObservationSerializer
 from pap.api.promises.helpers import promise_queryset, promise_rows
@@ -158,8 +159,10 @@ class WorkDetailSerializer(WorkSerializer):
         return check_summary(obj.entity_id)
 
     def get_places(self, obj: WorkRow) -> list[dict[str, Any]]:
-        rows = PlaceCurrent.objects.filter(entity_id__in=obj.place_ids).order_by("public_id")
-        return [{"id": p.public_id, "name": p.name, "type": p.place_type_code} for p in rows]
+        rows = PlaceCurrent.objects.select_related(BODY_OF_PLACE).filter(
+            entity_id__in=obj.place_ids
+        )
+        return [named_place(p, type=p.place_type_code) for p in rows.order_by("public_id")]
 
 
 class DepartmentSerializer(serializers.Serializer):  # type: ignore[type-arg]

@@ -12,10 +12,13 @@ Every kind is counted in full. When the matches do not fit on the page, each kin
 equal part of it first, so a hundred roads never hide the one promise.
 
 The score is the best similarity. Results come grouped by kind in a fixed order, then best
-score first. Equal scores: names holding the text as a whole word first, then (people) by the
-office held now, in the site's level order from Chief Minister to ward member, then English
-name. That is never a ranking of people or parties (rule 9 is about presentation): it only
-orders equal matches of the reader's own words, by office and never by party.
+score first. Among places, a seat, local body or district whose name begins with the text
+comes before the wards ("eloor" gives Eloor Municipality, then Eloor North).
+
+Equal scores: names holding the text as a whole word first, then (people) by the office held
+now, in the site's level order from Chief Minister to ward member, then English name. That is
+never a ranking of people or parties (rule 9 is about presentation): it only orders equal
+matches of the reader's own words, by office and never by party.
 """
 
 from __future__ import annotations
@@ -31,10 +34,23 @@ from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce, Greatest, Replace
 
 from pap.api.common.constants import LEVEL_ORDER, SEARCH_KINDS
+from pap.api.common.refs import (
+    BODY_OF_PLACE,
+    local_body_ref,
+    mark_shared_slugs,
+    named_place,
+    slug_is_shared,
+)
 from pap.api.people.holdings import Holding, current_holding_rows
 from pap.api.people.serializers import party_value, photo_url, place_number
 from pap.api.records.helpers import LABELLED
-from pap.api.search.constants import MIN_KEY_SIMILARITY, MIN_LENGTH, MIN_SIMILARITY
+from pap.api.search.constants import (
+    BIGGER_PLACES,
+    MIN_KEY_SIMILARITY,
+    MIN_LENGTH,
+    MIN_SIMILARITY,
+    WORD_END,
+)
 from pap.api.search.words import topic_of
 from pap.db.models import SourceRecord
 from pap.shared.constants import LANGUAGES
@@ -62,6 +78,8 @@ def matches_of_kind(
     if kind == "source":
         # A source that is not publishable (restricted, link only) is never listed.
         rows = rows.filter(entity_id__in=SourceRecord.objects.filter(publishable=True).values("id"))
+    if kind == "place":
+        rows = rows.select_related(BODY_OF_PLACE)
     label = Coalesce("short_name", "name") if kind == "party" else F(name_column)
     rows = rows.annotate(label=label)
     scores = []
@@ -69,7 +87,7 @@ def matches_of_kind(
     typed = re.escape(text)
     topic = topic_of(text) if kind in ("promise", "work") else None
     # Not \m or \y: whether they see Malayalam letters depends on the database's locale.
-    start, end = "(^|[^[:alnum:]])", "([^[:alnum:]]|$)"
+    start, end = "(^|[^[:alnum:]])", WORD_END
     for tag in LANGUAGES:
         value = _folded(KeyTextTransform(tag, "label"), tag)
         # Scored by the topic's own word, so every spelling gives the same order.
@@ -96,14 +114,16 @@ def matches_of_kind(
     found = (
         rows.filter(match)
         .annotate(
+            town=_town_first(text) if kind == "place" else Value(0),
             score=Greatest(*scores),
             whole=Case(When(whole, then=Value(1)), default=Value(0)) if whole else Value(0),
         )
-        .order_by("-score", "-whole", "text_en", "public_id")
+        .order_by("-town", "-score", "-whole", "text_en", "public_id")
     )
     roles: dict[Any, list[dict[str, Any]]] = {}
     if kind == "person":
         rows_found, roles, total = _people(found, limit)
+        mark_shared_slugs(rows_found)
     else:
         rows_found = list(found[:limit])
         total = len(rows_found) if len(rows_found) < limit else found.count()
@@ -114,6 +134,8 @@ def matches_of_kind(
             "subtype": getattr(row, subtype) if subtype else None,
             "name": row.label,
             "slug": _slug(kind, row),
+            "slug_is_shared": slug_is_shared(row) if kind == "person" else None,
+            "local_body": local_body_ref(row) if kind == "place" else None,
             "url": row.original_url if kind == "source" else None,  # the real link
             "photo": photo_url(row) if kind == "person" else None,
             "roles": roles.get(row.entity_id, []) if kind == "person" else None,
@@ -122,6 +144,23 @@ def matches_of_kind(
         for row in rows_found
     ]
     return results, total
+
+
+def _town_first(text: str) -> Case:
+    """Which places come first, whatever their score: a reader who types the name of their
+    town wants the town, not one of its wards. A name typed in full comes before a longer one."""
+    first, exact, begins = Q(), Q(), Q()
+    for tag in LANGUAGES:
+        first |= Q(**{f"text_{tag}__iregex": "^" + re.escape(text) + WORD_END})
+        exact |= Q(**{f"text_{tag}__iexact": text})
+        begins |= Q(**{f"text_{tag}__istartswith": text})
+    bigger = Q(place_type_code__in=BIGGER_PLACES)
+    return Case(
+        When(bigger & first, then=Value(3)),
+        When(exact, then=Value(2)),
+        When(bigger & begins, then=Value(1)),
+        default=Value(0),
+    )
 
 
 def _folded(value: Any, tag: str) -> Any:
@@ -158,12 +197,9 @@ def _role_of(holding: Holding) -> dict[str, Any]:
     return {
         "role": holding.role_code,
         "level": holding.level_code,
-        "place": {
-            "id": holding.place.public_id,
-            "type": holding.place.place_type_code,
-            "name": holding.place.name,
-            "number": place_number(holding.place),
-        },
+        "place": named_place(
+            holding.place, type=holding.place.place_type_code, number=place_number(holding.place)
+        ),
         "party": party_value(holding),
         "portfolio": holding.portfolio,
         "start_on": holding.start_on,

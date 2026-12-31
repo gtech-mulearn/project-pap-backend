@@ -29,6 +29,7 @@ from django.db.models.functions import Rank
 from django.utils import timezone
 
 from pap.api.common.constants import LEVEL_BY_ROLE, STRIP_LEVEL_RANK, STRIP_LEVELS, level_of
+from pap.api.common.refs import BODY_OF_PLACE, mark_shared_slugs
 from pap.db.models import OfficeTermCurrent, PartyCurrent, PersonCurrent, PlaceCurrent
 from pap.shared.constants import INDEPENDENT
 
@@ -111,7 +112,7 @@ def holding_rows() -> QuerySet[OfficeTermCurrent]:
         )
         .select_related(
             "post__post",
-            "place__place_current",
+            f"place__place_current__{BODY_OF_PLACE}",
             "person__person_current",
             "party__party_current",
             "legislature_term__legislature_term",
@@ -144,7 +145,9 @@ def level_rank() -> Case:
 
 
 def holdings(rows: Iterable[OfficeTermCurrent]) -> list[Holding]:
-    return [Holding(row) for row in rows]
+    found = [Holding(row) for row in rows]
+    mark_shared_slugs(holding.person for holding in found)
+    return found
 
 
 def seats_by_party(

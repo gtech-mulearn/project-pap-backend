@@ -23,7 +23,7 @@ from django.db import transaction
 
 from pap.staff.edits import EditError
 
-_KEY = re.compile(r"[0-9a-f]{64}\.[a-z0-9]{2,8}")
+_KEY = re.compile(r"[0-9a-f]{64}(\.small)?\.[a-z0-9]{2,8}")  # .small: pap/util/portraits.py
 
 
 class DiskStore:

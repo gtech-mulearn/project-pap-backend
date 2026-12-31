@@ -7,6 +7,7 @@ from typing import Any
 from rest_framework import serializers
 
 from pap.api.common.fields import FactField
+from pap.api.common.refs import named_place, slug_is_shared
 from pap.api.elections.helpers import CandidateRow, ContestRow, contest_list
 from pap.db.models import ElectionCurrent
 
@@ -50,6 +51,7 @@ class CandidateSerializer(serializers.Serializer):  # type: ignore[type-arg]
             "id": person.public_id if person else None,
             "name": person.name if person else None,
             "slug": person.slug if person else None,
+            "slug_is_shared": slug_is_shared(person) if person else None,
         }
 
     def get_declared_winner(self, obj: CandidateRow) -> Any:
@@ -87,12 +89,7 @@ class ContestSerializer(serializers.Serializer):  # type: ignore[type-arg]
         }
 
     def get_seat(self, obj: ContestRow) -> dict[str, Any]:
-        return {
-            "id": obj.seat.public_id,
-            "name": obj.seat.name,
-            "number": obj.seat.eci_number,
-            "type": obj.seat.seat_type_code,
-        }
+        return named_place(obj.seat, number=obj.seat.eci_number, type=obj.seat.seat_type_code)
 
     def to_representation(self, instance: ContestRow) -> dict[str, Any]:
         data: dict[str, Any] = super().to_representation(instance)

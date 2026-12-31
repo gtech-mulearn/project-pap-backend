@@ -61,6 +61,15 @@ docker compose exec web python manage.py check_mplads_export "Works Recommended.
 
 Each file must say `complete`: its rows are numbered without a gap and its amounts add up to its own "Grand Total". Do not use a file that says `NOT COMPLETE`.
 
+## Make small copies of the portraits
+
+A portrait over 50 kB gets a small copy when it is uploaded or loaded. Run this once on a server that already has portraits. It writes only the small copies and changes no original and no record. `--check` only counts.
+
+```bash
+docker compose exec web python manage.py shrink_portraits --check
+docker compose exec web python manage.py shrink_portraits
+```
+
 ## Connect a live spreadsheet
 
 Admins can load a spreadsheet from the staff console (Live data import) without uploading a file. The spreadsheet must follow the data collection template.

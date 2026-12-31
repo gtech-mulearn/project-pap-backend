@@ -14,6 +14,7 @@ from uuid import UUID
 
 from pap.api.common.claims import source_cards, text_value
 from pap.api.common.facts import EntityFacts, live, published_facts
+from pap.api.common.refs import BODY_OF_PLACE
 from pap.api.promises.helpers import PromiseRow, link_evidence
 from pap.api.works.helpers import work_rows
 from pap.db.models import (
@@ -114,7 +115,11 @@ def promise_places(promise_id: UUID) -> list[PlaceCurrent]:
     links = list(PromisePlace.objects.filter(promise_id=promise_id))
     shown = published_facts(link.id_id for link in links)
     ids = [link.place_id for link in links if link.id_id in shown]
-    return list(PlaceCurrent.objects.filter(entity_id__in=ids).order_by("public_id"))
+    return list(
+        PlaceCurrent.objects.select_related(BODY_OF_PLACE)
+        .filter(entity_id__in=ids)
+        .order_by("public_id")
+    )
 
 
 def manifesto_of(promise: PromiseRow) -> dict[str, Any] | None:

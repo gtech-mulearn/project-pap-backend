@@ -10,7 +10,7 @@ from rest_framework import serializers
 from pap.api.common.claims import fact, text_fact
 from pap.api.common.fields import FactTextField
 from pap.api.common.record import check_summary, last_changed_at
-from pap.api.places.serializers import place_ref
+from pap.api.common.refs import place_ref
 from pap.api.promises import detail
 from pap.api.promises.helpers import PromiseRow
 from pap.api.works.helpers import work_rows

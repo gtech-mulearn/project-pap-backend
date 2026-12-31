@@ -19,6 +19,7 @@ gunicorn==23.0.0
 kombu==5.7.0
 openpyxl==3.1.5
 packaging==26.3
+pillow==12.3.0
 prompt-toolkit==3.0.53
 psycopg==3.3.9
 psycopg-binary==3.3.9 ; implementation_name != 'pypy'

@@ -11,7 +11,7 @@ from django.test import Client
 from pap.api.search import words
 from pap.api.search.helpers import _shares
 from pap.api.works.tests.seed import Seed
-from pap.db.models import PromiseCurrent
+from pap.db.models import PlaceCurrent, PromiseCurrent
 from pap.util import names
 
 pytestmark = [pytest.mark.db, pytest.mark.django_db]
@@ -206,3 +206,37 @@ def test_the_page_is_shared_between_the_kinds() -> None:
     }
     assert _shares({"place": 9, "person": 9, "work": 9}, 2) == {"place": 1, "person": 1, "work": 0}
     assert _shares({"place": 0}, 50) == {"place": 0}
+
+
+def place_names(client: Client, seed: Seed, names: dict[str, str], q: str) -> list[str]:
+    """Name the seed's places, then the English names found, in order."""
+    for key, name in names.items():
+        PlaceCurrent.objects.filter(entity_id=seed.places[key].id).update(name={"en": name})
+    return [row["name"]["en"] for row in found(client, q=q, type="place")]
+
+
+def test_a_town_comes_before_its_wards(client: Client, seed: Seed) -> None:
+    """Issue #133: a reader who types the name of their town wants the town."""
+    eloor = {"body": "Eloor Municipality", "ward1": "Eloor Depo", "ward2": "Eloor"}
+    assert place_names(client, seed, eloor, "eloor") == [
+        "Eloor Municipality",
+        "Eloor",
+        "Eloor Depo",
+    ]
+    # Also while they are still typing, and with capitals.
+    assert place_names(client, seed, eloor, "ELOO")[0] == "Eloor Municipality"
+
+    kochi = {
+        "ac": "Kochi",
+        "body": "Kochi Municipal Corporation",
+        "ward1": "Kochal",
+        "ward2": "Kochupally",
+    }
+    names = place_names(client, seed, kochi, "kochi")
+    assert names[:2] == ["Kochi", "Kochi Municipal Corporation"]
+
+
+def test_a_ward_typed_in_full_is_not_hidden_by_a_longer_name(client: Client, seed: Seed) -> None:
+    names = {"body": "Kaloorkad", "ward1": "Kaloor", "ward2": "Kaloor North"}
+    assert place_names(client, seed, names, "kaloor") == ["Kaloor", "Kaloorkad", "Kaloor North"]
+    assert place_names(client, seed, names, "kaloor north")[0] == "Kaloor North"
