@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from django.db import DatabaseError, transaction
+from django.db import DEFAULT_DB_ALIAS, DatabaseError, transaction
 
 from pap.ingest import ids, photos, text
 from pap.ingest.collection.constants import (
@@ -92,6 +92,8 @@ class LoadResult:
     stats: dict[str, int] = field(default_factory=dict)
     touched: set[UUID] = field(default_factory=set)
     batch_id: UUID | None = None
+    # (tab, row key) -> what the row wrote (Ledger.journal), when the ledger keeps a journal.
+    wrote: dict[tuple[str, str], list[tuple[str, str, Any]]] = field(default_factory=dict)
 
 
 class CollectionImporter:
@@ -103,6 +105,8 @@ class CollectionImporter:
         photo_files: dict[str, PhotoFile] | None = None,
         media_dir: Path | None = None,
         audit: bool = True,
+        using: str = DEFAULT_DB_ALIAS,
+        progress: Callable[[int, int, str], None] | None = None,
     ) -> None:
         if found.state_code is None or found.language is None:
             raise ValueError("the workbook names no state or language")
@@ -115,6 +119,9 @@ class CollectionImporter:
         self.photo_files = photo_files or {}
         self.media_dir = media_dir
         self.audit = audit
+        # The connection the ledger writes through: each row's savepoint must be on it.
+        self.using = using
+        self.progress = progress  # told (rows done, rows in all, tab) as the load goes on
         self.sources: dict[str, SourceRow] = {}
         self.source_dates: dict[str, date | None] = {}
         self.done: dict[tuple[str, str], Done] = {}
@@ -218,6 +225,8 @@ class CollectionImporter:
             "Coverage": self.w_coverage,
             "Photos": self.w_photo,
         }
+        total = sum(len(self.found.ok(tab)) for tab in self.ORDER)
+        count = 0
         for tab in self.ORDER:
             rows = self.found.ok(tab)
             if tab == "Seats":  # Lok Sabha seats first: Assembly seats point at them
@@ -225,7 +234,10 @@ class CollectionImporter:
             if tab == "Representatives":  # seat posts first: ministers reuse the person
                 rows = sorted(rows, key=lambda r: r.get("post") not in SEAT_POSTS)
             for row in rows:
+                if self.progress is not None:
+                    self.progress(count, total, tab)
                 self._write(tab, row, writers[tab])
+                count += 1
         for tab in NOT_STORED_TABS:
             self.result.skipped[tab] = len(self.found.ok(tab))
         if self.audit:
@@ -249,9 +261,11 @@ class CollectionImporter:
             )
             row.values[LOCAL_NAME] = None
         memory = self._memory()
+        journal = self.ledger.journal
+        mark = len(journal) if journal is not None else 0
         self.ledger.claims_seen = []
         try:
-            with transaction.atomic():
+            with transaction.atomic(using=self.using):
                 done = writer(row)
         except RowSkip as exc:
             self._skipped(tab, row, str(exc), memory)
@@ -264,6 +278,8 @@ class CollectionImporter:
             claims, self.ledger.claims_seen = self.ledger.claims_seen, None
         if row.get(VERIFY_TICK) is True and claims:
             self._verify(tab, row, claims)
+        if journal is not None and len(journal) > mark:
+            self.result.wrote[(tab, row.key)] = journal[mark:]
         if done is not None:
             self.done[(tab, row.key)] = done
             if done.is_entity:
@@ -272,20 +288,21 @@ class CollectionImporter:
         if self.audit:
             self._audit_row(tab, row, done, "loaded")
 
-    def _memory(self) -> tuple[dict[str, Any], ...]:
+    def _memory(self) -> tuple[Any, ...]:
         """Copies of every in-memory cache a row can add to, to restore if it is skipped."""
         return (
             dict(self.ledger.entity_cache),
             dict(self.ledger.stats),
             dict(self.sources),
             dict(self.source_dates),
+            len(self.ledger.journal or ()),
         )
 
-    def _skipped(
-        self, tab: str, row: Row, message: str, memory: tuple[dict[str, Any], ...]
-    ) -> None:
+    def _skipped(self, tab: str, row: Row, message: str, memory: tuple[Any, ...]) -> None:
         # The savepoint rolled the row back: forget the IDs, counts and sources it had made.
-        cache, stats, sources, source_dates = memory
+        cache, stats, sources, source_dates, noted = memory
+        if self.ledger.journal is not None:
+            del self.ledger.journal[noted:]
         self.ledger.entity_cache = cache
         self.ledger.stats = stats
         self.sources = sources
@@ -317,11 +334,14 @@ class CollectionImporter:
             "en": "Checked against its source in the collection sheet"
             + (f" at {when.isoformat()}." if when else ".")
         }
+        noted = len(self.ledger.journal or ())
         try:
-            with transaction.atomic():
+            with transaction.atomic(using=self.using):
                 self.ledger.act_as_user(checker)
                 self.ledger.verify(self.state, claims, reason)
         except DatabaseError as exc:
+            if self.ledger.journal is not None:
+                del self.ledger.journal[noted:]
             self.found.add(
                 "warn",
                 tab,
@@ -1274,6 +1294,7 @@ class CollectionImporter:
                 "match_signal_codes, workflow_state_code) VALUES (%s, %s, %s, 'open')",
                 (import_row[0], people, signals),
             )
+            self.ledger.note("possible_duplicate", people[0], [str(p) for p in people[1:]])
 
     def w_representative(self, row: Row) -> Done:
         post = row.get("post")
@@ -2724,6 +2745,7 @@ class CollectionImporter:
                     stated or "filed",
                 ),
             )
+            self.ledger.note("row_added", found[0], "RTI request")
         else:
             # The staff console works on the same request: an empty cell clears nothing, the
             # request's text stays, and the state only moves forward.
@@ -2750,6 +2772,8 @@ class CollectionImporter:
                     found[0],
                 ),
             )
+            if self.ledger.cursor.rowcount:
+                self.ledger.note("row_changed", found[0], "RTI request")
         return Done(UUID(str(found[0])), f"rti:{found[0]}", is_entity=False)
 
     def w_rti_reply(self, row: Row) -> Done | None:
@@ -2760,6 +2784,8 @@ class CollectionImporter:
             "VALUES (%s, %s, %s) ON CONFLICT (rti_request_id, source_record_id) DO NOTHING",
             (request.entity_id, source.id, row.get("received_on")),
         )
+        if self.ledger.cursor.rowcount:
+            self.ledger.note("row_added", request.entity_id, "RTI reply")
         self.ledger.cursor.execute(
             "UPDATE rti_request SET workflow_state_code = %s WHERE id = %s "
             "AND workflow_state_code <> 'closed' AND workflow_state_code <> %s",
@@ -2779,6 +2805,11 @@ class CollectionImporter:
             else None
         )
         checked = row.get("checked_on") or self.today
+        before = self.ledger.fetchone(
+            "SELECT coverage_state_code, rti_request_id, last_checked_at FROM coverage_entry "
+            "WHERE place_id = %s AND dataset_code = %s AND coverage_key = 'collection'",
+            (place.id, row.get("dataset")),
+        )
         found = self.ledger.fetch_required(
             "INSERT INTO coverage_entry (place_id, dataset_code, coverage_key, "
             "coverage_state_code, rti_request_id, last_checked_at) "
@@ -2786,7 +2817,8 @@ class CollectionImporter:
             "ON CONFLICT (place_id, dataset_code, coverage_key) DO UPDATE SET "
             "coverage_state_code = EXCLUDED.coverage_state_code, rti_request_id = "
             "EXCLUDED.rti_request_id, last_checked_at = GREATEST(coverage_entry.last_checked_at, "
-            "EXCLUDED.last_checked_at) RETURNING id",
+            "EXCLUDED.last_checked_at) "
+            "RETURNING id, coverage_state_code, rti_request_id, last_checked_at",
             (
                 place.id,
                 row.get("dataset"),
@@ -2795,6 +2827,10 @@ class CollectionImporter:
                 checked,
             ),
         )
+        if before is None:
+            self.ledger.note("row_added", found[0], "Coverage entry")
+        elif tuple(before) != tuple(found[1:]):
+            self.ledger.note("row_changed", found[0], "Coverage entry")
         return Done(UUID(str(found[0])), f"coverage:{found[0]}", is_entity=False)
 
     def w_photo(self, row: Row) -> Done:
@@ -2823,7 +2859,7 @@ class CollectionImporter:
             # Copied only when the upload commits: a check run, the second pass or a
             # rolled-back row leaves no file behind.
             media_dir = self.media_dir
-            transaction.on_commit(lambda: photos.store(photo, media_dir))
+            transaction.on_commit(lambda: photos.store(photo, media_dir), using=self.using)
         state = "in" if subject_type == "party" else self.state
         source_id = self.ledger.photo_source(
             photo, row.get("alt_en") or row.get("file_name"), state

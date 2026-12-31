@@ -57,6 +57,8 @@ ACTIONS: dict[str, dict[str, str]] = {
     },
     "uploads": {
         "data_loaded": "Data loaded",
+        "live_sheet_imported": "Live spreadsheet imported",
+        "live_sheet_failed": "Live spreadsheet import failed",
         "map_shapes_uploaded": "Map shapes uploaded",
         "map_shapes_published": "Map shapes published",
         "map_shapes_taken_back": "Map shapes taken back",
@@ -118,6 +120,9 @@ _STREAMS: dict[str, tuple[str, ...]] = {
     "uploads": (
         "SELECT created_at, id, 'batch', 'data_loaded', created_by, NULL, NULL::uuid "
         "FROM import_batch",
+        "SELECT created_at, id, 'live_import', CASE outcome_code WHEN 'imported' "
+        "THEN 'live_sheet_imported' ELSE 'live_sheet_failed' END, created_by, state_code, "
+        "NULL::uuid FROM import_run",
         "SELECT created_at, id, 'map_upload', 'map_shapes_uploaded', created_by, state_code, "
         "NULL::uuid FROM map_upload",
         "SELECT v.created_at, v.id, 'map_event', 'map_shapes_' || v.event_code, v.created_by, "
@@ -559,6 +564,13 @@ _READERS: dict[str, Any] = {
         "FROM import_batch_file f WHERE f.batch_id = b.id), b.batch_key), "
         "b.workflow_state_code FROM import_batch b WHERE b.id = ANY(%s::uuid[])",
         ("state_now",),
+    ),
+    "live_import": _rows(
+        "import_run",
+        "Live spreadsheet import",
+        "SELECT id, id, sheet_name, (summary ->> 'new')::int, (summary ->> 'updated')::int, "
+        "(summary ->> 'rejected')::int, problem FROM import_run WHERE id = ANY(%s::uuid[])",
+        ("added", "updated", "left_out", "problem"),
     ),
     "map_upload": _rows(
         "map_upload",

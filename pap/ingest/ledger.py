@@ -194,6 +194,9 @@ class Ledger:
         # When a list, every claim a write appends or finds unchanged is added to it (the
         # collection importer collects a row's claims to verify them).
         self.claims_seen: list[UUID] | None = None
+        # When a list, every write that changed something is noted here, in order, as
+        # (what, id, detail): the preview of a sheet is built from it (pap/staff/live/plan.py).
+        self.journal: list[tuple[str, str, Any]] | None = None
         # True while a load runs: rows are built from every claim, so the loader can match
         # names that only a link-only source gives (projector.open_rows and close_rows).
         self.full_rows = False
@@ -202,6 +205,10 @@ class Ledger:
 
     def _count(self, key: str) -> None:
         self.stats[key] = self.stats.get(key, 0) + 1
+
+    def note(self, what: str, record: Any, detail: Any = None) -> None:
+        if self.journal is not None:
+            self.journal.append((what, str(record), detail))
 
     def _sql(self, query: sql.Composable) -> str:
         return query.as_string(self.raw)
@@ -244,6 +251,7 @@ class Ledger:
                 (public_id, entity_type, state_code),
             )
             self._count(f"new {entity_type}")
+            self.note("entity", row[0], entity_type)
         if row[1] != entity_type or row[2] != state_code:
             raise RuntimeError(f"{public_id} is registered as {row[1]}/{row[2]}")
         self.entity_cache[public_id] = row[0]
@@ -288,6 +296,8 @@ class Ledger:
             "ON CONFLICT DO NOTHING",
             (state_code, entity_id, system, scope, key) * 2,
         )
+        if self.cursor.rowcount:
+            self.note("official_id", entity_id, (system, key))
 
     def find_external(self, state_code: str, system: str, key: str, scope: str = "") -> UUID | None:
         row = self.fetchone(
@@ -374,6 +384,7 @@ class Ledger:
             )
             tightened = int(cited[0])
             self._count("sources made link-only")
+            self.note("link_only", entity_id)
             made_link_only = True
             stored = (False,)
         hash12 = link_key.hex()[:12]
@@ -679,6 +690,7 @@ class Ledger:
             ),
         )
         self._count("claims added")
+        self.note("claim", claim_id, str(entity_id))
         self._seen(claim_id)
         return claim_id
 
@@ -719,6 +731,7 @@ class Ledger:
             if self.cursor.rowcount:
                 recorded += 1
                 self._count("claims verified")
+                self.note("verified", claim_id)
             else:
                 self._count("claims already verified")
         return recorded

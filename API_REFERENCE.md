@@ -28,6 +28,16 @@ PAP is an open, neutral record of who represents every place in India, what they
 
 Every change to this API, newest first. **Breaking** marks a change that can break a client written against the earlier version. Unreleased changes are on a branch that is not merged yet and are not on the dev server.
 
+### 31 December 2026: import templates, and import from a live spreadsheet
+
+Database change: alter `0028` (a new private table, `import_run`). Apply it before the backend is deployed. Nothing existing changes for a client.
+
+- **Added:** `GET /staff/v1/kinds/{kind}/import-template?as=xlsx|csv`: a ready file for every kind, with its columns, rules, accepted values, an example and instructions.
+- **Added to `POST /staff/v1/kinds/{kind}/import`:** it also takes an Excel file (`.xlsx`). The answer names each record (`label`) and shows each value before and after (`changes`), and lists repeated rows (`duplicates`).
+- **Added, admins only:** `/staff/v1/live-sheets` and `/staff/v1/live-imports` ([section 38](#38-data-sheet-upload)). **Load data** fetches a connected spreadsheet, checks it and compares it with the database, without saving anything. The admin reviews every record, approves, sees the final counts and confirms; only then is anything saved. Progress, a report and a history of every import are included.
+- **Activity log:** two new actions, `live_sheet_imported` and `live_sheet_failed`.
+- **Fixed:** when the data sheet loader refuses one row, that row is now undone cleanly on the server's write login too. Before, part of it could stay.
+
 ### 30 December 2026: the polling date of an election
 
 No database change.
@@ -7041,6 +7051,7 @@ Every staff route needs a role. Admin may do everything, in every state.
 | Document, image and boundary uploads | ✓ | ✓ | | |
 | Verified | ✓ | | ✓ | |
 | Data sheet check and upload | ✓ | | | ✓ |
+| Live spreadsheet import: load, review, approve, confirm, report | ✓ | | | |
 | Staff accounts and role grants (`/users`) | ✓ | | | |
 
 **State scope.** A grant covers one state (for example `kl`), except an admin grant, which may be national. A write on a record of another state answers `403 out_of_scope`. National records (state `in`, such as parties and fronts) are open to every holder of the role. District grants are stored but not yet enforced per record: a district-only grant does not cover state-wide records.
@@ -8151,12 +8162,19 @@ ID,Name shown,State,Withdrawn,Values not verified,Name (English),Name (Malayalam
 pap-person:01a29301-6a50-7e30-9309-7373623815fb,Test Candidate One,kl,no,4,Test Candidate One,ടെസ്റ്റ് ഒന്ന്,Smt.,Female
 ```
 
+### `GET /staff/v1/kinds/{kind}/import-template`
+An empty import file for this kind. Any staff role. `as=xlsx` (default) or `as=csv`; it downloads as `pap-{kind}-template.xlsx` or `.csv`.
+
+- **Excel:** four tabs. **Data** has the columns to fill, with drop-downs for listed values. **Columns** says for each column whether it is required, its format and its rules. **Accepted values** lists every allowed value. **How to use** has the instructions.
+- **CSV:** the same columns, with the rules and an example in the first rows.
+- Rows whose `ID` cell starts with `#` are notes (rules and the example). The import never reads them, so they may stay in the file.
+
 ### `POST /staff/v1/kinds/{kind}/import`
-Add or change a section's records from a CSV file in the export's columns: the "Import CSV" button. Needs the editor role. Send `multipart/form-data`:
+Add or change a section's records from an Excel or CSV file in the columns of the template or the export: the "Import" button. Needs the editor role. Send `multipart/form-data`:
 
 | Field | Meaning |
 |---|---|
-| `file` | **Required.** A UTF-8 CSV file (Excel's "CSV UTF-8"), at most 2 MB and 2,000 rows. |
+| `file` | **Required.** An `.xlsx` workbook without macros (its **Data** tab, or else its first tab), or a UTF-8 CSV file (Excel's "CSV UTF-8"). At most 2 MB and 2,000 rows. |
 | `reason` | **Required.** Stored with every change. |
 | `source` | The Source box as JSON text, as on every write (a web link, `{"id": …}` or `{"collector": …}`). Needed for rows that add a record; rows that change one may leave it out (each value then cites the source of the value it corrects). |
 
@@ -8170,7 +8188,9 @@ Add or change a section's records from a CSV file in the export's columns: the "
 
 **All or nothing.** The whole file is checked first. With `?check=1` nothing is saved and the answer shows what would happen. If any row has a problem, nothing is saved and the answer is `422 import_problems`, with the same report in `error.details`.
 
-**The answer:** `kind`, `rows`, `added` (`row`, `id`), `changed` (`row`, `id`, `fields`), `unchanged` (`row`, `id`), `problems` (`row`, `column`, `message`; row 1 is the heading row) and `unknown_columns`.
+**The answer:** `kind`, `rows`, `added` (`row`, `id`, `label`, `changes`), `changed` (`row`, `id`, `label`, `fields`, `changes`), `unchanged` (`row`, `id`), `problems` (`row`, `column`, `message`; row 1 is the heading row), `duplicates` (`row`, `same_as_row`: the same record twice in the file) and `unknown_columns`.
+
+Each item of `changes` is one value: `field`, `label`, `before`, `after`, and `before_label` and `after_label`, how the value reads when that differs (a linked record's name, a list label, Yes or No, an amount in rupees). `before` is `null` when the field was empty.
 
 Request (test data). The file has two rows: row 2 gives an existing person a title, row 3 adds a new person:
 
@@ -8193,9 +8213,16 @@ Response `200` (`data` only):
 
 ```json
 {
-  "added": [{"id": "pap-person:01a29301-7242-7315-92b9-537218b362ad", "row": 3}],
-  "changed": [{"fields": ["honorific"], "id": "pap-person:01a29301-6a50-7e30-9309-7373623815fb", "row": 2}],
+  "added": [{
+    "id": "pap-person:01a29301-7242-7315-92b9-537218b362ad", "label": "Test Csv Person", "row": 3,
+    "changes": [{"field": "name.en", "label": "Name (English)", "before": null, "before_label": null, "after": "Test Csv Person", "after_label": null}, "…"]
+  }],
+  "changed": [{
+    "fields": ["honorific"], "id": "pap-person:01a29301-6a50-7e30-9309-7373623815fb", "label": "Test Candidate One", "row": 2,
+    "changes": [{"field": "honorific", "label": "Title", "before": "Smt.", "before_label": null, "after": "Dr.", "after_label": null}]
+  }],
   "check": true,
+  "duplicates": [],
   "kind": "person",
   "problems": [],
   "rows": 2,
@@ -8212,7 +8239,7 @@ A file with a problem answers `422 import_problems` and saves nothing. `details`
   "code": "import_problems",
   "message": "1 problem(s) in the file; nothing was saved.",
   "details": {
-    "added": [], "changed": [], "kind": "person",
+    "added": [], "changed": [], "duplicates": [], "kind": "person",
     "problems": [{"column": "Name (Malayalam)", "message": "required", "row": 2}],
     "rows": 1, "unchanged": [], "unknown_columns": []
   }
@@ -12020,6 +12047,95 @@ Cache-Control: no-store
 
 # Part 4: The map
 
+### Import from a live spreadsheet
+
+An admin brings the latest data of a connected spreadsheet (in the collection template's layout) into the database, without downloading or uploading a file. Admins only.
+
+The server's setting `PAP_LIVE_SHEETS` names the spreadsheets; a request never sends an address. A Google Sheet must be shared as "Anyone with the link: Viewer".
+
+| Step | Call | What it does |
+|---|---|---|
+| 1. Load data | `POST /live-sheets/{code}/load` | Fetches the latest data, checks it and compares it with the database. **Saves nothing.** |
+| 2. Follow it | `GET /live-imports/{id}` | The status bar, then the summary. |
+| 3. Review | `GET /live-imports/{id}/records` | Every record, by result. |
+| 4. First confirmation | `POST /live-imports/{id}/approve` | Answers the final counts and a `confirm_token`. **Saves nothing.** |
+| 5. Second confirmation | `POST /live-imports/{id}/import` | Checks everything again, then saves. Follow it as in step 2. |
+| 6. Result | `GET /live-imports/{id}/report` | What was added, changed and left out, as a CSV file. |
+
+**What is promised:**
+- The import does exactly what was approved. It runs the same load again first; when the database changed meanwhile and the result would differ, it saves nothing and answers `changed_meanwhile`.
+- Everything is saved in one transaction, or nothing is.
+- A record that is missing from the spreadsheet is only listed. Nothing is ever deleted.
+- The same data twice adds nothing.
+- Only one load runs at a time.
+
+#### `GET /staff/v1/live-sheets`
+`sheets` (`code`, `name`, `url`) and `current`: the newest run that is loading, importing or waiting for a confirmation, or `null`. Read it when the page opens, so that a refresh loses nothing.
+
+#### `POST /staff/v1/live-sheets/{code}/load`
+No body. Answers `202` with the run. `409 busy` when a load is already running; `details.id` is that run.
+
+#### `GET /staff/v1/live-imports/{id}`
+The run. Ask once a second while `state` is `loading` or `importing`. Runs are kept for a week.
+
+| Key | Meaning |
+|---|---|
+| `state` | `loading`, `ready` (to review), `refused` (the spreadsheet cannot be used; see `problem`), `approved`, `importing`, `imported` or `failed` (nothing was saved). |
+| `progress` | The status bar while it works, else `null`: `stage`, `label` (ready to show), `percent` (0 to 100), `tab`, and `done` and `total` rows, which may be `null`. |
+| `problem`, `problem_code` | Why it stopped, such as `changed_meanwhile`, `busy`, `interrupted` (the server restarted) or `failed`. |
+| `summary` | `fetched`, `valid`, `new`, `updated`, `unchanged`, `rejected`, `to_import` (new and updated), `duplicates`, `missing`, `missing_fields`, `warnings`, `values_added`, `values_changed`. |
+| `report` | `tabs` (the counts of each tab), `notices` (problems of the spreadsheet as a whole, shaped as `issues` above), `existing_duplicates`, `template_version`, `state`, `sha256`. |
+| `digest` | A fingerprint of the preview. Send it back when approving. |
+| `can_approve` | `true` when there is something to import. |
+| `sheet`, `started_by`, `started_at`, `fetched_at`, `finished_at`, `approval` | Where the data comes from, who and when. |
+
+```json
+{
+  "id": "0f6d1c1e-6c0e-4d8a-9a3e-0d9f0f5c1b11",
+  "state": "loading",
+  "progress": {"stage": "comparing", "label": "Comparing with the database", "percent": 52, "tab": "Representatives", "done": 3657, "total": 4322},
+  "problem": null,
+  "summary": null,
+  "can_approve": false
+}
+```
+
+(Shortened.)
+
+#### `GET /staff/v1/live-imports/{id}/records`
+
+| Query | Meaning |
+|---|---|
+| `view` | `new`, `updated`, `unchanged`, `rejected`, `duplicates`, `missing` or `missing_fields`. Without it, every record of the spreadsheet. |
+| `tab` | One tab of the spreadsheet. Not used by `missing`. |
+| `q` | Text in the record's name, row ID or tab. |
+| `page`, `page_size` | `page_size` is 25, at most 200. |
+
+Each record has `tab`, `row`, `row_key`, `label`, `outcome`, `record` (the existing record: `id`, `kind`, `kind_label`, `label`), `changes` (as in the file import above, plus `note` and `record`, the other record a line is about), `problems` (`severity`, `heading`, `cell`, `column_label`, `problem`, `fix`), `duplicate`, `duplicate_of` and `missing_field`. A row left out because it holds a phone number or an email never shows its values.
+
+`view=missing` lists records of the database that the spreadsheet does not name: `id`, `kind`, `kind_label`, `label`. Sources are not listed there, because most are added in the console.
+
+```json
+{
+  "tab": "Works", "row": 4, "row_key": "WORK-0001", "label": "Test road, corrected title", "outcome": "updated",
+  "changes": [{"field": "title.en", "label": "Title (English)", "before": "Test road to the market", "after": "Test road, corrected title", "before_label": null, "after_label": null, "note": null, "record": null}],
+  "problems": [], "duplicate": false, "duplicate_of": [], "missing_field": false
+}
+```
+
+(Shortened.)
+
+#### `POST /staff/v1/live-imports/{id}/approve`
+Body: `{"digest": "…"}`. Answers the run with `confirm_token` (valid for one hour, for this preview and this admin only) and `final`: `to_insert`, `to_update`, `total_affected`, `left_out` and `tabs`. `409 not_ready` or `409 nothing_to_import` when it cannot be approved. An approval covers every new and updated record of the preview.
+
+#### `POST /staff/v1/live-imports/{id}/import`
+Body: `{"confirm_token": "…"}`. Answers `202` with the run. `400 confirmation_required` without a valid token; `409 already_started` when sent twice.
+
+#### `GET /staff/v1/live-imports` and `/{id}/report`
+The history of every confirmed import, newest first, also those that failed: `id`, `at`, `by`, `sheet`, `sha256`, `fetched_at`, `approved_at`, `state_code`, `batch_id`, `outcome` (`imported` or `failed`), `summary` and `problem`. It is append-only. `report` is a CSV file of every record added, changed or left out, with each value before and after, and why.
+
+> **Note:** the loaded values are recorded as the importer service account, as with every data sheet; the history names the admin.
+
 ## 39. The map
 
 Readers find their area by going down the levels: Assembly seat, local body, ward. Shapes wait for an admin before anyone sees them. The reader's location is never sent to this API: the website finds the area in the shapes it has loaded.
@@ -12715,6 +12831,7 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `GET` | `/staff/v1/sources` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `POST` | `/staff/v1/kinds/{kind}/records` | editor | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/kinds/{kind}/export` | staff | [29](#29-records-find-read-add-correct-withdraw) |
+| `GET` | `/staff/v1/kinds/{kind}/import-template` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `POST` | `/staff/v1/kinds/{kind}/import` | editor | [29](#29-records-find-read-add-correct-withdraw) |
 | `GET` | `/staff/v1/records/{ref}` | staff | [29](#29-records-find-read-add-correct-withdraw) |
 | `PUT` | `/staff/v1/records/{ref}` | editor | [29](#29-records-find-read-add-correct-withdraw) |
@@ -12773,6 +12890,14 @@ Every address the backend answers, read from the backend's own URL list. "Who" i
 | `POST` | `/staff/v1/rti-requests/{pk}/replies` | editor | [37](#37-rti-register) |
 | `POST` | `/staff/v1/collection-uploads` | extractor | [38](#38-data-sheet-upload) |
 | `POST` | `/staff/v1/collection-uploads/check` | extractor | [38](#38-data-sheet-upload) |
+| `GET` | `/staff/v1/live-sheets` | admin | [38](#38-data-sheet-upload) |
+| `POST` | `/staff/v1/live-sheets/{code}/load` | admin | [38](#38-data-sheet-upload) |
+| `GET` | `/staff/v1/live-imports` | admin | [38](#38-data-sheet-upload) |
+| `GET` | `/staff/v1/live-imports/{id}` | admin | [38](#38-data-sheet-upload) |
+| `GET` | `/staff/v1/live-imports/{id}/records` | admin | [38](#38-data-sheet-upload) |
+| `GET` | `/staff/v1/live-imports/{id}/report` | admin | [38](#38-data-sheet-upload) |
+| `POST` | `/staff/v1/live-imports/{id}/approve` | admin | [38](#38-data-sheet-upload) |
+| `POST` | `/staff/v1/live-imports/{id}/import` | admin | [38](#38-data-sheet-upload) |
 
 ## Appendix B: Record kinds and their fields
 

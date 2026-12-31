@@ -3,6 +3,16 @@
 from django.urls import include, path
 
 from pap.accounts.admin_views import UsersView
+from pap.staff.live.views import (
+    LiveApproveView,
+    LiveConfirmView,
+    LiveImportsView,
+    LiveImportView,
+    LiveLoadView,
+    LiveRecordsView,
+    LiveReportView,
+    LiveSheetsView,
+)
 from pap.staff.records import (
     ActivityView,
     BoundariesView,
@@ -21,6 +31,7 @@ from pap.staff.records import (
     FieldView,
     HistoryView,
     ImagesView,
+    ImportTemplateView,
     ImportView,
     KindRecordsView,
     KindsView,
@@ -80,6 +91,14 @@ urlpatterns = [
     path("users/", include("pap.accounts.admin_urls")),
     path("collection-uploads/check", CollectionCheckView.as_view(), name="collection-check"),
     path("collection-uploads", CollectionUploadView.as_view(), name="collection-upload"),
+    path("live-sheets", LiveSheetsView.as_view(), name="staff-live-sheets"),
+    path("live-sheets/<str:code>/load", LiveLoadView.as_view(), name="staff-live-load"),
+    path("live-imports", LiveImportsView.as_view(), name="staff-live-imports"),
+    path("live-imports/<uuid:pk>", LiveImportView.as_view(), name="staff-live-import"),
+    path("live-imports/<uuid:pk>/records", LiveRecordsView.as_view(), name="staff-live-records"),
+    path("live-imports/<uuid:pk>/report", LiveReportView.as_view(), name="staff-live-report"),
+    path("live-imports/<uuid:pk>/approve", LiveApproveView.as_view(), name="staff-live-approve"),
+    path("live-imports/<uuid:pk>/import", LiveConfirmView.as_view(), name="staff-live-confirm"),
     path("kinds", KindsView.as_view(), name="staff-kinds"),
     path("topics", TopicsView.as_view(), name="staff-topics"),
     path("topics/<str:code>", TopicView.as_view(), name="staff-topic"),
@@ -142,6 +161,11 @@ urlpatterns = [
     path("rti-requests/<uuid:pk>/close", RtiCloseView.as_view(), name="staff-rti-close"),
     path("kinds/<str:kind>/records", KindRecordsView.as_view(), name="staff-kind-records"),
     path("kinds/<str:kind>/export", ExportView.as_view(), name="staff-kind-export"),
+    path(
+        "kinds/<str:kind>/import-template",
+        ImportTemplateView.as_view(),
+        name="staff-kind-import-template",
+    ),
     path("kinds/<str:kind>/import", ImportView.as_view(), name="staff-kind-import"),
     *[
         path(route, NamedTableView.as_view(kind=kind), name=f"staff-{route}")
