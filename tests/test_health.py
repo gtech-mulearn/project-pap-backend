@@ -1,9 +1,13 @@
+import subprocess
+import sys
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
 
 import pytest
-from django.core.management import CommandError, call_command
+from celery.signals import heartbeat_sent
 
-from pap.common import health
+from pap.common import health, probe
 from pap.common.constants import HEARTBEAT_KEY
 
 
@@ -61,33 +65,91 @@ class FakeRedis:
         return self.store.get(key)
 
 
-def test_heartbeat_task_makes_beat_healthy(monkeypatch):
+@pytest.fixture
+def fake_redis(monkeypatch):
     fake = FakeRedis()
-    monkeypatch.setattr(health, "redis_client", lambda: fake)
+    monkeypatch.setattr("redis.Redis.from_url", lambda *args, **kwargs: fake)
+    return fake
+
+
+def test_heartbeat_task_makes_beat_healthy(fake_redis, capsys):
     from pap.common import tasks
 
-    monkeypatch.setattr(tasks, "redis_client", lambda: fake)
-    with pytest.raises(CommandError, match="no heartbeat"):
-        call_command("healthcheck", "beat")
+    assert probe.main(["beat"]) == 1
+    assert "no heartbeat" in capsys.readouterr().err
     tasks.heartbeat()
-    call_command("healthcheck", "beat")
+    assert probe.main(["beat"]) == 0
 
 
-def test_the_cleaner_reports_its_last_run(settings, tmp_path, capsys):
-    settings.CLEANER_STAMP_FILE = str(tmp_path / "stamp")
-    with pytest.raises(CommandError, match="not cleaned yet"):
-        call_command("healthcheck", "cleaner")
+def test_stale_heartbeat_is_unhealthy(fake_redis, capsys):
+    fake_redis.set(HEARTBEAT_KEY, str(time.time() - 600))
+    assert probe.main(["beat"]) == 1
+    assert "last heartbeat 600s ago" in capsys.readouterr().err
+
+
+def test_beat_is_unhealthy_when_redis_is_away(monkeypatch, capsys):
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:1/0")
+    assert probe.main(["beat"]) == 1
+    assert "Redis does not answer" in capsys.readouterr().err
+
+
+def test_the_cleaner_reports_its_last_run(settings, monkeypatch, tmp_path, capsys):
+    stamp = tmp_path / "stamp"
+    settings.CLEANER_STAMP_FILE = str(stamp)
+    monkeypatch.setenv("PAP_CLEANER_STAMP_FILE", str(stamp))
+    assert probe.main(["cleaner"]) == 1
+    assert "not cleaned yet" in capsys.readouterr().err
     health.note_cleaner_run()
-    call_command("healthcheck", "cleaner")
+    assert probe.main(["cleaner"]) == 0
     assert "last run 0.0h ago" in capsys.readouterr().out
-    (tmp_path / "stamp").write_text(str(time.time() - 27 * 3600))
-    with pytest.raises(CommandError, match="last run 27h ago"):
-        call_command("healthcheck", "cleaner")
+    stamp.write_text(str(time.time() - 27 * 3600))
+    assert probe.main(["cleaner"]) == 1
+    assert "last run 27h ago" in capsys.readouterr().err
 
 
-def test_stale_heartbeat_is_unhealthy(monkeypatch):
-    fake = FakeRedis()
-    fake.set(HEARTBEAT_KEY, str(time.time() - 600))
-    monkeypatch.setattr(health, "redis_client", lambda: fake)
-    with pytest.raises(CommandError, match="last heartbeat"):
-        call_command("healthcheck", "beat")
+def test_the_worker_shows_it_is_alive(monkeypatch, tmp_path, capsys):
+    from config import celery
+
+    stamp = tmp_path / "worker"
+    monkeypatch.setattr(celery, "WORKER_STAMP_FILE", str(stamp))
+    monkeypatch.setattr(probe, "WORKER_STAMP_FILE", str(stamp))
+    assert probe.main(["worker"]) == 1
+    heartbeat_sent.send(sender=None)
+    assert probe.main(["worker"]) == 0
+    stamp.write_text(str(time.time() - 90))
+    assert probe.main(["worker"]) == 1
+    assert "last sign of life 90s ago" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("status", "code"), [(200, 0), (503, 1)])
+def test_the_web_check_follows_the_ready_answer(monkeypatch, status, code):
+    class Answer(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(status if self.path == "/health/ready/" else 404)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Answer) as server:
+        monkeypatch.setattr(probe, "WEB_ADDRESS", server.server_address)
+        Thread(target=server.handle_request, daemon=True).start()
+        assert probe.main(["web"]) == code
+    assert probe.main(["web"]) == 1  # nothing listens any more
+
+
+def test_an_unknown_check_is_refused():
+    assert probe.main([]) == 1
+    assert probe.main(["database"]) == 1
+
+
+def test_the_checks_do_not_load_the_application():
+    """Docker runs them all day: loading Django or Celery each time kept the server busy."""
+    code = (
+        "import sys, pap.common.probe, redis; "
+        "print([m for m in ('django', 'celery', 'rest_framework') if m in sys.modules])"
+    )
+    done = subprocess.run(  # noqa: S603  # our own fixed code
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert done.stdout.strip() == "[]"

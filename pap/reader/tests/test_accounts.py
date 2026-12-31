@@ -14,7 +14,7 @@ from django.db.models import F
 from django.test import Client, override_settings
 
 from pap.accounts.tests.staff import make_user, signed_in
-from pap.common import health
+from pap.common import probe
 from pap.db.models import Reader, ReaderChallenge, ReaderSession
 from pap.reader import contacts, service
 from pap.reader.management.commands import clean_readers
@@ -396,9 +396,9 @@ def test_a_daily_run_is_noted_only_when_it_worked(
     with monkeypatch.context() as patch:
         patch.setattr(clean_readers, "clean_up", broken)
         assert clean_readers.run_once() == 20  # the deploy is waiting for the first run
-    assert health.cleaner_age_seconds() is None
+    assert probe.stamp_age_seconds(settings.CLEANER_STAMP_FILE) is None
     assert clean_readers.run_once() == 24 * 60 * 60
-    age_now = health.cleaner_age_seconds()
+    age_now = probe.stamp_age_seconds(settings.CLEANER_STAMP_FILE)
     assert age_now is not None and age_now < 60
     with monkeypatch.context() as patch:
         patch.setattr(clean_readers, "clean_up", broken)
@@ -426,7 +426,7 @@ def test_the_daily_run_without_a_reader_login(
     monkeypatch.setattr(clean_readers, "close_old_connections", lambda: None)
     settings.READER_DATABASE = "missing"
     assert clean_readers.run_once() == 20  # switched on but not set up: the deploy must stop
-    assert health.cleaner_age_seconds() is None
+    assert probe.stamp_age_seconds(settings.CLEANER_STAMP_FILE) is None
     settings.READER_ENABLED = False
     assert clean_readers.run_once() == 24 * 60 * 60  # no readers here, nothing to clean
 

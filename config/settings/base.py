@@ -331,7 +331,7 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_TASK_DEFAULT_QUEUE = "default"
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_BEAT_SCHEDULE = {
-    # Proves the beat -> broker -> worker path end to end; read by `manage.py healthcheck beat`.
+    # Proves the beat -> broker -> worker path end to end; read by pap/common/probe.py.
     "pap-heartbeat": {"task": "pap.common.tasks.heartbeat", "schedule": 30.0},
 }
 

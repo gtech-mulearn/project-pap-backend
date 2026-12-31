@@ -110,7 +110,7 @@ services:
         bind:
           create_host_path: false
     healthcheck:
-      test: ["CMD", "python", "manage.py", "healthcheck", "web"]
+      test: ["CMD", "python", "-m", "pap.common.probe", "web"]
       interval: 15s
       timeout: 10s
       start_period: 20s
@@ -148,7 +148,7 @@ services:
       web:
         condition: service_started
     healthcheck:
-      test: ["CMD", "python", "manage.py", "healthcheck", "cleaner"]
+      test: ["CMD", "python", "-m", "pap.common.probe", "cleaner"]
       interval: 30s
       timeout: 20s
       start_period: 60s
@@ -171,7 +171,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "celery -A config inspect ping --destination celery@$$HOSTNAME --timeout 5"]
+      test: ["CMD", "python", "-m", "pap.common.probe", "worker"]
       interval: 30s
       timeout: 20s
       start_period: 30s
@@ -186,7 +186,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "manage.py", "healthcheck", "beat"]
+      test: ["CMD", "python", "-m", "pap.common.probe", "beat"]
       interval: 30s
       timeout: 10s
       start_period: 60s

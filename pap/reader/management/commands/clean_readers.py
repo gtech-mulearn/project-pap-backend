@@ -5,7 +5,7 @@
 run is logged as an error (an alert when Sentry is set) and tried again after an hour, or after
 20 seconds until the first run has worked, because the deploy waits for that one. It also runs
 while the reader API is switched off, if the server has the reader login. Each good run is noted
-in a file, and `manage.py healthcheck cleaner` reports its age.
+in a file, and `python -m pap.common.probe cleaner` reports its age.
 Safe to run again at any time. The log has counts only, never an address.
 """
 
@@ -24,7 +24,8 @@ from pap.common.constants import (
     CLEANER_FIRST_RETRY_SECONDS,
     CLEANER_RETRY_SECONDS,
 )
-from pap.common.health import cleaner_age_seconds, note_cleaner_run
+from pap.common.health import note_cleaner_run
+from pap.common.probe import stamp_age_seconds
 from pap.reader.service import clean_up, has_login
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,7 @@ def run_once() -> int:
             logger.info("readers not cleaned: this server has no reader login")
         note_cleaner_run()
     except Exception:
-        first = cleaner_age_seconds() is None
+        first = stamp_age_seconds(settings.CLEANER_STAMP_FILE) is None
         wait = CLEANER_FIRST_RETRY_SECONDS if first else CLEANER_RETRY_SECONDS
         logger.exception("readers could not be cleaned; trying again in %d seconds", wait)
         return wait
